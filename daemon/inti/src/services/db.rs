@@ -73,31 +73,56 @@ pub fn init_berhasil(res: &RunResult, data_dir: &str) -> bool {
 /// event itu tidak ada (build yang tidak membuatnya, atau mysqld milik
 /// pengguna lain).
 ///
-/// MySQL 8 di Windows berjalan dengan PROSES MONITOR: mysqld yang kita
-/// jalankan hanya induk yang menjalankan mysqld anak, dan anak itulah server
-/// yang membuat event-nya. Event PID induk tidak pernah ada, sehingga dulu
-/// yang tersisa hanya mysqladmin lewat TCP - dan mysqld yang belum mendengar
-/// port (sedang memulihkan InnoDB, persis saat paling berbahaya dibunuh)
-/// berakhir dimatikan paksa. Ditemukan uji nyata_mysql_lambat_siap_tidak_dibunuh
-/// di CI dengan MySQL 8.0.30 sungguhan.
+/// MySQL 8.0 (terukur di CI dengan 8.0.30 sungguhan, 30-11-2026) TIDAK
+/// membuat event ini sama sekali - tidak di mysqld induk (proses monitor)
+/// maupun anaknya - jadi untuk MySQL 8 yang bekerja adalah [`kirim_ctrl_c`].
 pub fn minta_mysql_berhenti(pid: u32) -> bool {
-    if setel_event_berhenti(pid) {
-        return true;
-    }
-    // Hanya anak mysqld dari mysqld itu sendiri (pasangan monitor-server).
-    // PID lain - mis. proses yang menjalankan beberapa mysqld sekaligus -
-    // tidak disisir, supaya permintaan ini tidak menghentikan MySQL lain.
-    let mysqld = |p: u32| crate::port::jalur_proses(p).to_lowercase().ends_with("mysqld.exe");
-    if !mysqld(pid) {
-        return false;
-    }
-    let mut kena = false;
-    for anak in crate::process_job::anak_dari(pid) {
-        if mysqld(anak) {
-            kena |= setel_event_berhenti(anak);
+    setel_event_berhenti(pid)
+}
+
+/// Kirim Ctrl+C ke konsol milik mysqld - shutdown normal mysqld `--console`,
+/// tanpa TCP dan tanpa kata sandi. Inilah jalan rapi untuk MySQL 8, yang tidak
+/// membuat event MySQLShutdown: dulu yang tersisa hanya mysqladmin lewat TCP
+/// tanpa sandi, sehingga mysqld ber-sandi root, atau yang belum mendengar port
+/// (sedang memulihkan InnoDB sesudah komputer mati mendadak - saat paling
+/// berbahaya dibunuh), berakhir dimatikan paksa.
+///
+/// mysqld dijalankan CREATE_NO_WINDOW, jadi punya konsol tersembunyi sendiri;
+/// mysqld anak (proses monitor MySQL 8) berbagi konsol itu dan ikut menerima.
+/// Satu proses hanya bisa menempel ke satu konsol, maka pemanggilan
+/// diurutkan dan konsol proses ini sendiri (ada saat uji, tidak ada di
+/// daemon rilis) dipasang lagi sesudahnya. `false` bila tidak bisa menempel.
+pub fn kirim_ctrl_c(pid: u32) -> bool {
+    use std::sync::Mutex;
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, GetConsoleCP, SetConsoleCtrlHandler,
+        ATTACH_PARENT_PROCESS, CTRL_C_EVENT,
+    };
+    static KUNCI: Mutex<()> = Mutex::new(());
+    let _g = KUNCI.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: panggilan API konsol tanpa penunjuk; urutannya dijaga KUNCI.
+    unsafe {
+        let punya_konsol = GetConsoleCP() != 0;
+        FreeConsole();
+        if AttachConsole(pid) == 0 {
+            if punya_konsol {
+                AttachConsole(ATTACH_PARENT_PROCESS);
+            }
+            return false;
         }
+        // Ctrl+C dikirim ke SEMUA proses di konsol itu, termasuk proses ini.
+        SetConsoleCtrlHandler(None, 1);
+        let ok = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) != 0;
+        FreeConsole();
+        // Kirimannya asinkron; proses ini baru boleh peka Ctrl+C lagi sesudah
+        // kiriman itu pasti lewat.
+        std::thread::sleep(Duration::from_millis(500));
+        SetConsoleCtrlHandler(None, 0);
+        if punya_konsol {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+        ok
     }
-    kena
 }
 
 /// Diagnosis uji: event "MySQLShutdown<PID>" ada atau tidak (tanpa
@@ -295,30 +320,47 @@ impl Layanan {
         self.ubah(ServiceKind::Db, ServiceState::Berhenti, None);
     }
 
-    /// Minta mysqld berhenti dengan tertib (event dulu, mysqladmin sebagai
-    /// cadangan karena butuh root tanpa sandi), tunggu, lalu paksa. Benar bila
-    /// ia berhenti sendiri.
+    /// Minta mysqld berhenti dengan tertib, tunggu, lalu paksa. Benar bila ia
+    /// berhenti sendiri. Urutannya:
+    /// 1. event MySQLShutdown<PID> (MariaDB, MySQL lama) atau Ctrl+C ke
+    ///    konsolnya (MySQL 8) - tanpa TCP, tanpa sandi, juga saat mysqld
+    ///    belum mendengar port;
+    /// 2. mysqladmin lewat TCP dengan akun halaman Basis Data (root tanpa sandi
+    ///    bila tidak diisi) - sandinya lewat MYSQL_PWD, bukan argumen yang
+    ///    terlihat di daftar proses;
+    /// 3. paksa.
     pub(super) fn matikan_mysql_rapi(&self, p: &Arc<Proses>, mysql: Option<&BinPackage>, port: u16) -> bool {
         if p.keluar() {
             return true;
         }
-        let diminta = minta_mysql_berhenti(p.pid);
-        if !diminta && port > 0 {
+        if (minta_mysql_berhenti(p.pid) || kirim_ctrl_c(p.pid)) && p.tunggu_keluar(BATAS_RAPI) {
+            return true;
+        }
+        if port > 0 {
             if let Some(m) = mysql {
                 let admin = Path::new(&m.path).join("bin").join("mysqladmin.exe");
                 if admin.is_file() {
+                    let s = crate::settings::Settings::load();
+                    let pengguna = if s.db_pengguna.trim().is_empty() { "root".to_string() } else { s.db_pengguna.clone() };
+                    let mut env = std::collections::HashMap::new();
+                    if !s.db_sandi.is_empty() {
+                        env.insert("MYSQL_PWD".to_string(), s.db_sandi.clone());
+                    }
                     let _ = shell::run(
                         &jalur(&admin),
-                        &format!("--protocol=tcp --port={port} -u root shutdown"),
+                        &format!("--protocol=tcp --port={port} -u \"{pengguna}\" shutdown"),
                         Some(Path::new(&m.path)),
                         15_000,
-                        None,
+                        Some(&env),
                         None,
                     );
+                    if p.tunggu_keluar(BATAS_RAPI) {
+                        return true;
+                    }
                 }
             }
         }
-        if p.tunggu_keluar(BATAS_RAPI) {
+        if p.keluar() {
             return true;
         }
         shell::kill_tree(p.pid);

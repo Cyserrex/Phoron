@@ -438,6 +438,9 @@ fn tanpa_paket_dan_stop_tanpa_proses() {
 fn event_mysql_yang_tidak_ada() {
     assert!(!minta_mysql_berhenti(std::process::id()));
     assert!(!minta_mysql_berhenti(u32::MAX - 3));
+    // PID tanpa konsol yang bisa ditempeli: Ctrl+C tidak terkirim, dan konsol
+    // proses uji ini sendiri dipasang lagi.
+    assert!(!kirim_ctrl_c(u32::MAX - 3));
 }
 
 #[test]
