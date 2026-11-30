@@ -1,0 +1,4 @@
+C-Phoron-bin
+C-laragon-bin
+C-xampp
+D-xampp

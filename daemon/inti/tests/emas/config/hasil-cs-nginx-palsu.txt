@@ -1,0 +1,7 @@
+httpd=-
+myini=-
+phpinidir=-
+nginx={AKAR}\kerja\nginx-palsu\etc\nginx\nginx.conf
+fastcgi=1 port=9123 ssl=0
+diambil=-
+peringatan=Nginx melayani PHP lewat FastCGI; php-cgi.exe tidak ditemukan.

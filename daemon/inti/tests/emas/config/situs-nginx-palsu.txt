@@ -1,0 +1,6 @@
+aset|{AKAR}\kerja\nginx-palsu\www\aset|{AKAR}\kerja\nginx-palsu\www|aset.test|{AKAR}\kerja\nginx-palsu\www\aset
+blog|{AKAR}\kerja\nginx-palsu\www\blog|{AKAR}\kerja\nginx-palsu\www|blog.test|{AKAR}\kerja\nginx-palsu\www\blog
+Kafé|{AKAR}\kerja\nginx-palsu\www\Kafé|{AKAR}\kerja\nginx-palsu\www|kafe.test|{AKAR}\kerja\nginx-palsu\www\Kafé
+laravel|{AKAR}\kerja\nginx-palsu\www\laravel|{AKAR}\kerja\nginx-palsu\www|laravel.test|{AKAR}\kerja\nginx-palsu\www\laravel\public
+my project|{AKAR}\kerja\nginx-palsu\www\my project|{AKAR}\kerja\nginx-palsu\www|my-project.test|{AKAR}\kerja\nginx-palsu\www\my project
+o'brien|{AKAR}\kerja\nginx-palsu\www\o'brien|{AKAR}\kerja\nginx-palsu\www|o-brien.test|{AKAR}\kerja\nginx-palsu\www\o'brien

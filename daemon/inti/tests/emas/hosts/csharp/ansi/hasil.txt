@@ -1,0 +1,6 @@
+sync1=ok
+sync2=ok
+cadangan=1
+asli=True
+readonly=False
+nama=localhost,toko.test

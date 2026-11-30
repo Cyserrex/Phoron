@@ -1,0 +1,8 @@
+masuk\proyek\.git
+masuk\proyek\Blog Lama
+masuk\proyek\Kafé
+masuk\proyek\_draf
+masuk\proyek\aset\public
+masuk\proyek\kafe
+masuk\proyek\toko_online
+masuk\proyek\日本

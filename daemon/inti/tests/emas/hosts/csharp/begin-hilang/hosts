@@ -1,0 +1,7 @@
+127.0.0.1 localhost
+10.0.0.1 kantor.internal
+
+# === Phoron mulai ===
+127.0.0.1	baru.test
+::1	baru.test
+# === Phoron selesai ===

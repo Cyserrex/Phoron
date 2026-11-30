@@ -1,0 +1,46 @@
+  ▲ Next.js 15.0.3
+  - Local:        http://localhost:3000
+  - Network:      http://192.168.1.5:3000
+ ✓ Ready in 1834ms
+ ⚠ Port 3000 is in use, trying 3001 instead.
+Error: listen EADDRINUSE: address already in use :::3000
+Error: listen EADDRINUSE: address already in use 127.0.0.1:3000
+  code: 'EADDRINUSE',
+  port: 3000
+   - Local:        http://localhost:3001
+  VITE v5.4.2  ready in 312 ms
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: use --host to expose
+Port 5173 is in use, trying another one...
+error when starting dev server:
+Error: Port 5173 is already in use
+  ➜  Local:   http://[::1]:5174/
+ astro  v4.15.0 ready in 210 ms
+┃ Local    http://localhost:4321/
+┃ Network  use --host to expose
+[ERROR] [vite] Port 4321 is already in use
+  ┃ Local    http://127.0.0.1:4322/docs/
+
+Siap di http://127.0.0.1:8080/api.
+di http://[::1]:3000, ya
+HTTPS://LOCALHOST:443/x?y=1
+http://localhost:abc
+http://localhostx
+https://example.com lalu http://localhost:1/
+httpx://localhost lalu http://localhost:9
+http://localhost:3000/,.
+listen EADDRINUSE :::99999999
+EADDRINUSE :3000ms
+EADDRINUSE :3000.
+port 123456789012 is in use
+port 99999999999 is in use at :3005
+PORT	4321  IS ALREADY   IN USE
+address already in use :::5173 dan :8080
+x:1234 EADDRINUSE :22
+x:1234 EADDRINUSE
+EADDRINUSE lalu port 3000 is in use
+port 3000 is in use; EADDRINUSE :4000
+Address Already In Use 0.0.0.0:80
+port 3000 is used
+port3000 is in use :12
+ port 3000 is in use

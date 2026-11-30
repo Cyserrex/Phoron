@@ -1,0 +1,120 @@
+csharp\apache-hilang\etc\ssl
+csharp\apache-hilang\logs
+csharp\apache-hilang\tmp
+csharp\apache-php5\etc\apache2\alias
+csharp\apache-php5\etc\ssl
+csharp\apache-php5\logs
+csharp\apache-php5\tmp
+csharp\apache-php5\www\Kafé
+csharp\apache-php5\www\aset\public
+csharp\apache-php5\www\blog
+csharp\apache-php5\www\my project
+csharp\apache-php5\www\o'brien
+csharp\apache-php7\data
+csharp\apache-php7\etc\apache2\alias
+csharp\apache-php7\etc\ssl
+csharp\apache-php7\logs
+csharp\apache-php7\proyek2\api
+csharp\apache-php7\tmp
+csharp\apache-php7\www\Kafé
+csharp\apache-php7\www\aset\public
+csharp\apache-php7\www\blog
+csharp\apache-php7\www\my project
+csharp\apache-php7\www\o'brien
+csharp\apache-php8\etc\apache2\alias
+csharp\apache-php8\logs
+csharp\apache-php8\tmp
+csharp\apache-php8\www\Kafé
+csharp\apache-php8\www\aset\public
+csharp\apache-php8\www\blog
+csharp\apache-php8\www\my project
+csharp\apache-php8\www\o'brien
+csharp\apache-tua\etc\apache2\alias
+csharp\apache-tua\etc\ssl
+csharp\apache-tua\logs
+csharp\apache-tua\tmp
+csharp\apache-tua\www\Kafé
+csharp\apache-tua\www\aset\public
+csharp\apache-tua\www\blog
+csharp\apache-tua\www\my project
+csharp\apache-tua\www\o'brien
+csharp\hanya-mysql\logs
+csharp\hanya-mysql\tmp
+csharp\ke-folder-php\etc\apache2\alias
+csharp\ke-folder-php\etc\ssl
+csharp\ke-folder-php\logs
+csharp\ke-folder-php\tmp
+csharp\ke-folder-php\www\Kafé
+csharp\ke-folder-php\www\aset\public
+csharp\ke-folder-php\www\blog
+csharp\ke-folder-php\www\my project
+csharp\ke-folder-php\www\o'brien
+csharp\luar-bin\bin
+csharp\luar-bin\etc\apache2\alias
+csharp\luar-bin\etc\ssl
+csharp\luar-bin\logs
+csharp\luar-bin\tmp
+csharp\luar-bin\www\Kafé
+csharp\luar-bin\www\aset\public
+csharp\luar-bin\www\blog
+csharp\luar-bin\www\my project
+csharp\luar-bin\www\o'brien
+csharp\nginx-palsu\etc\apache2\sites-enabled
+csharp\nginx-palsu\logs
+csharp\nginx-palsu\tmp
+csharp\nginx-palsu\www\Kafé
+csharp\nginx-palsu\www\aset\public
+csharp\nginx-palsu\www\blog
+csharp\nginx-palsu\www\my project
+csharp\nginx-palsu\www\o'brien
+csharp\nginx-php\data
+csharp\nginx-php\etc\apache2\sites-enabled
+csharp\nginx-php\etc\ssl
+csharp\nginx-php\logs
+csharp\nginx-php\tmp
+csharp\nginx-php\www\Kafé
+csharp\nginx-php\www\aset\public
+csharp\nginx-php\www\blog
+csharp\nginx-php\www\my project
+csharp\nginx-php\www\o'brien
+masuk\apache-php5\www\Kafé
+masuk\apache-php5\www\aset\public
+masuk\apache-php5\www\blog
+masuk\apache-php5\www\my project
+masuk\apache-php5\www\o'brien
+masuk\apache-php7\proyek2\api
+masuk\apache-php7\www\Kafé
+masuk\apache-php7\www\aset\public
+masuk\apache-php7\www\blog
+masuk\apache-php7\www\my project
+masuk\apache-php7\www\o'brien
+masuk\apache-php8\www\Kafé
+masuk\apache-php8\www\aset\public
+masuk\apache-php8\www\blog
+masuk\apache-php8\www\my project
+masuk\apache-php8\www\o'brien
+masuk\apache-tua\www\Kafé
+masuk\apache-tua\www\aset\public
+masuk\apache-tua\www\blog
+masuk\apache-tua\www\my project
+masuk\apache-tua\www\o'brien
+masuk\ke-folder-php\www\Kafé
+masuk\ke-folder-php\www\aset\public
+masuk\ke-folder-php\www\blog
+masuk\ke-folder-php\www\my project
+masuk\ke-folder-php\www\o'brien
+masuk\luar-bin\www\Kafé
+masuk\luar-bin\www\aset\public
+masuk\luar-bin\www\blog
+masuk\luar-bin\www\my project
+masuk\luar-bin\www\o'brien
+masuk\nginx-palsu\www\Kafé
+masuk\nginx-palsu\www\aset\public
+masuk\nginx-palsu\www\blog
+masuk\nginx-palsu\www\my project
+masuk\nginx-palsu\www\o'brien
+masuk\nginx-php\www\Kafé
+masuk\nginx-php\www\aset\public
+masuk\nginx-php\www\blog
+masuk\nginx-php\www\my project
+masuk\nginx-php\www\o'brien

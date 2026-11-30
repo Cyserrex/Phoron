@@ -1,0 +1,21 @@
+s1	phoron.log	t	satu
+s1	phoron.log	t	Ünik ✓ ç 日本
+s1	phoron.log	t	
+s1	phoron.log	t	a\nb\tc
+s1	phoron.log	t	akhir\r
+s1	kecil.log	p	
+s1	tidak-ada.log	p	
+s1	kecil.log	t	sesudah putar
+s2	phoron.log	t	baris pertama
+s2	phoron.log	t	baris kedua
+s2	phoron.log	t	baris ketiga
+s3	apache-error.log	u	b:1100000
+s3	apache-error.log	u	c:1100000
+s3	apache-error.log	u	d:1100000
+s3	apache-error.log	u	e:1100000
+s3	apache-error.log	u	f:1100000
+s3	apache-error.log	u	g:1100000
+s3	apache-error.log	t	penutup
+s4	mysql-error.log	t	baru
+s4	mysql-error.log	p	
+s4	mysql-error.log	p	

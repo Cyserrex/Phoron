@@ -1,0 +1,8 @@
+127.0.0.1 localhost
+# catatan pengguna
+10.0.0.2 printer.kantor
+
+# === Phoron mulai ===
+127.0.0.1	baru.test
+::1	baru.test
+# === Phoron selesai ===

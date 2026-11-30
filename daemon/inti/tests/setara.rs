@@ -1,12 +1,15 @@
 //! Uji setara: Core Rust harus membaca dan menulis berkas persis seperti Core C#.
 //!
-//! Bahannya dibangkitkan `Phoron.Tests.exe setara <folder>` (lihat
-//! `src/Phoron.Tests/UjiSetara.cs`), lalu folder itu diberikan lewat variabel
-//! `PHORON_SETARA`. Tanpa variabel itu uji ini dilewati - jalankan semuanya
-//! lewat `daemon\uji_setara.ps1`.
+//! Acuannya berkas emas di `tests/emas/setara`: keluaran Core C# yang
+//! dibekukan (lihat `tests/emas/README.md`), sehingga uji ini berjalan tanpa
+//! C#, juga di CI. Pindai bin memakai kerangka folder bin
+//! (`tests/emas/kerangka`), bukan folder bin mesin yang menjalankan uji.
+//! Membuat ulang emasnya: `daemon\uji_setara.ps1` (selama Core C# masih ada).
 //!
 //! Satu fungsi uji, bukan banyak: akar Phoron adalah keadaan global proses,
 //! dan uji Rust berjalan paralel.
+
+mod bantu;
 
 use phoron_inti::ini::Ini;
 use phoron_inti::model::{kamus_set, Profile};
@@ -189,11 +192,10 @@ fn data_nyata_tidak_berubah_sesudah_muat_simpan() {
 #[test]
 fn berkas_identik_dengan_buatan_csharp() {
     let _g = KUNCI.lock().unwrap_or_else(|e| e.into_inner());
-    let Ok(akar) = std::env::var("PHORON_SETARA") else {
-        eprintln!("PHORON_SETARA tidak disetel; uji setara dilewati");
-        return;
-    };
-    let akar = PathBuf::from(akar);
+    let akar = bantu::kerja("setara");
+    bantu::salin_emas(&bantu::emas().join("setara"), &akar, &bantu::penanda(&akar));
+    let roots = bantu::pasang_kerangka(&akar.join("nyata"));
+    assert_eq!(baris_csharp(&akar.join("akar-bin.txt")), roots, "akar-bin.txt emas tidak cocok dengan kerangka");
     let masuk = akar.join("masuk");
     let cs = akar.join("csharp");
     let kerja = akar.join("rust");
@@ -238,7 +240,11 @@ fn berkas_identik_dengan_buatan_csharp() {
         paths::set_root(&d);
         let mut s = Settings::load();
         if let Some(sandi) = harapan.get(kasus, "sandi") {
-            if s.db_sandi != sandi {
+            // Sandi emas tersandi DPAPI milik akun Windows pembuatnya: di akun
+            // lain (CI) tidak terbuka, tapi berkasnya tetap harus keluar utuh.
+            if s.db_sandi.is_empty() {
+                eprintln!("{kasus}: sandi DPAPI emas tidak terbuka di akun ini; isinya tidak diperiksa");
+            } else if s.db_sandi != sandi {
                 gagal.push(format!("{kasus}: sandi DPAPI buatan C# terbaca {:?}, harusnya {sandi:?}", s.db_sandi));
             }
         }

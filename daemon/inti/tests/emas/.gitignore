@@ -1,0 +1,3 @@
+# .gitignore akar mengabaikan bin/ (hasil build); di sini bin\ adalah bagian
+# dari bahan uji (paket palsu di dalam kasus config).
+!bin/

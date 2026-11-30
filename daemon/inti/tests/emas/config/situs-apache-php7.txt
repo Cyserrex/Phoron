@@ -1,0 +1,7 @@
+aset|{AKAR}\kerja\apache-php7\www\aset|{AKAR}\kerja\apache-php7\www|aset.local|{AKAR}\kerja\apache-php7\www\aset
+blog|{AKAR}\kerja\apache-php7\www\blog|{AKAR}\kerja\apache-php7\www|blog.local|{AKAR}\kerja\apache-php7\www\blog
+Kafé|{AKAR}\kerja\apache-php7\www\Kafé|{AKAR}\kerja\apache-php7\www|kafe.local|{AKAR}\kerja\apache-php7\www\Kafé
+laravel|{AKAR}\kerja\apache-php7\www\laravel|{AKAR}\kerja\apache-php7\www|laravel.local|{AKAR}\kerja\apache-php7\www\laravel\public
+my project|{AKAR}\kerja\apache-php7\www\my project|{AKAR}\kerja\apache-php7\www|my-project.local|{AKAR}\kerja\apache-php7\www\my project
+o'brien|{AKAR}\kerja\apache-php7\www\o'brien|{AKAR}\kerja\apache-php7\www|o-brien.local|{AKAR}\kerja\apache-php7\www\o'brien
+api|{AKAR}\kerja\apache-php7\proyek2\api|{AKAR}\kerja\apache-php7\proyek2|api.local|{AKAR}\kerja\apache-php7\proyek2\api

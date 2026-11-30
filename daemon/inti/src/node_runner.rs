@@ -659,6 +659,13 @@ mod uji {
     }
 
     #[test]
+    fn baris_biasa_bukan_keluhan_port() {
+        assert_eq!(port_dari_keluhan("✓ Ready in 2.1s"), 0);
+        assert_eq!(port_dari_keluhan("  - Ready in 1.2s"), 0);
+        assert_eq!(port_dari_keluhan("Error: EADDRINUSE"), -1);
+    }
+
+    #[test]
     fn port_dari_keluhan_tepi() {
         // Ekor terakhir, dan hanya sesudah awal keluhan.
         assert_eq!(port_dari_keluhan("address already in use :::5173 dan :8080"), 8080);

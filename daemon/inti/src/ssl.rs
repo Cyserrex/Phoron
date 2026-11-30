@@ -825,10 +825,120 @@ pub(crate) mod uji {
         assert_eq!(pastikan(Some(&apache), "apache", "lokal", &["test"], &[]), HasilPastikan::CaDiganti);
         assert_ne!(std::fs::read(ca_crt_path()).unwrap(), ca_lama);
         assert!(ca_mencakup("lokal") && ca_mencakup("test"));
+        assert!(!perlu_dibuat("lokal") && !perlu_dibuat("test"), "tidak perlu dibuat ulang lagi");
 
         // CA tanpa batasan (model lama): selalu dianggap tidak mencakup.
         std::fs::copy(crt_path(), ca_crt_path()).unwrap();
         assert!(batasan_ca().is_none() && perlu_dibuat("lokal"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Isi sertifikat yang SUNGGUH dihasilkan openssl, bukan hanya berkas
+    /// konfigurasinya (padanan UjiSertifikat + UjiPalsuDitolak di Core C#):
+    /// ekstensi, SAN, penerbit, rantai, dan bukti nameConstraints ditegakkan.
+    /// Diperiksa dengan openssl itu sendiri - CryptoAPI tidak pernah menegakkan
+    /// batasan nama untuk akar yang belum dipasang.
+    #[test]
+    fn sertifikat_sungguhan_diperiksa_openssl() {
+        let Some(apache) = apache_uji() else {
+            eprintln!("(dilewati: tidak ada paket Apache yang membawa openssl.exe)");
+            return;
+        };
+        let (_g, d) = paths::sandbox_uji("ssl-periksa");
+        let openssl = find_openssl(Some(&apache)).unwrap();
+
+        let situs: Vec<String> = vec!["simpdam.test".into(), "Blog.test".into()];
+        generate::<&str>(Some(&apache), "test", &[], &situs).unwrap();
+        assert!(exists() && ca_key_path().is_file());
+        assert_eq!(std::fs::read_to_string(nama_path()).unwrap(), "blog.test\r\nsimpdam.test\r\n");
+        assert!(nama_tercakup(&["blog.test".into()]) && !nama_tercakup(&["toko.test".into()]));
+
+        // Berkas cnf situs sisa generate() dipakai sebagai OPENSSL_CONF.
+        let cnf = paths::tmp().join("phoron-ssl.cnf");
+        let jalan = |args: String| -> String {
+            let r = jalankan_openssl(&openssl, &cnf, &args);
+            assert!(r.ok(), "openssl {args}: {}", r.all());
+            r.stdout
+        };
+        let ca = jalan(format!("x509 -in \"{}\" -noout -text", ca_crt_path().display()));
+        let leaf = jalan(format!("x509 -in \"{}\" -noout -text", crt_path().display()));
+
+        assert!(ca.contains("CA:TRUE"), "{ca}");
+        assert!(leaf.contains("CA:FALSE") && !leaf.contains("CA:TRUE"), "bukan CA (syarat Firefox): {leaf}");
+        assert!(leaf.contains("TLS Web Server Authentication"), "autentikasi server: {leaf}");
+        assert!(
+            leaf.contains("DNS:localhost") && leaf.contains("DNS:blog.test") && leaf.contains("DNS:simpdam.test"),
+            "{leaf}"
+        );
+        assert!(!leaf.contains("DNS:*") && !leaf.contains("DNS:Blog"), "tanpa wildcard, huruf kecil: {leaf}");
+        assert!(ca.contains("X509v3 Name Constraints: critical"), "CA tanpa batasan bisa memalsukan situs mana pun: {ca}");
+
+        let penerbit = jalan(format!("x509 -in \"{}\" -noout -issuer", crt_path().display()));
+        let subjek_ca = jalan(format!("x509 -in \"{}\" -noout -subject", ca_crt_path().display()));
+        assert_eq!(
+            penerbit.trim().trim_start_matches("issuer=").trim(),
+            subjek_ca.trim().trim_start_matches("subject=").trim(),
+            "sertifikat situs diterbitkan CA Phoron"
+        );
+
+        // Rantai berakhir di CA ini dan lolos batasan nama.
+        let asli = jalankan_openssl(
+            &openssl,
+            &cnf,
+            &format!("verify -CAfile \"{}\" \"{}\"", ca_crt_path().display(), crt_path().display()),
+        );
+        assert!(asli.ok() && asli.all().contains(": OK"), "{}", asli.all());
+
+        // Kunci CA dipakai menandatangani google.com: harus ditolak karena
+        // melanggar batasan nama, bukan sekadar tertulis di sertifikat.
+        let palsu_cnf = d.join("palsu.cnf");
+        std::fs::write(
+            &palsu_cnf,
+            "[req]\nprompt = no\ndistinguished_name = dn\n[dn]\nCN = google.com\n\
+             [e]\nbasicConstraints = critical, CA:FALSE\nextendedKeyUsage = serverAuth\n\
+             subjectAltName = DNS:google.com\n",
+        )
+        .unwrap();
+        let (pkey, pcsr, pcrt) = (d.join("palsu.key"), d.join("palsu.csr"), d.join("palsu.crt"));
+        jalankan_openssl(
+            &openssl,
+            &palsu_cnf,
+            &format!(
+                "req -new -nodes -newkey rsa:2048 -keyout \"{}\" -out \"{}\" -config \"{}\"",
+                pkey.display(),
+                pcsr.display(),
+                palsu_cnf.display()
+            ),
+        );
+        let r = jalankan_openssl(
+            &openssl,
+            &palsu_cnf,
+            &format!(
+                "x509 -req -days 1 -in \"{}\" -CA \"{}\" -CAkey \"{}\" -set_serial 7 -out \"{}\" -extfile \"{}\" -extensions e",
+                pcsr.display(),
+                ca_crt_path().display(),
+                ca_key_path().display(),
+                pcrt.display(),
+                palsu_cnf.display()
+            ),
+        );
+        assert!(pcrt.is_file(), "sertifikat palsu harus bisa dibuat untuk diuji: {}", r.all());
+        let palsu = jalankan_openssl(
+            &openssl,
+            &cnf,
+            &format!("verify -CAfile \"{}\" \"{}\"", ca_crt_path().display(), pcrt.display()),
+        );
+        // Tidak bergantung kode keluar: verify OpenSSL lama tidak selalu
+        // mengembalikan bukan-nol saat gagal.
+        assert!(
+            !palsu.all().contains(": OK") && palsu.all().to_lowercase().contains("permitted subtree"),
+            "{}",
+            palsu.all()
+        );
+
+        // Instalasi lama: phoron.crt tanpa CA dianggap belum ada.
+        std::fs::remove_file(ca_crt_path()).unwrap();
+        assert!(!exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

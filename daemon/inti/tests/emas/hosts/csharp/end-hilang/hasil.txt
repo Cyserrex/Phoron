@@ -1,0 +1,5 @@
+sync1=ok
+cadangan=0
+asli=True
+readonly=False
+nama=baru.test,localhost,printer.kantor

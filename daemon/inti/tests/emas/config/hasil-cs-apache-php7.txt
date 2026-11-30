@@ -1,0 +1,7 @@
+httpd={AKAR}\kerja\apache-php7\etc\apache2\httpd.conf
+myini={AKAR}\kerja\apache-php7\etc\mysql\my.ini
+phpinidir={AKAR}\kerja\apache-php7\etc\php\php
+nginx=-
+fastcgi=0 port=9123 ssl=0
+diambil=-
+peringatan=Ekstensi ini tidak ada DLL-nya di php, jadi tidak ditulis ke php.ini: gd. Daftar di profil dibiarkan utuh.

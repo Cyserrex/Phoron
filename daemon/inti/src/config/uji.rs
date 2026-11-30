@@ -485,3 +485,369 @@ fn tanpa_php_ini_contoh_dan_folder_luar_bin() {
     assert!(r.ekstensi_diambil.is_none());
     let _ = fs::remove_dir_all(&d);
 }
+
+// ---------------------------------------------------------------------------
+// Butir yang dulu hanya dijaga uji C# (UjiKonfigurasiIkutWebServer, UjiFastCgi,
+// UjiOpcache, UjiXdebug, UjiWarisanPhpIni, UjiPhpIniKeFolderPhp, UjiPemindai,
+// UjiPhpPerSitus, UjiKonfigurasiNginx, UjiPaketKembar). Uji dengan biner
+// sungguhan ada di `uji_nyata`.
+
+/// Baris LoadModule yang AKTIF untuk modul ini. Sekadar mencari nama berkas
+/// selalu lulus bila httpd.conf vendor memuat "#LoadModule ..." yang
+/// dikomentari - penjaga C# pernah buta karena itu.
+fn modul_aktif(conf: &str, modul: &str) -> bool {
+    let nama = format!("{modul}_module");
+    conf.lines().any(|b| {
+        let mut k = b.split_whitespace();
+        k.next().is_some_and(|x| x.eq_ignore_ascii_case("LoadModule")) && k.next() == Some(nama.as_str())
+    })
+}
+
+/// Nilai kunci yang BERLAKU: baris terakhir yang tidak dikomentari (PHP
+/// membaca dari atas ke bawah, blok Phoron ada di bawah berkas dasar).
+fn nilai_ini(isi: &str, kunci: &str) -> Option<String> {
+    let mut hasil = None;
+    for b in isi.lines() {
+        let t = b.trim();
+        if t.starts_with(';') {
+            continue;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            if k.trim() == kunci {
+                hasil = Some(v.trim().to_string());
+            }
+        }
+    }
+    hasil
+}
+
+/// Jumlah baris aktif `<direktif> = ...` yang nilainya menyebut `nama`.
+/// `direktif` "extension" TIDAK mencakup zend_extension.
+fn baris_muat(isi: &str, direktif: &str, nama: &str) -> usize {
+    isi.lines()
+        .filter(|b| {
+            let t = b.trim().to_ascii_lowercase();
+            match t.split_once('=') {
+                Some((k, v)) => k.trim() == direktif && v.trim().trim_start_matches("php_").starts_with(nama),
+                None => false,
+            }
+        })
+        .count()
+}
+
+#[test]
+fn web_server_kosong_atau_hilang_dikeluhkan_dengan_benar() {
+    let (_g, d) = paths::sandbox_uji("cfg-pilih-kosong");
+    let ap = apache_palsu(&d.join("bin"), "2.4.54", CONF);
+    // Profil bernginx yang versinya dikosongkan, Apache kebetulan ada (apache_id
+    // terisi): tidak boleh jatuh ke config Apache, dan tidak menyebut Apache.
+    let mut p = profil(&d);
+    p.web_server = "nginx".into();
+    p.nginx_id = String::new();
+    let r = build(&p, None, Some(&ap), None, None, &[], &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.httpd_conf.is_none() && r.nginx_conf.is_none());
+    assert!(!paths::etc_apache().join("httpd.conf").exists(), "config Apache ditulis untuk profil bernginx");
+    let k: Vec<String> = r.peringatan.iter().map(teks).collect();
+    assert!(!k.iter().any(|x| x.contains("Apache")), "{k:?}");
+
+    // Web server yang DIMINTA tapi tidak ada tetap dikeluhkan, menyebut jenisnya.
+    p.nginx_id = "nginx-9.9.9".into();
+    let r = build(&p, None, None, None, None, &[], &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.peringatan.iter().map(teks).any(|x| x.contains("Nginx") && !x.contains("Apache")));
+    let r = build(&profil(&d), None, None, None, None, &[], &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.httpd_conf.is_none());
+    assert!(r.peringatan.iter().map(teks).any(|x| x.contains("Apache")));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn fastcgi_alamat_script_filename_dan_modul_proxy() {
+    let (_g, d) = paths::sandbox_uji("cfg-fcgi2");
+    let ap = apache_palsu(&d.join("bin"), "2.4.54", CONF);
+    // Pemindai menebak thread-safe dari nama folder, tapi DLL modul Apache-nya
+    // tidak ada: tetap FastCGI, dan modul proxy ikut dimuat.
+    let mut php = php_palsu(&d.join("bin"), "php-8.3-uji", "8.3.12", false, &[], "");
+    php.thread_safe = true;
+    let r = build(&profil(&d), Some(&php), Some(&ap), None, None, &[], &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.php_fastcgi, "malah memakai mod_php");
+    let h = isi(r.httpd_conf.as_ref().unwrap());
+    assert!(modul_aktif(&h, "proxy") && modul_aktif(&h, "proxy_fcgi"), "jalur FastCGI tanpa modulnya");
+    let mp = isi(&paths::etc_apache().join("mod_php.conf"));
+    assert!(mp.contains(&format!("fcgi://127.0.0.1:{}/\"", r.fastcgi_port)), "alamat FastCGI tanpa garis miring");
+    assert!(mp.contains("SCRIPT_FILENAME") && mp.contains(setel_nama_berkas_fcgi()));
+    assert!(!mp.contains("%{DOCUMENT_ROOT}%{REQUEST_URI}"), "rakitan lama salah untuk Alias /phoron");
+    assert!(!mp.contains("LoadModule php"), "FastCGI tidak memuat modul PHP Apache");
+
+    // PHP thread-safe tanpa kolam: tidak ada modul proxy maupun blok FastCGI.
+    let ts = php_palsu(&d.join("bin"), "php-8.3.12", "8.3.12", true, &[], "");
+    let r = build(&profil(&d), Some(&ts), Some(&ap), None, None, &[], &Opsi::default(), Vec::new()).unwrap();
+    assert!(!r.php_fastcgi);
+    let h = isi(r.httpd_conf.as_ref().unwrap());
+    assert!(!modul_aktif(&h, "proxy") && !modul_aktif(&h, "proxy_fcgi"));
+    let mp = isi(&paths::etc_apache().join("mod_php.conf"));
+    assert!(!mp.contains("proxy:fcgi") && !mp.contains("ProxyFCGISetEnvIf"));
+    assert!(mp.contains("LoadModule php_module \""));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn opcache_dan_xdebug_lewat_zend_extension() {
+    let (_g, d) = paths::sandbox_uji("cfg-opcache");
+    let php = php_palsu(&d.join("bin"), "php-8.3.12", "8.3.12", true, &["mbstring", "opcache", "xdebug"], "");
+    let tulis = |p: &Profile, opcache: bool| -> String {
+        let dir = write_php_ini(p, &php, &mut Hasil::default(), false, opcache).unwrap();
+        isi(&Path::new(&dir).join("php.ini"))
+    };
+    // Profil SENGAJA tidak menyebut opcache: profil lama tidak akan pernah menyebutnya.
+    let mut p = profil(&d);
+    p.php_extensions = vec!["mbstring".into()];
+    let t = tulis(&p, true);
+    assert_eq!(baris_muat(&t, "zend_extension", "opcache"), 1, "opcache tidak dimuat");
+    assert_eq!(baris_muat(&t, "extension", "opcache"), 0, "opcache sebagai extension biasa tidak dimuat PHP");
+    assert_eq!(nilai_ini(&t, "opcache.enable").as_deref(), Some("1"));
+    // Dua syarat ngoding: berkas yang baru disimpan berlaku pada permintaan berikutnya.
+    assert_eq!(nilai_ini(&t, "opcache.validate_timestamps").as_deref(), Some("1"));
+    assert_eq!(nilai_ini(&t, "opcache.revalidate_freq").as_deref(), Some("0"));
+    assert_eq!(nilai_ini(&t, "opcache.enable_cli").as_deref(), Some("0"));
+
+    // Sakelar mati benar-benar mematikan.
+    let t = tulis(&p, false);
+    assert_eq!(baris_muat(&t, "zend_extension", "opcache"), 0);
+    assert_eq!(nilai_ini(&t, "opcache.enable"), None);
+
+    // Profil tetap berhak menimpa setelan opcache.
+    let mut timpa = p.clone();
+    kamus_set(&mut timpa.php_ini_overrides, "opcache.memory_consumption", "256");
+    assert_eq!(nilai_ini(&tulis(&timpa, true), "opcache.memory_consumption").as_deref(), Some("256"));
+
+    // Profil yang MEMANG menyebut opcache tidak memuatnya dua kali.
+    let mut sebut = p.clone();
+    sebut.php_extensions = vec!["mbstring".into(), "opcache".into()];
+    assert_eq!(baris_muat(&tulis(&sebut, true), "zend_extension", "opcache"), 1);
+
+    // xdebug lewat zend_extension ("Xdebug MUST be loaded as a Zend extension").
+    let mut xd = p.clone();
+    xd.php_extensions = vec!["mbstring".into(), "xdebug".into()];
+    let t = tulis(&xd, false);
+    assert!(t.contains("\r\nzend_extension = xdebug\r\n"));
+    assert_eq!(baris_muat(&t, "extension", "xdebug"), 0);
+    assert!(t.contains("\r\nextension = mbstring\r\n"), "ekstensi biasa tetap extension");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn ekstensi_bentuk_dll_menurut_versi() {
+    let p = |v: &str| BinPackage::baru(BinKind::Php, "p", "p", v);
+    assert_eq!(extension_value(&p("5.6.40"), "curl"), "php_curl.dll");
+    assert_eq!(extension_value(&p("7.1.33"), "curl"), "php_curl.dll");
+    assert_eq!(extension_value(&p("7.2.0"), "curl"), "curl");
+    assert_eq!(extension_value(&p("8.3.12"), "curl"), "curl");
+}
+
+#[test]
+fn warisan_php_ini_php_lama_dan_keluaran_phoron() {
+    let (_g, d) = paths::sandbox_uji("cfg-warisan");
+    let php = php_palsu(
+        &d.join("bin"),
+        "php-5.6.40",
+        "5.6.40",
+        true,
+        &["mbstring", "exif", "gd2"],
+        "short_open_tag = Off\nmemory_limit = 128M\nmax_input_vars = 1000\n",
+    );
+    let ini_php = Path::new(&php.path).join("php.ini");
+    // Folder PHP pinjaman dari Laragon: short_open_tag=On bertahun-tahun.
+    berkas(
+        &ini_php,
+        "short_open_tag = On\nmax_input_vars = 5000\nextension=php_mbstring.dll\n\
+         extension=php_exif.dll   ; harus setelah mbstring\n;extension=php_tidak_dipakai.dll\nextension=php_gd2.dll\n",
+    );
+    let tulis = |p: &Profile| -> (String, Hasil) {
+        let mut r = Hasil::default();
+        let dir = write_php_ini(p, &php, &mut r, false, false).unwrap();
+        (isi(&Path::new(&dir).join("php.ini")), r)
+    };
+
+    // Profil belum punya daftar: php.ini yang dipakai jadi dasar, ekstensinya diambil alih.
+    let (t, r) = tulis(&profil(&d));
+    assert!(t.contains("\r\nshort_open_tag = On\r\n"), "short_open_tag dari php.ini yang dipakai");
+    assert!(t.contains("\r\nmax_input_vars = 5000\r\n"));
+    assert_eq!(r.ekstensi_diambil, Some(vec!["mbstring".to_string(), "exif".into(), "gd2".into()]));
+    assert!(t.contains("\r\nextension = php_mbstring.dll\r\n"), "PHP < 7.2: nama DLL");
+    let (im, ie) = (t.find("extension = php_mbstring.dll").unwrap(), t.find("extension = php_exif.dll").unwrap());
+    assert!(im < ie, "urutan dipertahankan (exif setelah mbstring)");
+
+    // Profil yang sudah punya daftar tidak diambil alih.
+    let mut punya = profil(&d);
+    punya.php_extensions = vec!["gd2".into()];
+    let (t, r) = tulis(&punya);
+    assert!(r.ekstensi_diambil.is_none());
+    assert!(!t.contains("extension = php_mbstring.dll") && t.contains("\r\nextension = php_gd2.dll\r\n"));
+
+    // Penimpaan profil mengalahkan php.ini dasar.
+    let mut timpa = profil(&d);
+    kamus_set(&mut timpa.php_ini_overrides, "short_open_tag", "Off");
+    assert_eq!(nilai_ini(&tulis(&timpa).0, "short_open_tag").as_deref(), Some("Off"));
+
+    // php.ini yang ternyata keluaran Phoron tidak dijadikan dasar (tidak menumpuk).
+    let (pertama, _) = tulis(&profil(&d));
+    fs::write(&ini_php, &pertama).unwrap();
+    let (kedua, _) = tulis(&profil(&d));
+    assert_eq!(kedua.matches(PENANDA_BUATAN_PHORON).count(), 1, "keluaran Phoron dipakai sebagai dasar");
+    assert!(kedua.len() < pertama.len() + 200, "{} lalu {}", pertama.len(), kedua.len());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn php_ini_ke_folder_php_cadangan_sekali_dan_baku_tidak_menyentuh() {
+    let (_g, d) = paths::sandbox_uji("cfg-kefolder");
+    // Folder PHP TIRUAN di luar bin Phoron (mis. milik Laragon).
+    let php = php_palsu(&d.join("luar"), "php-palsu", "8.3.0", true, &[], "memory_limit = 128M\nextension=php_bawaan.dll\n");
+    let ini_php = Path::new(&php.path).join("php.ini");
+    let cadangan = Path::new(&php.path).join("php.ini.sebelum-phoron");
+    berkas(&ini_php, "; punya pengelola lain\nmemory_limit = 999M\nextension=php_punya_orang.dll\n");
+    let mut p = profil(&d);
+    kamus_set(&mut p.php_ini_overrides, "memory_limit", "256M");
+
+    let mut r1 = Hasil::default();
+    let dir = write_php_ini(&p, &php, &mut r1, true, false).unwrap();
+    assert_eq!(dir, php.path, "php.ini ditulis ke folder PHP");
+    assert!(isi(&cadangan).contains("punya pengelola lain"), "cadangan berisi berkas asli");
+    let isi1 = isi(&ini_php);
+    assert!(isi1.contains("\r\nmemory_limit = 256M\r\n"));
+    assert!(!isi1.contains("\nextension=php_punya_orang.dll"), "ekstensi pengelola lain tidak dimatikan");
+    assert!(r1.peringatan.iter().map(teks).any(|w| w.contains("TIDAK milik Phoron")));
+
+    // Ditulis dua kali: tidak menumpuk, cadangan tidak ditimpa hasil Phoron.
+    write_php_ini(&p, &php, &mut Hasil::default(), true, false).unwrap();
+    assert_eq!(isi(&ini_php).len(), isi1.len());
+    assert!(isi(&cadangan).contains("punya pengelola lain"));
+
+    // Baku (mati): menulis ke etc\php, folder PHP tidak disentuh.
+    fs::write(&ini_php, "; disentuh pengelola lain\n").unwrap();
+    let dir4 = write_php_ini(&p, &php, &mut Hasil::default(), false, false).unwrap();
+    assert_eq!(dir4, jalur(&d.join(r"etc\php\php-palsu")));
+    assert_eq!(isi(&ini_php), "; disentuh pengelola lain\n");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn kolam_tidak_menyentuh_situs_lain_dan_profil_tetap_mod_php() {
+    let (_g, d) = paths::sandbox_uji("cfg-kolam2");
+    let ts = php_palsu(&d.join("bin"), "php-8.3.12", "8.3.12", true, &["mbstring"], "");
+    let lain = php_palsu(&d.join("bin"), "php-7.4.0", "7.4.0", false, &["curl"], "extension=curl\n");
+    let ap = apache_palsu(&d.join("bin"), "2.4.54", CONF);
+    let (a, b) = (situs_uji(&d, "lama"), situs_uji(&d, "baru"));
+    let s = [a.clone(), b.clone()];
+    let mut p = profil(&d);
+    p.php_extensions = vec!["mbstring".into()];
+
+    // Tanpa penimpaan: tidak ada kolam, tidak ada ongkos proxy.
+    let r = build(&p, Some(&ts), Some(&ap), None, None, &s, &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.kolam.is_empty());
+    assert!(!modul_aktif(&isi(r.httpd_conf.as_ref().unwrap()), "proxy_fcgi"));
+    assert!(!isi(&paths::etc_apache().join("mod_php.conf")).contains("proxy:fcgi"));
+
+    let kolam = vec![Kolam::baru(lain.clone(), vec!["curl".into()], Vec::new(), vec![b.clone()])];
+    let r = build(&p, Some(&ts), Some(&ap), None, None, &s, &Opsi::default(), kolam).unwrap();
+    assert_eq!(r.kolam.len(), 1);
+    assert_eq!(r.kolam[0].port, r.fastcgi_port + 1, "port sesudah php-cgi profil");
+    assert!(!r.php_fastcgi, "PHP profil tetap mod_php");
+    let mp = isi(&paths::etc_apache().join("mod_php.conf"));
+    assert!(mp.contains("LoadModule php_module \""));
+    assert!(mp.contains(&format!("<Directory \"{}\">", fwd(&b.path))));
+    assert!(mp.contains(&format!("SetHandler \"proxy:fcgi://127.0.0.1:{}/\"", r.fastcgi_port + 1)));
+    assert!(!mp.contains(&fwd(&a.path)), "folder situs A ikut disentuh");
+    assert!(mp.contains("CGIPassAuth On") && mp.contains(setel_nama_berkas_fcgi()));
+    assert!(modul_aktif(&isi(r.httpd_conf.as_ref().unwrap()), "proxy_fcgi"));
+    // php.ini kolam memakai daftar ekstensinya SENDIRI.
+    let ki = isi(&Path::new(&r.kolam[0].folder_ini).join("php.ini"));
+    assert_eq!(baris_muat(&ki, "extension", "curl"), 1);
+    assert_eq!(baris_muat(&ki, "extension", "mbstring"), 0, "daftar profil bocor ke PHP versi lain");
+    assert!(r.ekstensi_diambil.is_none());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn nginx_log_akses_beranda_dan_include_ada() {
+    let (_g, d) = paths::sandbox_uji("cfg-nginx2");
+    let ng = BinPackage::baru(BinKind::Nginx, "nginx-1.27", &jalur(&d.join(r"bin\nginx")), "1.27.0");
+    berkas(&d.join(r"bin\nginx\conf\mime.types"), "types {}\n");
+    let php = php_palsu(&d.join("bin"), "php-8.3.12", "8.3.12", false, &[], "");
+    let mut p = profil(&d);
+    p.web_server = "nginx".into();
+    p.nginx_id = ng.id.clone();
+    let s = [situs_uji(&d, "toko")];
+
+    let r = build(&p, Some(&php), None, None, Some(&ng), &s, &Opsi::default(), Vec::new()).unwrap();
+    let n = isi(r.nginx_conf.as_ref().unwrap());
+    assert!(n.contains("nginx-access.log") && !n.contains("access_log off"), "log rinci menyala");
+    assert_eq!(n.matches("location = / ").count(), 1, "beranda di akar hanya server bawaan");
+    // Setiap berkas yang di-include ada (nginx menolak SELURUH config bila tidak),
+    // dan tidak ada include bernama telanjang.
+    for b in n.lines().map(str::trim).filter(|b| b.starts_with("include ")) {
+        let j = b.split('"').nth(1).unwrap_or_else(|| panic!("include tanpa jalur penuh: {b}"));
+        assert!(Path::new(j).is_file(), "berkas include tidak ada: {j}");
+    }
+
+    let o = Opsi { log_akses: false, beranda_di_akar: false, ..Opsi::default() };
+    let r = build(&p, Some(&php), None, None, Some(&ng), &s, &o, Vec::new()).unwrap();
+    let n = isi(r.nginx_conf.as_ref().unwrap());
+    assert!(n.contains("access_log off;") && !n.contains("nginx-access.log"));
+    assert!(!n.contains("location = /"), "beranda di akar mati: tidak ada pengalihan");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn folder_php_ini_paket_kembar_terpisah() {
+    let (_g, d) = paths::sandbox_uji("cfg-kembar-ini");
+    let pk = |path: &str, root: &str, versi: &str| {
+        let mut p = BinPackage::baru(BinKind::Php, "php", path, versi);
+        p.source_root = root.into();
+        p
+    };
+    let mut v = vec![pk(r"D:\xampp\php", r"D:\xampp", "5.6.40"), pk(r"C:\xampp\php", r"C:\xampp", "5.6.38")];
+    crate::bin::tandai_kembar(&mut v);
+    assert_ne!(folder_php_ini(&v[0], false), folder_php_ini(&v[1], false), "php.ini kembar dipakai bersama");
+    // Paket yang selama ini dipakai tidak berpindah folder php.ini.
+    assert_eq!(folder_php_ini(&v[0], false), jalur(&d.join(r"etc\php\php")));
+    assert_eq!(folder_php_ini(&v[1], true), r"C:\xampp\php");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Padanan UjiFolderDataKembar C#: folder data lama tanpa penanda tetap milik
+/// paket yang dulu memakainya, catatan pemilik tidak ditimpa kembaran, dan
+/// urutan folder bin yang berubah tidak membuat kembaran mengambilnya.
+#[test]
+fn folder_data_kembar_saat_urutan_bin_berubah() {
+    let (_g, d) = paths::sandbox_uji("cfg-mysql-urutan");
+    let buat = |root: &Path, versi: &str| {
+        let dir = root.join("mysql");
+        fs::create_dir_all(&dir).unwrap();
+        let mut m = BinPackage::baru(BinKind::MySql, "mysql", &jalur(&dir), versi);
+        m.source_root = jalur(root);
+        m
+    };
+    let (rd, rc) = (d.join("xd"), d.join("xc"));
+    let mut v = vec![buat(&rd, "10.1.38"), buat(&rc, "10.1.36")];
+    crate::bin::tandai_kembar(&mut v);
+    let (dm, cm) = (v[0].clone(), v[1].clone());
+    assert_ne!(mysql_data_dir(&dm), mysql_data_dir(&cm));
+
+    let lama = jalur(&d.join(r"data\mysql"));
+    fs::create_dir_all(&lama).unwrap();
+    assert_eq!(mysql_data_dir(&dm), lama, "folder lama tanpa penanda milik paket yang dulu memakainya");
+    assert_ne!(mysql_data_dir(&cm), lama, "... dan TIDAK dipakai kembarannya");
+    catat_pemilik_data(&lama, Some(&dm));
+    assert_eq!(pemilik_data(&lama), Some(dm.path.clone()));
+    catat_pemilik_data(&lama, Some(&cm));
+    assert_eq!(pemilik_data(&lama), Some(dm.path.clone()), "catatan pemilik ditimpa kembaran");
+
+    // Urutan bin berubah: kini xc yang "pertama" dan berkunci polos "mysql".
+    let mut v2 = vec![buat(&rc, "10.1.36"), buat(&rd, "10.1.38")];
+    crate::bin::tandai_kembar(&mut v2);
+    assert_eq!(v2[0].kunci(), "mysql");
+    assert_eq!(mysql_data_dir(&v2[1]), lama, "pemilik tetap menemukan folder datanya");
+    assert_ne!(mysql_data_dir(&v2[0]), lama, "kembaran mengambil folder yang bukan miliknya");
+    let _ = fs::remove_dir_all(&d);
+}

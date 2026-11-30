@@ -1,0 +1,7 @@
+httpd={AKAR}\kerja\apache-tua\etc\apache2\httpd.conf
+myini=-
+phpinidir={AKAR}\kerja\apache-tua\etc\php\php-8.3.12-Win32-vs16-x64
+nginx=-
+fastcgi=0 port=9123 ssl=0
+diambil=bz2,curl,fileinfo,gd,intl,mbstring,exif,mysqli,oci8_19,openssl,pdo_mysql,pdo_oci,pdo_pgsql,pdo_sqlite,sqlite3,xsl
+peringatan=Versi PHP per situs butuh Apache 2.4.26 ke atas; Apache 2.4.23 belum mengenal ProxyFCGISetEnvIf. Semua situs memakai PHP profil.

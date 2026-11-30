@@ -218,4 +218,37 @@ mod uji {
         assert_eq!(fs::read_to_string(&f).unwrap(), "sekarang berputar\r\n");
         let _ = fs::remove_dir_all(&d);
     }
+
+    /// Baris yang tergeser PINDAH ke `.1`, tidak hilang; dan sesudah banyak
+    /// putaran hanya `SIMPAN_LAMA` generasi terbaru yang tersisa. Tiap
+    /// putaran didahului penulisan, seperti di kenyataan: `putar` hanya
+    /// dipanggil dari `tambah`, jadi log yang diam tidak pernah berputar.
+    #[test]
+    fn generasi_terbaru_disimpan_yang_tertua_dibuang() {
+        let (_f, d) = folder("generasi");
+        let f = d.join("phoron.log");
+        tambah(&f, "penanda sebelum putaran");
+        putar(&f);
+        tambah(&f, "penanda sesudah putaran");
+        assert_eq!(fs::read_to_string(&f).unwrap(), "penanda sesudah putaran\r\n");
+        assert_eq!(fs::read_to_string(ke(&f, 1)).unwrap(), "penanda sebelum putaran\r\n");
+
+        for i in 0..6 {
+            tambah(&f, &format!("isi generasi {i}"));
+            putar(&f);
+        }
+        let lama: Vec<String> = fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("phoron.log."))
+            .collect();
+        assert_eq!(lama.len(), SIMPAN_LAMA as usize, "{lama:?}");
+        assert_eq!(fs::read_to_string(ke(&f, 1)).unwrap(), "isi generasi 5\r\n");
+        assert_eq!(fs::read_to_string(ke(&f, 3)).unwrap(), "isi generasi 3\r\n");
+        for n in 1..=SIMPAN_LAMA {
+            assert!(!fs::read_to_string(ke(&f, n)).unwrap().contains("isi generasi 0"), "generasi tertua tersisa di .{n}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
 }

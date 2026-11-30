@@ -238,4 +238,37 @@ mod uji {
         assert!(conflicts(&q, false, true, true).iter().any(|u| u.port as i32 == port));
         assert!(conflicts(&q, false, true, false).iter().all(|u| u.port as i32 != port));
     }
+
+    /// Yang dilihat web server YANG DIPILIH profil, bukan sembarang id yang
+    /// terisi: profil bernginx dengan Apache terisi tetap tidak punya web.
+    #[test]
+    fn pakai_web_mengikuti_web_server_yang_dipilih() {
+        let a = Profile { apache_id: "httpd-2.4.57-win64-VS16".into(), web_server: "apache".into(), ..Profile::default() };
+        assert!(a.pakai_web());
+        assert!(!a.pakai_mysql());
+        let mut n = Profile {
+            apache_id: "httpd-2.4.57-win64-VS16".into(),
+            web_server: "nginx".into(),
+            ..Profile::default()
+        };
+        assert!(!n.pakai_web(), "nginx dipilih tapi kosong");
+        n.nginx_id = "nginx-1.27.1".into();
+        assert!(n.pakai_web());
+        assert_eq!(n.web_id(), "nginx-1.27.1");
+    }
+
+    #[test]
+    fn profil_tanpa_web_tidak_memeriksa_port_web() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port() as i32;
+        let p = Profile { http_port: port, https_port: port, ..Profile::default() };
+        assert!(conflicts(&p, true, true, true).is_empty());
+        // Nginx dipilih tapi kosong, Apache terisi: tetap tanpa web.
+        let n = Profile { web_server: "nginx".into(), apache_id: "httpd".into(), ..p.clone() };
+        assert!(conflicts(&n, true, true, true).is_empty());
+        let a = Profile { apache_id: "httpd".into(), ..p.clone() };
+        assert!(conflicts(&a, false, true, true).iter().any(|u| u.port as i32 == port));
+        assert!(conflicts(&a, true, false, true).is_empty(), "web yang sedang jalan tidak diperiksa");
+        drop(l);
+    }
 }

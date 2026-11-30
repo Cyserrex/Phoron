@@ -1,0 +1,14 @@
+127.0.0.1 localhost
+
+# === Phoron mulai ===
+127.0.0.1	10-a.test
+::1	10-a.test
+127.0.0.1	alpha.test
+::1	alpha.test
+127.0.0.1	beta.TEST
+::1	beta.TEST
+127.0.0.1	Zeta.test
+::1	Zeta.test
+127.0.0.1	_x.test
+::1	_x.test
+# === Phoron selesai ===

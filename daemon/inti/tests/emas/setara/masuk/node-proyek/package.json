@@ -1,0 +1,1 @@
+{ "name": "x", "scripts": { "dev": "next dev", "build": "echo { } && next build", "x\"y": "a:b", "dev": "lagi" }, "dependencies": { "astro": "5", "next": "15" } }

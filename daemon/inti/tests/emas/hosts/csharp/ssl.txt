@@ -1,0 +1,4 @@
+generate=ok
+mencakup-test=True
+mencakup-local=True
+mencakup-com=False

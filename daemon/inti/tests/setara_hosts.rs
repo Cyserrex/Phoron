@@ -1,19 +1,23 @@
 //! Uji setara fitur "berkas hosts dan HTTPS": hasil tulis Rust harus identik
 //! dengan Core C#.
 //!
-//! Bahannya dibangkitkan `Phoron.Tests.exe setara-modul hosts <folder>` (lihat
-//! `src/Phoron.Tests/UjiSetaraHosts.cs`), lalu folder itu diberikan lewat
-//! `PHORON_SETARA_HOSTS`. Tanpa variabel itu uji ini dilewati diam-diam -
-//! jalankan lewat `daemon\uji_setara_modul.ps1 hosts`.
+//! Acuannya berkas emas di `tests/emas/hosts`: keluaran Core C# yang
+//! dibekukan (lihat `tests/emas/README.md`), sehingga uji ini berjalan tanpa
+//! C#, juga di CI. Membuat ulang emasnya: `daemon\uji_setara_modul.ps1 hosts`
+//! (selama Core C# masih ada).
 //!
 //! Berkas hosts sistem tidak pernah disentuh: tiap kasus memakai salinan di
-//! folder sementara. Bagian SSL hanya MEMBACA paket Apache (openssl.exe) dan
-//! menulis sertifikat di sandbox; tidak ada yang dipasang ke Trusted Root.
+//! folder kerja. CA buatan C# (sertifikat publiknya saja yang dibekukan)
+//! dibaca Rust tanpa openssl. Membuat sertifikat dengan Rust butuh openssl.exe
+//! dari paket Apache yang terpasang (hanya DIBACA); tanpa itu bagian itu
+//! dilewati. Tidak ada yang dipasang ke Trusted Root.
 //!
 //! Satu fungsi uji: akar Phoron dan jalur hosts adalah keadaan global proses.
 
+mod bantu;
+
 use phoron_inti::model::{BinKind, BinPackage};
-use phoron_inti::{hosts, hsts, paths, ssl};
+use phoron_inti::{bin, deteksi, hosts, hsts, paths, ssl};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -109,16 +113,27 @@ fn openssl_teks(openssl: &Path, crt: &Path) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
+/// Paket Apache terpasang yang membawa openssl.exe, dicari seperti versi C#
+/// mencarinya (bin Phoron, pengelola lain, Laragon). Hanya dibaca.
+fn apache_dengan_openssl() -> Option<BinPackage> {
+    let mut akar = vec![r"C:\Phoron\bin".to_string()];
+    akar.extend(deteksi::folder_bin_terpasang());
+    akar.push(r"C:\laragon\bin".to_string());
+    akar.dedup();
+    bin::scan_all(&akar)
+        .into_iter()
+        .find(|p| p.kind == BinKind::Apache && ssl::find_openssl(Some(p)).is_some())
+}
+
 fn bagian_ssl(akar: &Path, kerja: &Path, gagal: &mut Vec<String>) {
-    let Ok(apache_path) = fs::read_to_string(akar.join("masuk").join("apache.txt")) else {
-        eprintln!("(SSL dilewati: tidak ada paket Apache yang membawa openssl.exe)");
+    let cs_akar = akar.join("csharp").join("ssl-akar");
+    if !cs_akar.join(r"etc\ssl\phoron-ca.crt").is_file() {
+        // Emas dibuat di mesin tanpa openssl: C# tidak membuat CA.
+        eprintln!("(SSL dilewati: emas tidak memuat CA buatan C#)");
         return;
-    };
-    let apache = BinPackage::baru(BinKind::Apache, "apache", apache_path.trim(), "");
-    let openssl = ssl::find_openssl(Some(&apache)).expect("openssl.exe di paket Apache");
+    }
 
     // CA buatan C#: dibaca dengan CryptoAPI dari Rust.
-    let cs_akar = akar.join("csharp").join("ssl-akar");
     paths::set_root(&cs_akar);
     let r = format!(
         "generate=ok\nmencakup-test={}\nmencakup-local={}\nmencakup-com={}",
@@ -132,6 +147,12 @@ fn bagian_ssl(akar: &Path, kerja: &Path, gagal: &mut Vec<String>) {
     if r != c {
         gagal.push(format!("ssl.txt (CA buatan C# dibaca Rust)\n--- C# ---\n{c}\n--- Rust ---\n{r}"));
     }
+
+    let Some(apache) = apache_dengan_openssl() else {
+        eprintln!("(SSL buatan Rust dilewati: tidak ada paket Apache yang membawa openssl.exe)");
+        return;
+    };
+    let openssl = ssl::find_openssl(Some(&apache)).expect("openssl.exe di paket Apache");
 
     // Sertifikat buatan Rust di sandbox sendiri.
     let d = kerja.join("ssl-akar");
@@ -206,12 +227,9 @@ fn bagian_ssl(akar: &Path, kerja: &Path, gagal: &mut Vec<String>) {
 
 #[test]
 fn setara_dengan_csharp() {
-    let Ok(akar) = std::env::var("PHORON_SETARA_HOSTS") else {
-        return;
-    };
-    let akar = PathBuf::from(akar);
-    let kerja = std::env::temp_dir().join(format!("phoron-setara-hosts-rs-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&kerja);
+    let akar = bantu::kerja("hosts");
+    bantu::salin_emas(&bantu::emas().join("hosts"), &akar, &bantu::penanda(&akar));
+    let kerja = akar.join("rust");
     let mut gagal = Vec::new();
 
     let mut kasus: Vec<PathBuf> =

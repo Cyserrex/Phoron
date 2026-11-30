@@ -1,15 +1,18 @@
 //! Uji setara fitur "tulis konfigurasi": Core Rust harus menulis berkas yang
-//! SAMA PERSIS dengan ConfigWriter C# untuk paket bin sungguhan di mesin ini.
+//! SAMA PERSIS dengan ConfigWriter C#.
 //!
-//! Bahannya dibangkitkan `Phoron.Tests.exe setara-modul config <folder>`
-//! (src/Phoron.Tests/UjiSetaraConfig.cs) lalu diberikan lewat
-//! `PHORON_SETARA_CONFIG`. Tanpa variabel itu uji ini dilewati - jalankan
-//! lewat `daemon\uji_setara_modul.ps1 config`.
+//! Acuannya berkas emas di `tests/emas/config`: keluaran ConfigWriter C#
+//! yang dibekukan (lihat `tests/emas/README.md`). Paketnya dari kerangka
+//! folder bin (`tests/emas/kerangka`: susunan dan berkas teks paket PHP,
+//! Apache, Nginx, MySQL sungguhan, tanpa biner), ditambah paket palsu di
+//! dalam tiap kasus. Uji ini berjalan tanpa C#, juga di CI. Membuat ulang
+//! emasnya: `daemon\uji_setara_modul.ps1 config` (selama Core C# masih ada).
 //!
 //! Tiap kasus disalin dari masuk\<kasus> ke kerja\<kasus> - jalur yang sama
 //! dengan yang dipakai C# - lalu seluruh berkas dibandingkan byte demi byte
-//! dengan csharp\<kasus>. Bila Apache ada, httpd.conf buatan Rust juga diuji
-//! dengan `httpd.exe -t`.
+//! dengan csharp\<kasus>.
+
+mod bantu;
 
 use phoron_inti::config::{self, Kolam, Opsi};
 use phoron_inti::model::{BinKind, BinPackage, Site};
@@ -17,7 +20,6 @@ use phoron_inti::{paths, profile_store};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn baris(f: &Path) -> Vec<String> {
     let t = fs::read_to_string(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
@@ -137,57 +139,12 @@ fn hasil(r: &config::Hasil) -> Vec<String> {
     b
 }
 
-/// `httpd -t` pada config buatan Rust; PATH diberi folder PHP supaya DLL
-/// pendamping modul PHP termuat seperti saat Phoron menyalakan Apache.
-fn uji_live(apache: &BinPackage, php: Option<&BinPackage>, conf: &Path, gagal: &mut Vec<String>) {
-    let exe = Path::new(&apache.path).join(r"bin\httpd.exe");
-    if !exe.is_file() {
-        return;
-    }
-    let mut path = std::env::var("PATH").unwrap_or_default();
-    if let Some(p) = php {
-        path = format!("{};{path}", p.path);
-    }
-    let out = Command::new(&exe).args(["-t", "-f"]).arg(conf).env("PATH", path).output().unwrap();
-    let teks = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    eprintln!("  httpd -t ({}): {}", apache.id, teks.trim());
-    if !teks.contains("Syntax OK") {
-        gagal.push(format!("httpd -t {} gagal: {}", conf.display(), teks.trim()));
-    }
-}
-
-/// `nginx -t` pada nginx.conf buatan Rust. ServiceManager memakai folder paket
-/// sebagai prefiks; di uji prefiksnya sandbox (dengan logs\ dan temp\ seperti
-/// paket nginx) supaya tidak ada yang ditulis ke folder bin.
-fn uji_live_nginx(nginx: &BinPackage, conf: &Path, prefiks: &Path, gagal: &mut Vec<String>) {
-    let exe = Path::new(&nginx.main_exe);
-    if !exe.is_file() || fs::metadata(exe).is_ok_and(|m| m.len() == 0) {
-        return;
-    }
-    fs::create_dir_all(prefiks.join("logs")).unwrap();
-    fs::create_dir_all(prefiks.join("temp")).unwrap();
-    let out = Command::new(exe)
-        .arg("-t")
-        .arg("-p")
-        .arg(format!("{}\\", prefiks.display()))
-        .arg("-c")
-        .arg(conf)
-        .output()
-        .unwrap();
-    let teks = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    eprintln!("  nginx -t ({}): {}", nginx.id, teks.trim());
-    if !teks.contains("test is successful") {
-        gagal.push(format!("nginx -t {} gagal: {}", conf.display(), teks.trim()));
-    }
-}
-
 #[test]
 fn config_setara_dengan_csharp() {
-    let Ok(akar) = std::env::var("PHORON_SETARA_CONFIG") else {
-        eprintln!("PHORON_SETARA_CONFIG tidak disetel - uji setara config dilewati");
-        return;
-    };
-    let akar = PathBuf::from(akar);
+    let akar = bantu::kerja("config");
+    bantu::salin_emas(&bantu::emas().join("config"), &akar, &bantu::penanda(&akar));
+    let roots = bantu::pasang_kerangka(&akar.join("nyata"));
+    eprintln!("kerangka bin: {} akar", roots.len());
     let semua = paket(&akar);
     let cari = |k: &str| -> Option<BinPackage> {
         if k.is_empty() {
@@ -292,18 +249,8 @@ fn config_setara_dengan_csharp() {
         }
         eprintln!("  {sama} berkas identik, {} peringatan", r.peringatan.len());
 
-        // PHP palsu membawa DLL modul kosong yang mustahil dimuat Apache, dan
-        // Apache palsu (kasus apache-tua) tidak punya httpd.exe.
-        let php_palsu = php.as_ref().is_some_and(|p| {
-            !p.apache_module_dll.is_empty() && fs::metadata(&p.apache_module_dll).is_ok_and(|m| m.len() == 0)
-        });
-        if let (Some(conf), Some(ap), false) = (&r.httpd_conf, &apache, php_palsu) {
-            uji_live(ap, php.as_ref(), conf, &mut gagal);
-        }
-        if let (Some(conf), Some(ng)) = (&r.nginx_conf, &nginx) {
-            uji_live_nginx(ng, conf, &kerja, &mut gagal);
-        }
-
+        // `httpd -t`/`nginx -t` tidak dijalankan di sini: paketnya kerangka,
+        // bukan Apache sungguhan. Itu tugas config/uji_nyata.rs.
         let simpan = akar.join("rust").join(&k.nama);
         let _ = fs::remove_dir_all(&simpan);
         fs::create_dir_all(simpan.parent().unwrap()).unwrap();

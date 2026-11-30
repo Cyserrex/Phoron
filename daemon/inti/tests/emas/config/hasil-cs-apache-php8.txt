@@ -1,0 +1,10 @@
+httpd={AKAR}\kerja\apache-php8\etc\apache2\httpd.conf
+myini={AKAR}\kerja\apache-php8\etc\mysql\my.ini
+phpinidir={AKAR}\kerja\apache-php8\etc\php\php-8.3.12-Win32-vs16-x64
+nginx=-
+fastcgi=0 port=9123 ssl=1
+diambil=-
+kolam=php|9124|{AKAR}\kerja\apache-php8\etc\php\php|bz2,curl,fileinfo,gd2,gettext,mbstring,exif,mysql,mysqli,oci8_12c,pdo_mysql,pdo_sqlite,openssl|blog,my project
+kolam=php-7.4.22-Win32-VC15-x64|9125|{AKAR}\kerja\apache-php8\etc\php\php-7.4.22-Win32-VC15-x64|mbstring,gd|o'brien
+peringatan=Ekstensi ini tidak ada DLL-nya di php-8.3.12-Win32-vs16-x64, jadi tidak ditulis ke php.ini: xdebug, tidak_ada, oci8_12c. Daftar di profil dibiarkan utuh.
+peringatan=PHP 7.4.22 (per situs): Ekstensi ini tidak ada DLL-nya di php-7.4.22-Win32-VC15-x64, jadi tidak ditulis ke php.ini: gd. Daftar di profil dibiarkan utuh.

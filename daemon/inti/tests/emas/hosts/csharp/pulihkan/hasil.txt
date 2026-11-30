@@ -1,0 +1,6 @@
+sync1=ok
+sync2=ok
+pulihkan=ok
+asli=True
+readonly=False
+nama=localhost

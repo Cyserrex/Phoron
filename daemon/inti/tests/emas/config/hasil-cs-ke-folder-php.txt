@@ -1,0 +1,6 @@
+httpd={AKAR}\kerja\ke-folder-php\etc\apache2\httpd.conf
+myini=-
+phpinidir={AKAR}\kerja\ke-folder-php\bin\php-8.2.0-nts
+nginx=-
+fastcgi=1 port=9123 ssl=0
+diambil=mbstring,xdebug

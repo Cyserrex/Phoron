@@ -431,6 +431,106 @@ mod uji {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// Padanan UjiTataLetakBin C#: yang menentukan paket adalah ada tidaknya
+    /// exe, bukan nama folder - termasuk folder versi langsung di akar, XAMPP
+    /// tanpa nomor versi (ketiga jenisnya), dan WAMP di bawah "bin".
+    #[test]
+    fn tata_letak_xampp_wamp_dan_akar_langsung() {
+        let d = sandbox("letak2");
+        buat(&d, r"lepas\php-7.4.22-Win32-VC15-x64\php.exe");
+        buat(&d, r"xampp\php\php.exe");
+        buat(&d, r"xampp\apache\bin\httpd.exe");
+        buat(&d, r"xampp\mysql\bin\mysqld.exe");
+        buat(&d, r"wamp64\bin\php\php8.1.0\php.exe");
+        buat(&d, r"wamp64\bin\apache\apache2.4.51\bin\httpd.exe");
+        // Jebakan: folder proyek pengguna tidak boleh ikut dirayapi.
+        buat(&d, r"wamp64\www\proyek-saya\php.exe");
+        let pindai = |s: &str| scan_all(&[d.join(s).to_string_lossy().into_owned()]);
+
+        let lepas = pindai("lepas");
+        assert!(lepas.iter().any(|x| x.kind == BinKind::Php && x.version == "7.4.22"), "{lepas:#?}");
+        assert_eq!(lepas[0].compiler, "VC15");
+
+        let xampp = pindai("xampp");
+        for k in [BinKind::Php, BinKind::Apache, BinKind::MySql] {
+            assert!(xampp.iter().any(|x| x.kind == k), "gaya XAMPP: {k:?} tidak terbaca: {xampp:#?}");
+        }
+        // Folder tak berversi dan exe palsu: versi kosong, bukan tebakan.
+        assert!(xampp.iter().all(|x| x.version.is_empty()));
+        let ap = xampp.iter().find(|x| x.kind == BinKind::Apache).unwrap();
+        assert!(ap.main_exe.ends_with(r"apache\bin\httpd.exe") && Path::new(&ap.main_exe).is_file());
+
+        let wamp = pindai("wamp64");
+        assert!(wamp.iter().any(|x| x.kind == BinKind::Php && x.version == "8.1.0"), "{wamp:#?}");
+        assert!(wamp.iter().any(|x| x.kind == BinKind::Apache && x.version == "2.4.51"), "{wamp:#?}");
+        assert!(
+            !wamp.iter().any(|x| x.path.to_lowercase().contains("proyek-saya")),
+            "folder www pengguna ikut dirayapi: {wamp:#?}"
+        );
+
+        // Berkas bukan PE tidak membuat penyelidik meledak.
+        assert_eq!(arsitektur(&d.join(r"xampp\php\php.exe").to_string_lossy()), "");
+        assert_eq!(arsitektur(&d.join("tidak-ada.exe").to_string_lossy()), "");
+        // Folder acak (tanpa exe) bukan paket.
+        fs::create_dir_all(d.join("acak")).unwrap();
+        assert!(identify(&d.join("acak").to_string_lossy(), &d.to_string_lossy()).is_none());
+        assert!(identify(&d.join("tidak-ada").to_string_lossy(), &d.to_string_lossy()).is_none());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Toolset dan arsitektur Apache terurai dari nama folder yang menyebutnya.
+    #[test]
+    fn toolset_apache_dari_nama_folder() {
+        let d = sandbox("toolset");
+        buat(&d, r"apache\httpd-2.4.57-win64-VS16\bin\httpd.exe");
+        buat(&d, r"apache\httpd-2.4.38-win64-VC11\bin\httpd.exe");
+        let semua = scan_all(&[d.to_string_lossy().into_owned()]);
+        let id: Vec<(&str, &str, &str)> =
+            semua.iter().map(|p| (p.version.as_str(), p.compiler.as_str(), p.arch.as_str())).collect();
+        assert_eq!(id, vec![("2.4.57", "VS16", "x64"), ("2.4.38", "VC11", "x64")]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Padanan UjiPaketKembar C# (bagian kunci unik), pada paket buatan.
+    #[test]
+    fn tandai_kembar_kunci_tanda_asal_dan_nilai_simpan() {
+        let pk = |kind: BinKind, id: &str, path: &str, root: &str| {
+            let mut p = BinPackage::baru(kind, id, path, "1.0");
+            p.source_root = root.into();
+            p
+        };
+        let mut v = vec![
+            pk(BinKind::Php, "php", r"D:\xampp\php", r"D:\xampp"),
+            pk(BinKind::Php, "php", r"C:\xampp\php", r"C:\xampp"),
+            pk(BinKind::Php, "php-8.3.12-Win32-vs16-x64", r"C:\Phoron\bin\php\php-8.3.12-Win32-vs16-x64", r"C:\Phoron\bin"),
+            pk(BinKind::MySql, "php", r"C:\lain\php", r"C:\lain"),
+        ];
+        tandai_kembar(&mut v);
+        let (d, c, u, m) = (&v[0], &v[1], &v[2], &v[3]);
+        // Nama unik: kunci = nama folder, dan yang disimpan tetap nama folder.
+        assert!(!u.kembar && u.kunci() == u.id && u.nilai_simpan() == u.id);
+        // Kembar pertama mempertahankan nama polos; kembarannya diberi tanda asal.
+        assert_eq!(d.kunci(), "php");
+        assert_eq!(c.kunci(), "php@C-xampp");
+        assert_ne!(d.kunci(), c.kunci());
+        // Paket kembar disimpan sebagai jalur lengkap.
+        assert_eq!(d.nilai_simpan(), d.path);
+        assert_eq!(c.nilai_simpan(), c.path);
+        // Nama sama beda jenis bukan kembar.
+        assert!(!m.kembar && m.kunci() == "php");
+        assert_eq!(tanda_asal(r"C:\Phoron\bin"), "C-Phoron-bin");
+
+        // Tiga kembaran dari folder bin yang SAMA tetap berkunci unik.
+        let mut t = vec![
+            pk(BinKind::Php, "php", r"E:\x\a\php", r"E:\x"),
+            pk(BinKind::Php, "php", r"E:\x\b\php", r"E:\x"),
+            pk(BinKind::Php, "php", r"E:\x\c\php", r"E:\x"),
+        ];
+        tandai_kembar(&mut t);
+        let k: Vec<String> = t.iter().map(|p| p.kunci().to_lowercase()).collect();
+        assert!(k[0] != k[1] && k[1] != k[2] && k[0] != k[2], "{k:?}");
+    }
+
     #[test]
     fn nama_kembar_diberi_kunci_unik() {
         let d = sandbox("kembar");

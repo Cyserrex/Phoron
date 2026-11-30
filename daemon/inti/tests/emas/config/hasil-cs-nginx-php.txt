@@ -1,0 +1,7 @@
+httpd=-
+myini={AKAR}\kerja\nginx-php\etc\mysql\my.ini
+phpinidir={AKAR}\kerja\nginx-php\etc\php\php-8.3.12-Win32-vs16-x64
+nginx={AKAR}\kerja\nginx-php\etc\nginx\nginx.conf
+fastcgi=1 port=9123 ssl=0
+diambil=-
+kolam=php-7.4.22-Win32-VC15-x64|9124|{AKAR}\kerja\nginx-php\etc\php\php-7.4.22-Win32-VC15-x64|bz2,curl,fileinfo,gd2,oci8_12c,intl,mbstring,exif,mysqli,openssl,pdo_mysql,pdo_oci,pdo_sqlite,xsl|laravel,my project

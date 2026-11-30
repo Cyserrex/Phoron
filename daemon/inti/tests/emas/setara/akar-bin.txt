@@ -1,0 +1,4 @@
+{AKAR}\nyata\C-Phoron-bin
+{AKAR}\nyata\C-laragon-bin
+{AKAR}\nyata\C-xampp
+{AKAR}\nyata\D-xampp

@@ -1,0 +1,7 @@
+127.0.0.1 localhost
+10.0.0.3 nas.rumah
+
+# === Phoron mulai ===
+127.0.0.1	c.test
+::1	c.test
+# === Phoron selesai ===

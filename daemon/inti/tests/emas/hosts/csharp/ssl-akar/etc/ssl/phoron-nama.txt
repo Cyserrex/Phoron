@@ -1,0 +1,3 @@
+a.local
+blog.test
+toko.test

@@ -893,3 +893,256 @@ fn nyata_mariadb_xampp() {
     jaga.pastikan_bersih();
     let _ = fs::remove_dir_all(&d);
 }
+
+// ------------------------------------------------------------ penjaga dari uji C#
+//
+// Uji di bawah ini menggantikan uji C# yang ikut pensiun bersama Core C#
+// dalam-proses (UjiBalapLayanan, UjiGagalDiam, UjiKolamBangkit,
+// UjiMysqlLambatSiap). Yang C#-nya hanya memeriksa pola teks sumber
+// ServiceManager.cs di sini diuji perilakunya.
+
+/// Rujukan proses yang tidak pernah dilahirkan: yang diuji rujukannya, bukan
+/// prosesnya. Sudah "keluar", jadi `bunuh` dan `matikan_mysql_rapi` tidak
+/// menyentuh PID apa pun.
+fn proses_palsu(tag: &str) -> Arc<Proses> {
+    Arc::new(Proses {
+        pid: 0,
+        tag: tag.to_string(),
+        resep: None,
+        dalam_start: AtomicBool::new(false),
+        keluar: AtomicBool::new(true),
+        kode: AtomicI32::new(0),
+        tunggu: Mutex::new(()),
+        cv: Condvar::new(),
+    })
+}
+
+#[test]
+fn lepas_rujukan_hanya_miliknya_dan_hanya_sekali() {
+    let (l, _r) = rekam();
+    let p = proses_palsu("httpd");
+    let lain = proses_palsu("httpd");
+
+    l.data().web = Some(p.clone());
+    assert!(!l.lepas_web_jika(&lain), "melepas proses yang bukan miliknya");
+    assert!(l.lepas_web_jika(&p));
+    assert!(!l.lepas_web_jika(&p), "rujukan yang sudah dilepas dilepas lagi");
+    l.data().web = Some(p.clone());
+    assert!(l.ambil_lepas_web().is_some_and(|x| Arc::ptr_eq(&x, &p)));
+    assert!(l.ambil_lepas_web().is_none(), "ambil-lepas tidak mengosongkan");
+
+    l.data().db = Some(p.clone());
+    assert!(!l.lepas_db_jika(&lain));
+    assert!(l.lepas_db_jika(&p));
+    assert!(!l.lepas_db_jika(&p));
+    l.data().db = Some(p.clone());
+    assert!(l.ambil_lepas_db().is_some_and(|x| Arc::ptr_eq(&x, &p)));
+    assert!(l.ambil_lepas_db().is_none());
+
+    l.data().fcgi = Some(p.clone());
+    assert!(!l.lepas_fcgi_jika(&lain));
+    assert!(l.lepas_fcgi_jika(&p));
+    assert!(!l.lepas_fcgi_jika(&p));
+
+    l.data().kolam = vec![p.clone(), lain.clone()];
+    assert!(l.lepas_kolam_jika(&p));
+    assert!(!l.lepas_kolam_jika(&p));
+    assert_eq!(l.data().kolam.len(), 1);
+}
+
+/// Stop di utas daemon dan pengawas kematian proses berebut rujukan yang
+/// sama. Dulu keduanya bisa sama-sama menang, dan penghentian yang DISENGAJA
+/// ikut dilaporkan "berhenti sendiri".
+#[test]
+fn hanya_satu_pihak_yang_melepas_rujukan_yang_sama() {
+    let (l, _r) = rekam();
+    let p = proses_palsu("httpd");
+    let (mut ganda, mut kosong) = (0, 0);
+    for _ in 0..1000 {
+        l.data().web = Some(p.clone());
+        let pintu = Arc::new(std::sync::Barrier::new(2));
+        let utas: Vec<_> = (0..2)
+            .map(|_| {
+                let (l, p, pintu) = (l.clone(), p.clone(), pintu.clone());
+                std::thread::spawn(move || {
+                    pintu.wait(); // berangkat berbarengan
+                    l.lepas_web_jika(&p)
+                })
+            })
+            .collect();
+        let menang = utas.into_iter().map(|t| t.join().unwrap()).filter(|m| *m).count();
+        if menang > 1 {
+            ganda += 1;
+        }
+        if menang == 0 {
+            kosong += 1;
+        }
+    }
+    assert_eq!(ganda, 0, "putaran yang menang ganda");
+    assert_eq!(kosong, 0, "putaran tanpa pemenang");
+}
+
+/// Pengawas yang datang SESUDAH stop melepas rujukannya diam; pengawas yang
+/// menemukan rujukannya masih dipegang melapor Gagal.
+#[test]
+fn pengawas_diam_untuk_penghentian_yang_disengaja() {
+    let (l, r) = rekam();
+    let p = proses_palsu("httpd");
+    l.ubah(ServiceKind::Web, ServiceState::Jalan, None);
+    l.data().web = Some(p.clone());
+    assert!(l.ambil_lepas_web().is_some()); // stop melepas lebih dulu
+    l.proses_mati(&p); // pengawas datang belakangan
+    assert_eq!(l.web_state(), ServiceState::Jalan);
+    assert!(!ada_log(&r, "berhenti sendiri"));
+
+    l.data().web = Some(p.clone());
+    l.proses_mati(&p);
+    assert_eq!(l.web_state(), ServiceState::Gagal);
+    assert_eq!(hitung_log(&r, "httpd berhenti sendiri (kode 0)"), 1);
+    assert!(l.data().web.is_none());
+}
+
+#[test]
+fn stop_all_mengosongkan_semua_rujukan_dan_mengabarkan_berhenti() {
+    let (l, r) = rekam();
+    l.data().web = Some(proses_palsu("httpd"));
+    l.data().fcgi = Some(proses_palsu("php-cgi"));
+    l.data().kolam.push(proses_palsu("php-cgi 7.4"));
+    l.data().db = Some(proses_palsu("mysql"));
+    l.ubah(ServiceKind::Web, ServiceState::Jalan, None);
+    l.ubah(ServiceKind::Db, ServiceState::Jalan, None);
+    let (gw, gd) = (l.giliran_kini(ServiceKind::Web), l.giliran_kini(ServiceKind::Db));
+    l.stop_all();
+    {
+        let d = l.data();
+        assert!(d.web.is_none() && d.fcgi.is_none() && d.db.is_none() && d.kolam.is_empty());
+    }
+    assert_eq!((l.web_state(), l.db_state()), (ServiceState::Berhenti, ServiceState::Berhenti));
+    let s = status_terakhir(&r).unwrap();
+    assert_eq!((s.web, s.db), (ServiceState::Berhenti, ServiceState::Berhenti), "lampu tetap hijau");
+    assert!(
+        l.giliran_kini(ServiceKind::Web) > gw && l.giliran_kini(ServiceKind::Db) > gd,
+        "start yang masih berjalan tidak dibatalkan"
+    );
+    // mysqld yang sudah berhenti dianggap berhenti rapi, tidak dipaksa.
+    assert!(ada_log(&r, "MySQL dimatikan dengan rapi."));
+    assert!(!ada_log(&r, "dimatikan paksa"));
+}
+
+#[test]
+fn init_dibatalkan_gagal_dan_tabel_sistem_mysql5() {
+    let d = std::env::temp_dir().join(format!("phoron-rs-svc-init5-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(d.join("mysql")).unwrap();
+    let dd = jalur(&d);
+    let batal = RunResult { exit_code: 0, dibatalkan: true, ..RunResult::default() };
+    assert!(!init_berhasil(&batal, &dd), "init yang dibatalkan dianggap berhasil");
+    assert!(!tabel_sistem_ada(&dd));
+    fs::write(d.join(r"mysql\user.frm"), b"").unwrap();
+    assert!(tabel_sistem_ada(&dd), "tabel sistem MySQL 5.x tidak dikenali");
+    assert!(!init_berhasil(&batal, &dd), "dibatalkan tetap gagal walau tabel sistem ada");
+    assert!(init_berhasil(&RunResult { exit_code: 1, ..RunResult::default() }, &dd));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Penjaga 1.36.0: php-cgi kolam per situs yang mati sendiri dinyalakan ulang
+/// dengan resep yang sama, paling banyak tiga kali per menit; yang keempat
+/// tidak diputar lagi dan pengguna diberi tahu. Pengganti php-cgi: ping.exe
+/// yang berumur panjang - yang diuji jalur kebangkitannya, bukan PHP.
+#[test]
+fn kolam_mati_sendiri_dibangkitkan_lalu_dihentikan() {
+    let sistem = std::env::var("SystemRoot").unwrap();
+    let exe = jalur(&Path::new(&sistem).join(r"System32\PING.EXE"));
+    let (l, r) = rekam();
+    l.ubah(ServiceKind::Web, ServiceState::Jalan, None);
+    let resep = Resep {
+        exe,
+        args: "-n 120 127.0.0.1".into(),
+        kerja_di: sistem,
+        env: HashMap::new(),
+        tag: "php-cgi 9.9.9".into(),
+        nama: "PHP 9.9.9 (situs-uji)".into(),
+        port: port_bebas(),
+        kolam: true,
+    };
+    let p = l
+        .spawn(&resep.exe, &resep.args, &resep.kerja_di, Some(&resep.env), &resep.tag, None, Some(resep.clone()), false)
+        .unwrap();
+    l.data().kolam.push(p.clone());
+    let hidup = |l: &Layanan, bukan: u32| -> Option<u32> {
+        l.data().kolam.iter().find(|x| x.pid != bukan && !x.keluar()).map(|x| x.pid)
+    };
+
+    let mut kini = p.pid;
+    for ke in 1..=3 {
+        let lama = kini;
+        shell::kill_tree(lama);
+        assert!(tunggu(|| hidup(&l, lama).is_some(), 10_000), "kebangkitan ke-{ke} tidak terjadi: {:#?}", log(&r));
+        kini = hidup(&l, lama).unwrap();
+    }
+    assert_eq!(hitung_log(&r, "PHP 9.9.9 (situs-uji) berhenti sendiri (kode"), 3);
+    assert_eq!(hitung_log(&r, ") - dinyalakan ulang."), 3);
+
+    // Keempat dalam semenit: tidak dinyalakan ulang lagi, dan disebut.
+    shell::kill_tree(kini);
+    assert!(tunggu(|| ada_log(&r, "berhenti sendiri berulang kali"), 10_000), "{:#?}", log(&r));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(l.data().kolam.is_empty(), "crash yang berulang tetap diputar");
+    assert!(!process_job::masih_hidup(kini));
+    assert_eq!(hitung_log(&r, ") - dinyalakan ulang."), 3);
+    assert!(ada_log(&r, "PHP 9.9.9 (situs-uji) berhenti sendiri berulang kali"));
+    assert!(ada_log(&r, "Situs itu akan membalas 503"));
+    assert_eq!(l.web_state(), ServiceState::Jalan, "kolam yang mati tidak boleh menggagalkan web server");
+    l.stop_fastcgi();
+}
+
+/// Penjaga 1.36.0: mysqld yang belum siap sesudah 20 detik TIDAK dibunuh -
+/// pengguna diberi tahu bahwa ia mungkin sedang memulihkan basis data - dan
+/// yang tidak pernah siap sampai `batas_siap_db` dihentikan dengan RAPI,
+/// bukan dibunuh. "Tidak pernah siap" dibuat dengan MySQL 8 sungguhan tanpa
+/// TCP (skip-networking; shared-memory supaya mysqld Windows tetap mau
+/// jalan): port-nya tidak pernah didengar.
+#[test]
+fn nyata_mysql_lambat_siap_tidak_dibunuh() {
+    let Some(m) = paket(MYSQL8) else {
+        eprintln!("dilewati: MySQL 8 Laragon tidak ada");
+        return;
+    };
+    let (_g, d) = paths::sandbox_uji("svc-mysql-lambat");
+    let jaga = Penjaga::baru(&[r"C:\laragon\bin", r"C:\xampp"]);
+    let p = Profile { name: "Uji MySQL".into(), mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
+    config::build(&p, None, None, Some(&m), None, &[], &opsi_uji(), Vec::new()).unwrap();
+    let (l, r) = rekam();
+    // Folder data disiapkan lewat start biasa lebih dulu.
+    assert!(l.start_db(&p, Some(&m)), "log: {:#?}", log(&r));
+    l.stop_db(Some(&p), Some(&m));
+    assert!(tunggu(|| port::is_free(p.mysql_port as u16), 5000));
+
+    let ini = paths::etc_mysql().join("my.ini");
+    let isi = fs::read_to_string(&ini).unwrap();
+    assert!(isi.contains("[mysqld]\r\n"), "my.ini: {isi}");
+    fs::write(&ini, isi.replacen("[mysqld]\r\n", "[mysqld]\r\nskip-networking\r\nshared-memory\r\n", 1)).unwrap();
+    let panjang_log = fs::metadata(mysql_error_log()).map(|x| x.len() as usize).unwrap_or(0);
+
+    l.set_batas_siap_db(Duration::from_secs(26));
+    let (l2, p2, m2) = (l.clone(), p.clone(), m.clone());
+    let mulai = Instant::now();
+    let t = std::thread::spawn(move || l2.start_db(&p2, Some(&m2)));
+    assert!(tunggu(|| ada_log(&r, "biasanya sedang memulihkan basis data"), 40_000), "log: {:#?}", log(&r));
+    assert!(mulai.elapsed() >= Duration::from_secs(20));
+    let pid = l.db_pid();
+    assert!(pid > 0 && process_job::masih_hidup(pid), "mysqld dibunuh sebelum batasnya: {:#?}", log(&r));
+    assert_eq!(l.db_state(), ServiceState::Menyalakan);
+
+    assert!(!t.join().unwrap(), "start yang tidak pernah siap melapor berhasil");
+    assert!(mulai.elapsed() < Duration::from_secs(60), "start tidak berhenti pada batasnya");
+    assert_eq!(l.db_state(), ServiceState::Gagal);
+    assert!(ada_log(&r, "MySQL gagal siap dalam 26 detik."));
+    assert!(!ada_log(&r, "dimatikan paksa"), "log: {:#?}", log(&r));
+    assert!(!process_job::masih_hidup(pid));
+    let semua = fs::read(mysql_error_log()).unwrap();
+    let ekor = String::from_utf8_lossy(semua.get(panjang_log..).unwrap_or(&[])).into_owned();
+    assert!(ekor.contains("Shutdown complete"), "mysqld tidak berhenti rapi: {ekor}");
+    jaga.pastikan_bersih();
+    let _ = fs::remove_dir_all(&d);
+}

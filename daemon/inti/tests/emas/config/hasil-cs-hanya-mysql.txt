@@ -1,0 +1,6 @@
+httpd=-
+myini={AKAR}\kerja\hanya-mysql\etc\mysql\my.ini
+phpinidir=-
+nginx=-
+fastcgi=0 port=9123 ssl=0
+diambil=-

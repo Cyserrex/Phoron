@@ -1,0 +1,9 @@
+aset|{AKAR}\masuk\proyek\aset|{AKAR}\masuk\proyek|aset.test|{AKAR}\masuk\proyek\aset||
+Blog Lama|{AKAR}\masuk\proyek\Blog Lama|{AKAR}\masuk\proyek|blog-lama.test|{AKAR}\masuk\proyek\Blog Lama|hosts|
+kafe|{AKAR}\masuk\proyek\kafe|{AKAR}\masuk\proyek|kafe.test|{AKAR}\masuk\proyek\kafe||
+Kafé|{AKAR}\masuk\proyek\Kafé|{AKAR}\masuk\proyek|kafe-2.test|{AKAR}\masuk\proyek\Kafé||
+laravel|{AKAR}\masuk\proyek\laravel|{AKAR}\masuk\proyek|laravel.test|{AKAR}\masuk\proyek\laravel\public|hosts|vhost
+toko_online|{AKAR}\masuk\proyek\toko_online|{AKAR}\masuk\proyek|toko-online.test|{AKAR}\masuk\proyek\toko_online||
+wp|{AKAR}\masuk\proyek\wp|{AKAR}\masuk\proyek|wp.test|{AKAR}\masuk\proyek\wp\html||
+日本|{AKAR}\masuk\proyek\日本|{AKAR}\masuk\proyek|situs.test|{AKAR}\masuk\proyek\日本||
+peringatan=2

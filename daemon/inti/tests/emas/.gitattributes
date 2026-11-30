@@ -1,0 +1,3 @@
+# Berkas emas dibandingkan byte demi byte dengan keluaran Core Rust: git tidak
+# boleh mengubah akhir baris (core.autocrlf) atau isi apa pun di sini.
+* -text

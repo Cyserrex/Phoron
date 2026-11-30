@@ -1,0 +1,6 @@
+aset|{AKAR}\kerja\apache-tua\www\aset|{AKAR}\kerja\apache-tua\www|aset.test|{AKAR}\kerja\apache-tua\www\aset
+blog|{AKAR}\kerja\apache-tua\www\blog|{AKAR}\kerja\apache-tua\www|blog.test|{AKAR}\kerja\apache-tua\www\blog
+Kafé|{AKAR}\kerja\apache-tua\www\Kafé|{AKAR}\kerja\apache-tua\www|kafe.test|{AKAR}\kerja\apache-tua\www\Kafé
+laravel|{AKAR}\kerja\apache-tua\www\laravel|{AKAR}\kerja\apache-tua\www|laravel.test|{AKAR}\kerja\apache-tua\www\laravel\public
+my project|{AKAR}\kerja\apache-tua\www\my project|{AKAR}\kerja\apache-tua\www|my-project.test|{AKAR}\kerja\apache-tua\www\my project
+o'brien|{AKAR}\kerja\apache-tua\www\o'brien|{AKAR}\kerja\apache-tua\www|o-brien.test|{AKAR}\kerja\apache-tua\www\o'brien

@@ -1,0 +1,8 @@
+127.0.0.1 localhost
+# cr
+10.0.0.1 x
+
+# === Phoron mulai ===
+127.0.0.1	a.test
+::1	a.test
+# === Phoron selesai ===

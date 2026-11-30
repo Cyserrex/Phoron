@@ -1,0 +1,7 @@
+# komentar café
+127.0.0.1 localhost
+
+# === Phoron mulai ===
+127.0.0.1	toko.test
+::1	toko.test
+# === Phoron selesai ===

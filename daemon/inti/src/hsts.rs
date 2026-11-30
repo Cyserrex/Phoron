@@ -277,6 +277,25 @@ mod uji {
     }
 
     #[test]
+    fn masukan_ngawur_tidak_meledak() {
+        assert!(!berlaku("bukan alamat"));
+        assert!(urai("bukan alamat").is_none());
+        assert_eq!(hari_dari_max_age("max-age"), 0);
+        assert_eq!(hari_dari_max_age("max-age="), 0);
+        assert_eq!(hari_dari_max_age("max-age=63072000; includeSubDomains"), 730);
+    }
+
+    /// Tanpa kalimat soal port 80, peringatannya tidak menjawab pertanyaan
+    /// yang sebenarnya dipunyai pengguna: "kenapa situs PHP saya mati?"
+    #[test]
+    fn keluhan_menyebut_proyek_dan_akibatnya_pada_port_80() {
+        let k = keluhan("izin_keluar_peg", "https://localhost:3000", Some("max-age=63072000; includeSubDomains")).unwrap();
+        assert!(k[0].kunci.contains("{0}") && k[0].args == ["izin_keluar_peg"]);
+        assert!(k.iter().any(|p| p.kunci.contains("port 80")));
+        assert_eq!(k[1].args, vec!["730".to_string()]);
+    }
+
+    #[test]
     fn bukan_https_tidak_ditanyai() {
         assert_eq!(baca_header("http://localhost:1"), None);
     }

@@ -122,6 +122,10 @@
 //!
 //! Penulisan
 //! - Hanya bila isinya berubah (`tulis::write_if_changed`), akhir baris CRLF.
+//!
+//! Uji: `config/uji.rs` (berkas palsu, selalu jalan) dan `config/uji_nyata.rs`
+//! (php.exe -l/-m, httpd.exe -t/-S, nginx.exe -t atas config buatan Phoron;
+//! melewati diri bila paketnya tidak terpasang).
 
 use crate::bin::{apache_module_name, gabung, tanda_asal};
 use crate::model::{kamus_set, BinPackage, Profile, Site, Versi};
@@ -1574,3 +1578,6 @@ fn nginx_server(
 
 #[cfg(test)]
 mod uji;
+
+#[cfg(test)]
+mod uji_nyata;

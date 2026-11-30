@@ -1,0 +1,6 @@
+aset|{AKAR}\kerja\luar-bin\www\aset|{AKAR}\kerja\luar-bin\www|aset.test|{AKAR}\kerja\luar-bin\www\aset
+blog|{AKAR}\kerja\luar-bin\www\blog|{AKAR}\kerja\luar-bin\www|blog.test|{AKAR}\kerja\luar-bin\www\blog
+Kafé|{AKAR}\kerja\luar-bin\www\Kafé|{AKAR}\kerja\luar-bin\www|kafe.test|{AKAR}\kerja\luar-bin\www\Kafé
+laravel|{AKAR}\kerja\luar-bin\www\laravel|{AKAR}\kerja\luar-bin\www|laravel.test|{AKAR}\kerja\luar-bin\www\laravel\public
+my project|{AKAR}\kerja\luar-bin\www\my project|{AKAR}\kerja\luar-bin\www|my-project.test|{AKAR}\kerja\luar-bin\www\my project
+o'brien|{AKAR}\kerja\luar-bin\www\o'brien|{AKAR}\kerja\luar-bin\www|o-brien.test|{AKAR}\kerja\luar-bin\www\o'brien

@@ -1,0 +1,6 @@
+sync1=ok
+sync2=ok
+cadangan=0
+asli=True
+readonly=False
+nama=baru.test,kantor.internal,localhost

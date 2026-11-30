@@ -1,0 +1,6 @@
+aset|{AKAR}\kerja\ke-folder-php\www\aset|{AKAR}\kerja\ke-folder-php\www|aset.test|{AKAR}\kerja\ke-folder-php\www\aset
+blog|{AKAR}\kerja\ke-folder-php\www\blog|{AKAR}\kerja\ke-folder-php\www|blog.test|{AKAR}\kerja\ke-folder-php\www\blog
+Kafé|{AKAR}\kerja\ke-folder-php\www\Kafé|{AKAR}\kerja\ke-folder-php\www|kafe.test|{AKAR}\kerja\ke-folder-php\www\Kafé
+laravel|{AKAR}\kerja\ke-folder-php\www\laravel|{AKAR}\kerja\ke-folder-php\www|laravel.test|{AKAR}\kerja\ke-folder-php\www\laravel\public
+my project|{AKAR}\kerja\ke-folder-php\www\my project|{AKAR}\kerja\ke-folder-php\www|my-project.test|{AKAR}\kerja\ke-folder-php\www\my project
+o'brien|{AKAR}\kerja\ke-folder-php\www\o'brien|{AKAR}\kerja\ke-folder-php\www|o-brien.test|{AKAR}\kerja\ke-folder-php\www\o'brien

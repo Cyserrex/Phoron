@@ -1,0 +1,19 @@
+https://localhost:3000/
+HTTPS://LocalHost
+https://app.localhost:5173/x?y
+http://localhost:3000
+https://127.0.0.1:3000
+https://[::1]:3000
+https://contoh.test
+https://notlocalhost
+localhost:3000
+https://localhost:abc
+
+https://user@localhost:8443
+https://localhost./
+max-age=31536000; includeSubDomains
+includeSubDomains; MAX-AGE = "172800"
+max-age=0
+max-age=abc
+max-age=+86400
+preload;max-age=90000

@@ -1,0 +1,8 @@
+httpd={AKAR}\kerja\luar-bin\etc\apache2\httpd.conf
+myini=-
+phpinidir={AKAR}\kerja\luar-bin\luar\php-7.1.0
+nginx=-
+fastcgi=0 port=9123 ssl=0
+diambil=mbstring,gd2
+peringatan=php.ini ditulis ke {AKAR}\kerja\luar-bin\luar\php-7.1.0, folder yang TIDAK milik Phoron. Pengelola lain (mis. Laragon) memakai berkas yang sama.
+peringatan=Tidak ada php.ini contoh di php-7.1.0; dibuat dari nol.

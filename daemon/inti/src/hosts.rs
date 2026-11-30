@@ -780,6 +780,7 @@ mod uji {
         assert!(!isi.iter().any(|l| l.contains("lama.test")), "{isi:?}");
         assert_eq!(isi.iter().filter(|l| l.trim() == BEGIN).count(), 1);
         assert_eq!(isi.iter().filter(|l| l.trim() == END).count(), 1);
+        assert!(isi.contains(&"127.0.0.1 localhost".into()) && isi.contains(&"10.0.0.1 kantor.internal".into()), "{isi:?}");
         let sekali = fs::read(&h).unwrap();
         assert!(!sync(["baru.test"]).unwrap());
         assert_eq!(fs::read(&h).unwrap(), sekali);
@@ -790,6 +791,8 @@ mod uji {
         let isi = baris_berkas(&h);
         assert!(!isi.iter().any(|l| l.contains("lama.test")));
         assert!(isi.contains(&"# catatan pengguna".into()) && isi.contains(&"10.0.0.2 printer.kantor".into()));
+        assert_eq!(isi.iter().filter(|l| l.trim() == BEGIN).count(), 1, "{isi:?}");
+        assert_eq!(isi.iter().filter(|l| l.trim() == END).count(), 1, "{isi:?}");
 
         // Dua blok dilebur jadi satu.
         fs::write(&h, s(&["127.0.0.1 localhost", BEGIN, "127.0.0.1\ta.test", END, "10.0.0.3 nas.rumah", BEGIN, "127.0.0.1\tb.test", END]).join("\r\n")).unwrap();
@@ -895,7 +898,17 @@ mod uji {
             ..Default::default()
         };
         crate::profile_store::save(&mut b).unwrap();
+        // Profil ketiga menunjuk folder yang sama dengan A (kali ini ditulis
+        // eksplisit) dan berakhiran sama: namanya menyatu, bukan berlipat.
+        let mut c = crate::model::Profile {
+            name: "C".into(),
+            project_roots: vec![d.join("www").to_string_lossy().into()],
+            site_suffix: "test".into(),
+            ..Default::default()
+        };
+        crate::profile_store::save(&mut c).unwrap();
         assert_eq!(semua_nama_situs(), s(&["api.local", "blog.local", "blog.test", "toko.local", "toko.test"]));
+        assert!(!semua_nama_situs().iter().any(|n| n.eq_ignore_ascii_case("localhost")));
         assert_eq!(belum_terdaftar(), s(&["api.local", "blog.local", "toko.local", "toko.test"]));
         assert_eq!(daftarkan_semua().unwrap().len(), 5);
         assert!(belum_terdaftar().is_empty());
@@ -907,6 +920,61 @@ mod uji {
         assert_eq!(GalatHosts::CadanganTidakAda.pesan().kunci, "Berkas cadangan tidak ditemukan.");
         let t = GalatHosts::BarisHilang { jumlah: 2, contoh: "x".into() }.to_string();
         assert!(t.starts_with("Penulisan berkas hosts dibatalkan: 2 baris") && t.contains("\"x\""));
+    }
+
+    #[test]
+    fn blok_dipotong_utuh_dan_penanda_berpagar() {
+        let contoh = s(&["127.0.0.1 localhost", "# komentar", BEGIN, "127.0.0.1\tlama.test", END, "10.0.0.1 kantor.internal"]);
+        let milik_orang = s(&["127.0.0.1 localhost", "# komentar", "10.0.0.1 kantor.internal"]);
+        assert_eq!(rentang_blok(&contoh), vec![(2, 4)]);
+        assert_eq!(di_luar_blok(&contoh), milik_orang);
+        assert_eq!(susun_sinkron(&contoh, std::iter::empty::<&str>()), milik_orang);
+        // Penanda harus tetap komentar: baris lain di hosts dibaca Windows.
+        assert!(BEGIN.starts_with('#') && END.starts_with('#'));
+    }
+
+    /// Padanan UjiHostsTanpaUbah: hosts biasa tanpa blok Phoron + Virtual Host
+    /// mati tidak boleh ditulis ulang sama sekali (tanpa Administrator,
+    /// penulisan isi yang sama pun ditolak dan memunculkan peringatan).
+    #[test]
+    fn sinkron_tanpa_perubahan_tidak_menyentuh_berkas() {
+        let (_g, d, h) = siapkan("hosts-tanpa-ubah");
+        let isi_awal = b"# Copyright (c) Microsoft Corp.\r\n127.0.0.1\tlocalhost\r\n10.1.2.3\tserver-kantor\r\n\r\n";
+        fs::write(&h, isi_awal).unwrap();
+        let waktu = |p: &PathBuf| fs::metadata(p).unwrap().modified().unwrap();
+        let sebelah = |p: &PathBuf| -> Vec<String> {
+            let mut v: Vec<String> = fs::read_dir(p)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.to_lowercase().starts_with("hosts"))
+                .collect();
+            v.sort();
+            v
+        };
+        let w0 = waktu(&h);
+
+        assert!(!sync(std::iter::empty::<&str>()).unwrap());
+        assert_eq!(waktu(&h), w0, "stempel waktunya berubah = berkasnya ditulis ulang");
+        assert_eq!(fs::read(&h).unwrap(), isi_awal, "isi utuh, termasuk baris kosong di ujung");
+        assert_eq!(sebelah(&d), s(&["hosts"]), "tidak ada cadangan di sebelah hosts");
+        assert!(daftar_cadangan().is_empty(), "tidak ada cadangan baru");
+
+        // Pembanding: yang memang perlu ditulis tetap ditulis.
+        assert!(sync(["tokoonline.test"]).unwrap());
+        let t = fs::read_to_string(&h).unwrap();
+        assert!(t.contains("tokoonline.test") && t.contains("server-kantor"), "{t}");
+
+        // Nama yang sudah tercatat tidak ditulis ulang.
+        let w1 = waktu(&h);
+        assert!(!sync(["tokoonline.test"]).unwrap());
+        assert_eq!(waktu(&h), w1);
+
+        // Virtual Host dimatikan lagi: bloknya benar-benar dibuang.
+        assert!(sync(std::iter::empty::<&str>()).unwrap());
+        let t = fs::read_to_string(&h).unwrap();
+        assert!(!t.contains("tokoonline.test") && t.contains("server-kantor"), "{t}");
+        selesai(&d);
     }
 
     #[test]

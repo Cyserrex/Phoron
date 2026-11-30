@@ -1,0 +1,7 @@
+httpd=-
+myini=-
+phpinidir={AKAR}\kerja\apache-hilang\etc\php\php-7.4.22-Win32-VC15-x64
+nginx=-
+fastcgi=0 port=9123 ssl=0
+diambil=bz2,curl,fileinfo,gd2,oci8_12c,intl,mbstring,exif,mysqli,openssl,pdo_mysql,pdo_oci,pdo_sqlite,xsl
+peringatan=Versi Apache yang dicatat profil tidak ada di komputer ini, dan tidak ada Apache lain sebagai gantinya.

@@ -1,0 +1,6 @@
+aset|{AKAR}\kerja\apache-php8\www\aset|{AKAR}\kerja\apache-php8\www|aset.test|{AKAR}\kerja\apache-php8\www\aset
+blog|{AKAR}\kerja\apache-php8\www\blog|{AKAR}\kerja\apache-php8\www|blog.test|{AKAR}\kerja\apache-php8\www\blog
+Kafé|{AKAR}\kerja\apache-php8\www\Kafé|{AKAR}\kerja\apache-php8\www|kafe.test|{AKAR}\kerja\apache-php8\www\Kafé
+laravel|{AKAR}\kerja\apache-php8\www\laravel|{AKAR}\kerja\apache-php8\www|laravel.test|{AKAR}\kerja\apache-php8\www\laravel\public
+my project|{AKAR}\kerja\apache-php8\www\my project|{AKAR}\kerja\apache-php8\www|my-project.test|{AKAR}\kerja\apache-php8\www\my project
+o'brien|{AKAR}\kerja\apache-php8\www\o'brien|{AKAR}\kerja\apache-php8\www|o-brien.test|{AKAR}\kerja\apache-php8\www\o'brien

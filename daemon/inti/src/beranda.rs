@@ -237,4 +237,36 @@ mod uji {
         assert!(!tulis(None, &[], None, None, None, None).unwrap());
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// Padanan UjiBeranda C#: nama profil dan port ikut disuntikkan, dan
+    /// beranda TIDAK pernah ditaruh di folder proyek (yang sering milik
+    /// pengelola lain dan sudah punya index.php sendiri).
+    #[test]
+    fn beranda_di_etc_bukan_di_folder_proyek() {
+        let (_g, d) = paths::sandbox_uji("beranda-etc");
+        let www = d.join("proyek");
+        std::fs::create_dir_all(&www).unwrap();
+        let p = Profile {
+            name: "Uji beranda".into(),
+            http_port: 8080,
+            mysql_port: 3307,
+            project_roots: vec![www.to_string_lossy().into_owned()],
+            ..Profile::default()
+        };
+        let site = Site {
+            folder: "toko".into(),
+            path: r"C:\proyek\toko".into(),
+            host_name: "toko.test".into(),
+            ..Site::default()
+        };
+        let php = BinPackage::baru(crate::model::BinKind::Php, "php-uji", "", "8.3.0");
+        tulis(Some(&p), std::slice::from_ref(&site), Some(&php), None, None, None).unwrap();
+        let berkas = d.join(r"etc\dashboard\index.php");
+        let isi = std::fs::read_to_string(&berkas).unwrap();
+        assert!(isi.contains("Uji beranda"));
+        assert!(isi.contains("http://toko.test:8080/"));
+        assert!(!www.join("index.php").exists(), "beranda ditulis ke folder proyek");
+        assert_eq!(std::fs::read_dir(&www).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

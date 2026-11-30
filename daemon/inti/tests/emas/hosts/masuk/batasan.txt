@@ -1,0 +1,4 @@
+test
+
+ .Lokal. |test||dev|LOKAL
+local|local|Local|  app  

@@ -1,0 +1,9 @@
+vite	1
+astro	1
+sveltekit	1
+remix	1
+next	0
+nuxt	0
+	0
+express	0
+VITE	1

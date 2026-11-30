@@ -1,0 +1,6 @@
+httpd={AKAR}\kerja\apache-php5\etc\apache2\httpd.conf
+myini=-
+phpinidir={AKAR}\kerja\apache-php5\etc\php\php
+nginx=-
+fastcgi=0 port=9123 ssl=0
+diambil=bz2,curl,fileinfo,gd2,gettext,mbstring,exif,mysql,mysqli,oci8_12c,pdo_mysql,pdo_sqlite,openssl

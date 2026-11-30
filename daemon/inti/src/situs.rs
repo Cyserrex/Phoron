@@ -193,6 +193,50 @@ mod uji {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// Padanan UjiBanyakFolderProyek C#: folder bernama sama di DUA folder
+    /// proyek tidak saling menghapus - yang pertama memegang nama aslinya,
+    /// yang kedua diberi angka dan dilaporkan.
+    #[test]
+    fn dua_folder_proyek_bentrok_lintas_akar() {
+        let (_g, d) = paths::sandbox_uji("situs-dua-akar");
+        let www = d.join("www");
+        let kedua = d.join("proyek-lain");
+        for f in ["proyek-satu", "laravel-app"] {
+            fs::create_dir_all(www.join(f)).unwrap();
+        }
+        for f in ["toko", "gudang", "laravel-app"] {
+            fs::create_dir_all(kedua.join(f)).unwrap();
+        }
+        let www_s = www.to_string_lossy().into_owned();
+        let kedua_s = kedua.to_string_lossy().into_owned();
+        let p = Profile { project_roots: vec![www_s.clone(), kedua_s.clone()], ..Profile::default() };
+        let mut w = Vec::new();
+        let s = scan(Some(&p), &HashSet::new(), &mut w);
+
+        assert!(s.iter().any(|x| x.host_name == "toko.test" && x.root == kedua_s), "situs folder kedua");
+        assert!(s.iter().any(|x| x.host_name == "proyek-satu.test" && x.root == www_s), "situs folder pertama");
+        assert_eq!(document_root(Some(&p)), www_s, "akar utama tetap yang pertama");
+
+        let bentrok: Vec<&Site> = s.iter().filter(|x| x.folder == "laravel-app").collect();
+        assert_eq!(bentrok.len(), 2, "folder bernama sama tidak saling menghapus");
+        assert!(bentrok.iter().any(|x| x.host_name == "laravel-app.test" && x.root == www_s));
+        assert!(bentrok.iter().any(|x| x.host_name == "laravel-app-2.test" && x.root == kedua_s));
+        let teks: Vec<String> = w.iter().map(crate::config::teks).collect();
+        assert!(teks.iter().any(|t| t.contains("laravel-app.test")), "{teks:?}");
+        let mut unik: Vec<String> = s.iter().map(|x| x.host_name.to_lowercase()).collect();
+        unik.sort();
+        unik.dedup();
+        assert_eq!(unik.len(), s.len(), "nama host unik seluruhnya");
+
+        // Folder yang salah ketik berbunyi, bukan diam-diam kosong.
+        let hilang = d.join("tidak-ada-folder-ini").to_string_lossy().into_owned();
+        let salah = Profile { project_roots: vec![hilang.clone()], ..Profile::default() };
+        let mut w2 = Vec::new();
+        assert!(scan(Some(&salah), &HashSet::new(), &mut w2).is_empty());
+        assert_eq!(crate::config::teks(&w2[0]), format!("Folder proyek tidak ada: {hilang}"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn akhiran_dan_akar_bawaan() {
         let (_g, d) = paths::sandbox_uji("situs-akar");

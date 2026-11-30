@@ -1,10 +1,13 @@
 //! Uji setara fitur "proses anak dan log": log berputar dan pengenalan
 //! keluaran proyek Node harus sama dengan Core C#.
 //!
-//! Bahannya dibangkitkan `Phoron.Tests.exe setara-modul proses <folder>`
-//! (lihat `src/Phoron.Tests/UjiSetaraProses.cs`); folder itu diberikan lewat
-//! `PHORON_SETARA_PROSES`. Tanpa variabel itu uji ini dilewati - jalankan
-//! lewat `daemon\uji_setara_modul.ps1 proses`.
+//! Acuannya berkas emas di `tests/emas/proses`: keluaran Core C# yang
+//! dibekukan (lihat `tests/emas/README.md`; log berukuran megabita disimpan
+//! ringkas sebagai `.rle`), sehingga uji ini berjalan tanpa C#, juga di CI.
+//! Membuat ulang emasnya: `daemon\uji_setara_modul.ps1 proses` (selama Core
+//! C# masih ada).
+
+mod bantu;
 
 use phoron_inti::{log_file, node_runner};
 use std::fs;
@@ -50,7 +53,7 @@ fn urai(s: &str) -> String {
 
 fn log(akar: &Path, gagal: &mut Vec<String>) {
     let dasar = akar.join("log");
-    let kerja = std::env::temp_dir().join(format!("phoron-setara-proses-rust-{}", std::process::id()));
+    let kerja = akar.join("rust");
     let _ = fs::remove_dir_all(&kerja);
     for e in fs::read_dir(dasar.join("masuk")).unwrap() {
         let e = e.unwrap();
@@ -122,8 +125,8 @@ fn keluaran(akar: &Path, gagal: &mut Vec<String>) {
 
 #[test]
 fn setara_proses() {
-    let Ok(akar) = std::env::var("PHORON_SETARA_PROSES") else { return };
-    let akar = PathBuf::from(akar);
+    let akar = bantu::kerja("proses");
+    bantu::salin_emas(&bantu::emas().join("proses"), &akar, &bantu::penanda(&akar));
     let mut gagal = Vec::new();
     log(&akar, &mut gagal);
     keluaran(&akar, &mut gagal);
