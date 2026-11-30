@@ -101,6 +101,19 @@ jobs:
           PHORON_NOPAUSE: "1"   # tanpa ini skrip berhenti menunggu tombol
         run: .\build_installer.bat
 
+      # Uji asap: Phoron.exe + phorond.exe hasil build INI dijalankan sungguhan
+      # dan dikendalikan lewat UI Automation (jendela terbuka, rail, menu,
+      # keluar lewat sinyal daemon). Satu-satunya tempat pasangan exe rilis
+      # pernah dijalankan sebelum terbit: phorond tidak bisa dibangun di mesin
+      # pengembang. Gagal di sini = tidak ada rilis.
+      - name: Uji asap antarmuka
+        env:
+          PHORON_ASAP_EXE: dist\Phoron.exe
+        run: |
+          dotnet build src/Phoron.Tests -c Release --nologo
+          src\Phoron.Tests\bin\Release\net48\Phoron.Tests.exe ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Unggah exe
         uses: actions/upload-artifact@v7
         with:

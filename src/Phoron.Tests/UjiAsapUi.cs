@@ -16,13 +16,23 @@ namespace Phoron.Tests
     /// Yang ini menekan tombolnya betulan: jendela utama, tombol berteks,
     /// pindah tab lewat rail, menu "..." di Beranda, lalu keluar dengan rapi.
     ///
-    /// Sengaja TIDAK ikut uji biasa maupun CI: butuh desktop sungguhan, dan
-    /// tidak bisa jalan selama Phoron lain terbuka (mutex instans tunggal).
+    /// Phoron.exe + phorond.exe sungguhan, TERPISAH dari Phoron yang sedang
+    /// dipakai: pipe, mutex, dan sinyal keluar diberi akhiran uji
+    /// (PHORON_PIPE / PHORON_INSTANS), akarnya folder sementara (PHORON_HOME,
+    /// diwarisi daemon yang dijalankan klien). Jadi boleh jalan di mesin
+    /// pengembang selagi Phoron terbuka, dan di CI - yang memang satu-satunya
+    /// tempat phorond.exe dibangun (cargo tidak ada di mesin pengembang).
+    ///
+    /// Exe yang diuji: PHORON_ASAP_EXE (CI: dist\Phoron.exe), bawaan
+    /// src\Phoron.App\bin\...\Phoron.exe. Daemon: PHORON_DAEMON_EXE, bawaan
+    /// phorond.exe di sebelah exe itu; tanpa keduanya uji ini dilewati.
     /// Jalankan dengan: build.bat ui
     /// </summary>
     internal static class UjiAsapUi
     {
         static int _lulus, _gagal;
+        static string _akhiran, _daemon;
+        static DateTime _mulai;
 
         static void Ok(string nama, bool syarat, string ket = "")
         {
@@ -33,24 +43,36 @@ namespace Phoron.Tests
         public static int Jalankan()
         {
             Console.WriteLine("-- Uji asap antarmuka (UI Automation)");
-            if (Process.GetProcessesByName("Phoron").Length > 0)
-            {
-                Console.WriteLine("  dilewati: Phoron lain sedang berjalan - tutup dulu (mutex instans tunggal).");
-                return 0;
-            }
 
             var exe = CariExe();
             if (exe == null) { Console.WriteLine("  GAGAL Phoron.exe belum dibangun"); return 1; }
+            _daemon = (Environment.GetEnvironmentVariable("PHORON_DAEMON_EXE") ?? "").Trim();
+            if (_daemon.Length == 0) _daemon = Path.Combine(Path.GetDirectoryName(exe), "phorond.exe");
+            if (!File.Exists(_daemon))
+            {
+                // Sejak 1.43 Phoron.exe tanpa phorond hanya menampilkan pesan
+                // "pasang ulang" - tidak ada jendela yang bisa diuji.
+                Console.WriteLine("  dilewati: phorond.exe tidak ada (" + _daemon + "). Setel PHORON_DAEMON_EXE.");
+                return 0;
+            }
 
             // Sandbox: bahasa Indonesia supaya nama tombol bisa dicari apa
             // adanya; folder bin yang dipindai dibiarkan bawaan.
-            var akar = Path.Combine(Path.GetTempPath(), "phoron-asap-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            var acak = Guid.NewGuid().ToString("N").Substring(0, 8);
+            _akhiran = "-asap" + acak;
+            _mulai = DateTime.Now;
+            var akar = Path.Combine(Path.GetTempPath(), "phoron-asap-" + acak);
             Directory.CreateDirectory(akar);
             File.WriteAllText(Path.Combine(akar, "phoron.ini"),
                 "[umum]\r\nbahasa=id\r\nauto_start=0\r\nminimize_ke_tray=1\r\ncek_pembaruan=0\r\n");
 
             var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
             psi.EnvironmentVariables["PHORON_HOME"] = akar;
+            // Pipe "phoron-asapXXXX": phorond menurunkan akhiran "-asapXXXX"
+            // untuk mutex dan sinyal keluarnya (nama.rs, Nama::dari).
+            psi.EnvironmentVariables["PHORON_PIPE"] = "phoron" + _akhiran;
+            psi.EnvironmentVariables["PHORON_INSTANS"] = "asap" + acak;
+            psi.EnvironmentVariables["PHORON_DAEMON_EXE"] = _daemon;
             Process p = null;
             try
             {
@@ -87,21 +109,52 @@ namespace Phoron.Tests
         {
             if (p != null && !p.HasExited)
             {
-                // Jalur keluar yang sama dengan pemasang: sinyal bernama, bukan bunuh.
+                // Jalur keluar yang sama dengan pemasang: sinyal bernama milik
+                // daemon (berakhiran uji), bukan bunuh. Daemon keluar lalu
+                // berpamitan ke UI, dan UI ikut keluar.
                 EventWaitHandle h;
-                if (EventWaitHandle.TryOpenExisting("Phoron.KeluarSekarang", out h)) { h.Set(); h.Dispose(); }
-                bool keluar = p.WaitForExit(15000);
-                Ok("Phoron keluar dengan rapi lewat sinyalnya", keluar);
+                if (EventWaitHandle.TryOpenExisting("Phoron.KeluarSekarang" + _akhiran, out h)) { h.Set(); h.Dispose(); }
+                bool keluar = p.WaitForExit(20000);
+                Ok("Phoron keluar dengan rapi lewat sinyal daemon", keluar);
                 if (!keluar) try { p.Kill(); } catch { }
             }
+            // Daemon uji yang masih tersisa: hanya yang exe-nya sama dan mulai
+            // SESUDAH uji ini - daemon Phoron yang sedang dipakai (exe yang sama
+            // di mesin pengembang) mulai lebih dulu dan tidak disentuh.
+            Ok("Daemon uji ikut keluar", TungguDaemonUjiHabis(20));
             try { Directory.Delete(akar, true); } catch { }
             Console.WriteLine();
             Console.WriteLine("=== " + _lulus + " lulus, " + _gagal + " gagal ===");
             return _gagal == 0 ? 0 : 1;
         }
 
+        static bool TungguDaemonUjiHabis(int detik)
+        {
+            if (string.IsNullOrEmpty(_daemon)) return true;
+            var jalur = Path.GetFullPath(_daemon);
+            Func<Process[]> sisa = () => Process.GetProcessesByName("phorond").Where(x =>
+            {
+                try
+                {
+                    return string.Equals(Path.GetFullPath(x.MainModule.FileName), jalur, StringComparison.OrdinalIgnoreCase)
+                           && x.StartTime >= _mulai.AddSeconds(-1);
+                }
+                catch { return false; }
+            }).ToArray();
+            var batas = DateTime.UtcNow.AddSeconds(detik);
+            while (DateTime.UtcNow < batas)
+            {
+                if (sisa().Length == 0) return true;
+                Thread.Sleep(250);
+            }
+            foreach (var x in sisa()) try { x.Kill(); } catch { }
+            return false;
+        }
+
         static string CariExe()
         {
+            var lain = (Environment.GetEnvironmentVariable("PHORON_ASAP_EXE") ?? "").Trim();
+            if (lain.Length > 0) return File.Exists(lain) ? Path.GetFullPath(lain) : null;
             var dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
             while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "src", "Phoron.App"))) dir = dir.Parent;
             if (dir == null) return null;

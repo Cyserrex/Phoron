@@ -3,7 +3,7 @@ rem Pembangun Phoron. Tanpa argumen = build Release ke dist\.
 rem   build.bat          - build Release, salin Phoron.exe ke dist\
 rem   build.bat debug    - build Debug
 rem   build.bat test     - build lalu jalankan harness uji
-rem   build.bat ui       - uji asap antarmuka lewat UI Automation (tutup Phoron lain dulu)
+rem   build.bat ui       - uji asap antarmuka lewat UI Automation (butuh phorond.exe)
 rem   build.bat run      - build Debug lalu jalankan aplikasinya
 rem   build.bat clean    - buang bin/obj/dist
 rem Uji yang menyalakan Apache/MySQL sungguhan milik daemon Rust: cargo test di daemon\.
@@ -67,7 +67,10 @@ dotnet build "src\Phoron.Tests\Phoron.Tests.csproj" -c Debug --nologo || goto :e
 goto :done
 
 :ui
-rem Phoron.exe sungguhan dikendalikan lewat UI Automation; Phoron lain harus tertutup.
+rem Phoron.exe sungguhan + phorond dikendalikan lewat UI Automation, terpisah dari
+rem Phoron yang sedang dipakai (pipe/mutex/akar uji). phorond: PHORON_DAEMON_EXE atau
+rem di sebelah Phoron.exe; tanpa cargo, pakai yang terpasang:
+rem   set PHORON_DAEMON_EXE=C:\Phoron\phorond.exe ^&^& build.bat ui
 dotnet build "Phoron.sln" -c Debug --nologo || goto :err
 "src\Phoron.Tests\bin\Debug\net48\Phoron.Tests.exe" ui || goto :err
 goto :done
