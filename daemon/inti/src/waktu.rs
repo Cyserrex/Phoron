@@ -96,14 +96,29 @@ pub fn hari_dari_sipil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// `DateTime.Now.ToString("yyyyMMdd-HHmmss")` - waktu lokal, untuk nama berkas.
-pub fn cap_lokal_berkas() -> String {
+fn lokal() -> windows_sys::Win32::Foundation::SYSTEMTIME {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
+    t
+}
+
+/// `DateTime.Now.ToString("yyyyMMdd-HHmmss")` - waktu lokal, untuk nama berkas.
+pub fn cap_lokal_berkas() -> String {
+    let t = lokal();
     format!(
         "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
+}
+
+/// `DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")` - waktu lokal untuk catatan
+/// yang dibaca orang dan versi C# (node_pakai.ini).
+pub fn lokal_detik() -> String {
+    let t = lokal();
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
         t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
     )
 }

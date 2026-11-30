@@ -10,6 +10,7 @@ use crate::pelaksana::{ItemMenu, Pelaksana};
 use crate::penyiar::Penyiar;
 use phoron_inti::engine::{self, Engine};
 use phoron_inti::model::ServiceState;
+use phoron_inti::node_pakai;
 use phoron_inti::protokol::{HasilHalo, IsiJawaban, Perintah};
 use phoron_inti::situs;
 
@@ -110,7 +111,9 @@ impl Pelaksana for PelaksanaEngine {
         });
 
         // Proyek Node: yang berjalan punya sub-menu (buka, hentikan, folder).
-        let apps = self.engine.node_apps();
+        // Urutannya sama dengan Beranda dan halaman Node (paling sering
+        // dijalankan dulu), bukan urutan apps.ini.
+        let apps = node_pakai::urutkan(&self.engine.node_apps());
         if !apps.is_empty() {
             m.push(ItemMenu::Pemisah);
             let node = self.engine.node();
@@ -208,7 +211,8 @@ impl Pelaksana for PelaksanaEngine {
         }
         for d in daftar {
             if let Some(path) = d.strip_prefix("node:") {
-                let _ = self.engine.jalankan_node(path, 0);
+                // Dipulihkan, bukan dijalankan pengguna: tidak menambah hitungan.
+                let _ = self.engine.pulihkan_node(path);
             }
         }
     }

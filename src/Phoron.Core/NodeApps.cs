@@ -90,14 +90,17 @@ namespace Phoron.Core
     }
 
     /// <summary>
-    /// Seberapa sering tiap proyek Node dijalankan dari jendela Phoron, untuk
-    /// mengurutkan kartu di Beranda.
+    /// Seberapa sering tiap proyek Node dijalankan, untuk mengurutkan kartu di
+    /// Beranda dan daftar di halaman Node (menu baki phorond memakai urutan
+    /// yang sama).
     ///
-    /// Sengaja berkas sendiri (node_pakai.ini), bukan kunci baru di apps.ini:
-    /// apps.ini juga dibaca phorond dan dijaga setara byte demi byte dengan
-    /// versi Rust, sedangkan catatan ini murni urusan tampilan di UI. Ditulis
-    /// hanya oleh UI, jadi tidak berebut dengan daemon. Gagal baca/tulis
-    /// diabaikan: paling buruk urutannya kembali ke urutan apps.ini.
+    /// Sejak 1.43 berkas node_pakai.ini DITULIS phorond (node_pakai.rs) tiap
+    /// kali proyek berhasil dijalankan - dari jendela ini maupun dari menu
+    /// baki. Dulu UI yang menulis, sehingga proyek yang dijalankan dari baki
+    /// tidak terhitung. Di sini hanya dibaca; formatnya tidak berubah.
+    /// Sengaja berkas sendiri, bukan kunci baru di apps.ini: apps.ini disunting
+    /// halaman Node, sedangkan catatan ini murni urusan urutan tampil. Gagal
+    /// baca diabaikan: paling buruk urutannya kembali ke urutan apps.ini.
     /// </summary>
     public static class NodePemakaian
     {
@@ -111,6 +114,7 @@ namespace Phoron.Core
         static readonly object _kunci = new object();
         static Dictionary<string, Catatan> _cache;
         static string _cacheJalur;
+        static long _cacheWaktu, _cachePanjang;
 
         static string FilePath { get { return System.IO.Path.Combine(Paths.Root, "node_pakai.ini"); } }
 
@@ -118,15 +122,26 @@ namespace Phoron.Core
 
         /// <summary>
         /// Catatan semua proyek, kunci = folder (tanpa beda besar-kecil huruf).
-        /// Dibaca dari disk sekali lalu disimpan di memori: Beranda menggambar
-        /// ulang kartu Node tiap kali server pengembangan mencetak sesuatu.
+        /// Disimpan di memori: Beranda menggambar ulang kartu Node tiap kali
+        /// server pengembangan mencetak sesuatu. Tapi penulisnya daemon, jadi
+        /// tiap panggilan memeriksa waktu tulis dan panjang berkasnya - satu
+        /// stat, jauh lebih murah daripada mengurai ulang - dan membaca ulang
+        /// bila berubah.
         /// </summary>
         public static Dictionary<string, Catatan> Semua()
         {
             lock (_kunci)
             {
                 var jalur = FilePath;
-                if (_cache != null && string.Equals(_cacheJalur, jalur, StringComparison.OrdinalIgnoreCase)) return _cache;
+                long waktu = 0, panjang = -1;
+                try
+                {
+                    var fi = new FileInfo(jalur);
+                    if (fi.Exists) { waktu = fi.LastWriteTimeUtc.Ticks; panjang = fi.Length; }
+                }
+                catch { }
+                if (_cache != null && string.Equals(_cacheJalur, jalur, StringComparison.OrdinalIgnoreCase)
+                    && waktu == _cacheWaktu && panjang == _cachePanjang) return _cache;
                 var hasil = new Dictionary<string, Catatan>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
@@ -145,38 +160,9 @@ namespace Phoron.Core
                 catch { }
                 _cache = hasil;
                 _cacheJalur = jalur;
+                _cacheWaktu = waktu;
+                _cachePanjang = panjang;
                 return hasil;
-            }
-        }
-
-        /// <summary>Tambah satu pemakaian proyek ini dan simpan.</summary>
-        public static void Catat(string folder) { Catat(folder, DateTime.Now); }
-
-        public static void Catat(string folder, DateTime waktu)
-        {
-            var k = Kunci(folder);
-            if (k.Length == 0) return;
-            lock (_kunci)
-            {
-                var semua = Semua();
-                Catatan c;
-                if (!semua.TryGetValue(k, out c)) semua[k] = c = new Catatan();
-                c.Kali++;
-                c.Terakhir = waktu;
-                try
-                {
-                    var ini = new Ini();
-                    foreach (var kv in semua.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
-                    {
-                        ini.Set(kv.Key, "kali", kv.Value.Kali.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        ini.Set(kv.Key, "terakhir", kv.Value.Terakhir == default(DateTime) ? ""
-                            : kv.Value.Terakhir.ToString(FormatWaktu, System.Globalization.CultureInfo.InvariantCulture));
-                    }
-                    ini.Save(FilePath,
-                        "Seberapa sering tiap proyek Node dijalankan dari Phoron.\n" +
-                        "Hanya untuk urutan kartu di Beranda; boleh dihapus.");
-                }
-                catch { }
             }
         }
 
@@ -184,7 +170,8 @@ namespace Phoron.Core
         /// Urutan tampil: paling sering dijalankan dulu, seri = yang terakhir
         /// dipakai, seri lagi = urutan apps.ini (OrderBy LINQ stabil). Sengaja
         /// TIDAK mendahulukan yang sedang jalan: kartu tidak boleh melompat
-        /// tempat hanya karena proyeknya dijalankan atau dihentikan.
+        /// tempat hanya karena proyeknya dijalankan atau dihentikan. Padanannya
+        /// di daemon: node_pakai::urutkan.
         /// </summary>
         public static List<NodeApp> Urutkan(IEnumerable<NodeApp> apps)
         {
@@ -200,7 +187,7 @@ namespace Phoron.Core
                 .ToList();
         }
 
-        /// <summary>Lupakan salinan di memori (uji, atau berkas disunting di luar).</summary>
+        /// <summary>Lupakan salinan di memori (uji).</summary>
         public static void Lupakan() { lock (_kunci) { _cache = null; _cacheJalur = null; } }
     }
 

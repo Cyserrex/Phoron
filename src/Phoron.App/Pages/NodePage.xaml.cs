@@ -74,7 +74,11 @@ namespace Phoron.App.Pages
             var terpilih = (Daftar.SelectedItem as Baris);
             var jalurTerpilih = terpilih != null ? terpilih.App.Path : null;
 
-            Daftar.ItemsSource = _e.NodeAppsList.Select(a => new Baris
+            // Urutan sama dengan Beranda dan menu baki: paling sering dijalankan
+            // dulu. Hanya tampilan - _e.NodeAppsList (dan apps.ini) tetap
+            // menurut urutan daftar, dan pilihan dipulihkan menurut folder,
+            // jadi baris yang bergeser setelah dijalankan tetap terpilih.
+            Daftar.ItemsSource = NodePemakaian.Urutkan(_e.NodeAppsList).Select(a => new Baris
             {
                 Nama = a.DisplayName,
                 Folder = a.Path,

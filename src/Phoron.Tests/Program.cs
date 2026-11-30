@@ -2072,25 +2072,30 @@ namespace Phoron.Tests
 
             Ok("Tanpa catatan, urutan apps.ini", urutan() == "a,b,c", urutan());
 
-            var t = new DateTime(2026, 11, 30, 9, 0, 0);
-            NodePemakaian.Catat(@"D:\proyek\c", t);
-            NodePemakaian.Catat(@"D:\PROYEK\C\", t.AddMinutes(1));
-            NodePemakaian.Catat(@"D:\proyek\b", t.AddMinutes(2));
+            // Sejak 1.43 node_pakai.ini ditulis phorond (node_pakai.rs); di sini
+            // berkasnya ditulis langsung, persis bentuk yang dihasilkan daemon
+            // (sama dengan tulisan C# 1.42 - uji Rust memeriksa byte-nya).
+            const string kepala = "; Seberapa sering tiap proyek Node dijalankan dari Phoron.\r\n" +
+                                  "; Hanya untuk urutan kartu di Beranda; boleh dihapus.\r\n";
+            File.WriteAllText(berkas, kepala +
+                "[D:\\proyek\\b]\r\nkali=1\r\nterakhir=2026-11-30 09:02:00\r\n\r\n" +
+                "[D:\\PROYEK\\C\\]\r\nkali=2\r\nterakhir=2026-11-30 09:01:00\r\n\r\n");
             Ok("Paling sering dijalankan lebih dulu (besar-kecil huruf dan \\ akhir diabaikan)",
                 urutan() == "c,b,a", urutan());
 
-            NodePemakaian.Catat(@"D:\proyek\b", t.AddMinutes(3));
-            Ok("Sama sering: yang terakhir dipakai lebih dulu", urutan() == "b,c,a", urutan());
-
-            NodePemakaian.Lupakan();
-            Ok("Catatan bertahan setelah dibaca ulang dari disk", urutan() == "b,c,a", urutan());
-            var isi = File.Exists(berkas) ? File.ReadAllText(berkas) : "";
-            Ok("Ditulis ke node_pakai.ini, bukan apps.ini",
-                isi.Contains("kali=2") && isi.Contains("terakhir=2026-11-30 09:03:00"), isi);
+            // Tanpa Lupakan(): daemon menulis ulang berkasnya, Beranda harus
+            // ikut membaca ulang (panjang/waktu tulis berubah).
+            File.WriteAllText(berkas, kepala +
+                "[D:\\proyek\\b]\r\nkali=2\r\nterakhir=2026-11-30 09:03:00\r\n\r\n" +
+                "[D:\\proyek\\c]\r\nkali=2\r\nterakhir=2026-11-30 09:01:00\r\n\r\n");
+            Ok("Sama sering: yang terakhir dipakai lebih dulu; tulisan daemon terbaca tanpa Lupakan()",
+                urutan() == "b,c,a", urutan());
 
             File.WriteAllText(berkas, "[D:\\proyek\\a]\nkali=bukan-angka\nterakhir=kemarin\n");
-            NodePemakaian.Lupakan();
             Ok("Berkas rusak tidak membuat galat, urutan kembali ke apps.ini", urutan() == "a,b,c", urutan());
+
+            File.Delete(berkas);
+            Ok("Berkas dihapus: urutan kembali ke apps.ini", urutan() == "a,b,c", urutan());
 
             var dirApp = CariFolderApp();
             if (dirApp != null)
@@ -2098,9 +2103,24 @@ namespace Phoron.Tests
                 var sumber = File.ReadAllText(Path.Combine(dirApp, "Pages", "DashboardPage.xaml.cs"));
                 Ok("Beranda memakai urutan pemakaian, bukan 'yang jalan dulu'",
                     sumber.Contains("NodePemakaian.Urutkan(daftar)") && !sumber.Contains("OrderByDescending(x => _e.Node.IsRunning"));
+                var halNode = File.ReadAllText(Path.Combine(dirApp, "Pages", "NodePage.xaml.cs"));
+                Ok("Halaman Node memakai urutan yang sama dengan Beranda",
+                    halNode.Contains("NodePemakaian.Urutkan(_e.NodeAppsList)"));
+                // dirApp = <akar>\src\Phoron.App
+                var akar = Directory.GetParent(Directory.GetParent(dirApp).FullName).FullName;
+                var engineCs = File.ReadAllText(Path.Combine(akar, "src", "Phoron.Core", "Engine.cs"));
+                Ok("UI tidak lagi mencatat pemakaian sendiri (daemon yang mencatat)",
+                    !engineCs.Contains("NodePemakaian.Catat"));
+                var engineRs = Path.Combine(akar, "daemon", "inti", "src", "engine.rs");
+                if (File.Exists(engineRs))
+                    Ok("phorond mencatat pemakaian saat proyek berhasil dijalankan",
+                        File.ReadAllText(engineRs).Contains("node_pakai::catat(&app.path)"));
+                var bakiRs = Path.Combine(akar, "daemon", "phorond", "src", "pelaksana_engine.rs");
+                if (File.Exists(bakiRs))
+                    Ok("Menu baki memakai urutan yang sama",
+                        File.ReadAllText(bakiRs).Contains("node_pakai::urutkan(&self.engine.node_apps())"));
             }
 
-            File.Delete(berkas);
             NodePemakaian.Lupakan();
         }
 

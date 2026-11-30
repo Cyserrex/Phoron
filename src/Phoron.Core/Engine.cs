@@ -553,11 +553,10 @@ namespace Phoron.Core
         public string JalankanNode(NodeApp app, int portSekali)
         {
             if (app == null) return Lang.T("Proyek belum dipilih.");
-            var err = JalankanNodeJarak(app, portSekali);
-            // Dicatat di sini: urutan kartu Node di Beranda mengikuti seberapa
-            // sering proyeknya dijalankan.
-            if (err == null) NodePemakaian.Catat(app.Path);
-            return err;
+            // Hitungan pemakaian (urutan kartu Node) dicatat phorond saat
+            // proyeknya berhasil dimulai, supaya proyek yang dijalankan dari
+            // menu baki ikut terhitung. Jangan dicatat lagi di sini.
+            return JalankanNodeJarak(app, portSekali);
         }
 
         /// <summary>

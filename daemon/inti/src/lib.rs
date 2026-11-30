@@ -19,6 +19,7 @@ pub mod ini;
 pub mod log_file;
 pub mod model;
 pub mod node_apps;
+pub mod node_pakai;
 pub mod node_runner;
 pub mod oracle;
 pub mod paths;

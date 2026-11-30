@@ -130,6 +130,7 @@
 use crate::config::{self, Hasil, Kolam, Opsi};
 use crate::model::{BinKind, BinPackage, Profile, ServiceKind, ServiceState, Site, Versi};
 use crate::node_apps::{self, NodeApp};
+use crate::node_pakai;
 use crate::node_runner::{self, BarisNode, NodeRunner};
 use crate::port::{self, Usage};
 use crate::protokol::{BarisLogJarak, Galat, IsiJawaban, Kabar, Keadaan, Perintah, Pesan, StatusNode};
@@ -1380,10 +1381,29 @@ impl Engine {
 
     /// Jalankan proyek Node terdaftar dengan Node pilihannya. Hasil: URL bila
     /// sudah diketahui (biasanya belum - menyusul lewat `Kabar::Node`).
+    /// Dihitung sebagai satu pemakaian di node_pakai.ini - dari UI maupun
+    /// menu baki - untuk urutan proyek di Beranda, halaman Node, dan baki.
     pub fn jalankan_node(&self, path: &str, port_sekali: u16) -> Result<Option<String>, Pesan> {
+        self.mulai_node(path, port_sekali, true)
+    }
+
+    /// Seperti `jalankan_node`, tapi TIDAK dihitung sebagai pemakaian: untuk
+    /// memulihkan proyek yang tadinya berjalan saat daemon dimulai ulang -
+    /// itu bukan pilihan pengguna, dan menghitungnya menggeser urutan kartu.
+    pub fn pulihkan_node(&self, path: &str) -> Result<Option<String>, Pesan> {
+        self.mulai_node(path, 0, false)
+    }
+
+    fn mulai_node(&self, path: &str, port_sekali: u16, catat: bool) -> Result<Option<String>, Pesan> {
         let Some(app) = self.cari_app(path) else { return Err(Pesan::baru("Proyek belum dipilih.")) };
         let node = if app.node_id.is_empty() { None } else { self.find(BinKind::Node, &app.node_id) };
         self.inti.node.start(&app, node.as_ref(), port_sekali)?;
+        // Hanya setelah prosesnya benar-benar dimulai, seperti C# dulu. Ditulis
+        // sebelum menjawab, supaya UI yang menggambar ulang begitu jawaban
+        // tiba sudah membaca hitungan baru.
+        if catat {
+            node_pakai::catat(&app.path);
+        }
         let p = Pesan::dengan(
             "Menjalankan {0} ({1} {2}).",
             &[&app.display_name(), &app.manager, &app.script],
