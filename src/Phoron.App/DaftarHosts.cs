@@ -5,12 +5,13 @@ using System.Linq;
 using System.Reflection;
 using System.Windows;
 using Phoron.Core;
+using Phoron.Core.Jarak;
 
 namespace Phoron.App
 {
     /// <summary>
-    /// Menjalankan Phoron.exe --sinkron-hosts berhak Administrator, menunggu
-    /// selesai, lalu melaporkan hasilnya.
+    /// Menjalankan phorond.exe --sinkron-hosts (mode lama: Phoron.exe) berhak
+    /// Administrator, menunggu selesai, lalu melaporkan hasilnya.
     ///
     /// Yang naik hak akses cuma proses pembantu berumur sepersekian detik, BUKAN
     /// seluruh aplikasi. Jadi Apache dan MySQL yang sedang jalan tidak perlu
@@ -67,9 +68,17 @@ namespace Phoron.App
             int kode;
             try
             {
-                var psi = new ProcessStartInfo(Assembly.GetEntryAssembly().Location)
+                // Mode daemon: pembantunya phorond.exe --sinkron-hosts, padanan
+                // Rust yang menulis blok hosts yang sama - satu penulis hosts,
+                // dan tidak bergantung pada HostsTool C# yang akan dipensiunkan.
+                // Akarnya ikut dikirim: pembantu tidak lewat pipe, jadi tidak
+                // tahu akar mana yang dipakai daemon.
+                bool daemon = mesin != null && mesin.ModeJarak;
+                var psi = new ProcessStartInfo(daemon ? ModeDaemon.JalurDaemon : Assembly.GetEntryAssembly().Location)
                 {
-                    Arguments = Program.ArgumenSinkronHosts,
+                    Arguments = daemon
+                        ? Program.ArgumenSinkronHosts + " \"" + Paths.Root.TrimEnd('\\') + "\""
+                        : Program.ArgumenSinkronHosts,
                     UseShellExecute = true,
                     Verb = "runas",
                 };

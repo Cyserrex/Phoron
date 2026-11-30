@@ -114,6 +114,29 @@ namespace Phoron.Core
             catch { return false; }
         }
 
+        /// <summary>
+        /// Entri autostart model lama ("Phoron.exe" --tray milik exe INI) diganti
+        /// dengan "phorond.exe" --baki. Tanpa ini entri 1.41 tetap menyalakan
+        /// .NET di tiap boot hanya untuk membangunkan daemon, dan halaman Setelan
+        /// menyebutnya "entri milik salinan Phoron lain" sampai sakelarnya
+        /// diputar manual. Entri milik folder lain dan entri yang sudah benar
+        /// tidak disentuh. Mengembalikan true bila entrinya diganti.
+        /// </summary>
+        public static bool MigrasiEntriLama()
+        {
+            return MigrasiEntriLama(NilaiTerdaftar(), ExePath, s => Set(true) == null);
+        }
+
+        /// <summary>Inti <see cref="MigrasiEntriLama()"/>, terpisah supaya bisa diuji tanpa registri.</summary>
+        public static bool MigrasiEntriLama(string nilai, string exeUi, Func<string, bool> tulis)
+        {
+            if (string.IsNullOrWhiteSpace(nilai)) return false;
+            if (!Jarak.ModeDaemon.Aktif || !Jarak.ModeDaemon.DaemonAda) return false;
+            if (MenunjukKe(nilai, Jarak.ModeDaemon.JalurDaemon)) return false;   // sudah benar
+            if (!MenunjukKe(nilai, exeUi)) return false;                         // milik salinan lain
+            return tulis(nilai);
+        }
+
         /// <summary>Pasang atau cabut entri. Mengembalikan pesan kesalahan, atau null bila berhasil.</summary>
         public static string Set(bool aktif)
         {

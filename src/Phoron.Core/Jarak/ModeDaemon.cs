@@ -6,13 +6,16 @@ namespace Phoron.Core.Jarak
     /// <summary>
     /// Menentukan apakah UI ini klien phorond atau masih memegang layanan sendiri.
     ///
-    /// Aturannya sengaja sederhana dan terlihat dari luar: ada phorond.exe di
-    /// sebelah Phoron.exe = mode daemon. Tanpa berkas itu Phoron berperilaku
-    /// persis seperti versi sebelumnya - pemasangan lama yang diperbarui hanya
-    /// sebagian tidak tiba-tiba kehilangan Apache-nya.
+    /// Sejak 1.43 mode daemon WAJIB. Dulu (1.42) tidak adanya phorond.exe di
+    /// sebelah Phoron.exe diam-diam berarti mode lama: orang yang hanya
+    /// mengganti Phoron.exe mendapat perilaku 1.41 tanpa tahu, dan laporan
+    /// masalahnya menyangkut mesin yang berbeda dari yang dikira. Sekarang
+    /// phorond.exe yang hilang dijawab Program dengan pesan jelas (lihat
+    /// <see cref="DaemonAda"/>), bukan dengan mesin cadangan.
     ///
     /// PHORON_DAEMON=1 memaksa mode daemon (uji, atau phorond di folder lain
-    /// lewat PHORON_DAEMON_EXE); PHORON_DAEMON=0 memaksa mode lama.
+    /// lewat PHORON_DAEMON_EXE); PHORON_DAEMON=0 memaksa mode lama - hanya
+    /// untuk uji dan pengembangan selama Core dalam-proses belum dipensiunkan.
     /// PHORON_PIPE mengganti nama pipe, supaya uji tidak menyentuh Phoron yang
     /// sedang dipakai.
     /// </summary>
@@ -57,7 +60,16 @@ namespace Phoron.Core.Jarak
                 var env = (Environment.GetEnvironmentVariable("PHORON_DAEMON") ?? "").Trim();
                 if (env == "1") return true;
                 if (env == "0") return false;
-                try { return File.Exists(Path.Combine(FolderExe ?? "", NamaExe)); }
+                return true;
+            }
+        }
+
+        /// <summary>phorond.exe yang akan dipakai (<see cref="JalurDaemon"/>) memang ada.</summary>
+        public static bool DaemonAda
+        {
+            get
+            {
+                try { return File.Exists(JalurDaemon); }
                 catch { return false; }
             }
         }

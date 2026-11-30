@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
@@ -194,9 +194,43 @@ namespace Phoron.Tests
         {
             Bagian("Klien daemon (pipe protokol v2)");
 
-            Ok("Tanpa phorond.exe di sebelah exe, mode lama yang dipakai",
-               Environment.GetEnvironmentVariable("PHORON_DAEMON") != null || !ModeDaemon.Aktif);
+            // Sejak 1.43 tidak ada mesin cadangan: tanpa phorond.exe pun mode
+            // daemon yang dipakai, dan Program menjawabnya dengan pesan jelas.
+            Ok("Tanpa PHORON_DAEMON, mode daemon selalu dipakai (tidak jatuh diam-diam ke mode lama)",
+               Environment.GetEnvironmentVariable("PHORON_DAEMON") != null || ModeDaemon.Aktif);
+            var progMode = BacaSumber("Phoron.App", "Program.cs");
+            if (progMode != null)
+                Ok("phorond.exe yang hilang dijawab pesan, bukan mode lama",
+                   System.Text.RegularExpressions.Regex.IsMatch(progMode,
+                       @"if \(modeDaemon && !Phoron\.Core\.Jarak\.ModeDaemon\.DaemonAda\)\s*return DaemonHilang\(\);"));
             ModeDaemon.Paksa = true;
+            var exeLama = @"C:\Phoron\Phoron.exe";
+            var ditulis = new List<string>();
+            Func<string, bool> catat = s => { ditulis.Add(s); return true; };
+            var lamaDaemonExe = Environment.GetEnvironmentVariable("PHORON_DAEMON_EXE");
+            var palsuDaemon = Path.Combine(Paths.Root, "uji-phorond", ModeDaemon.NamaExe);
+            Directory.CreateDirectory(Path.GetDirectoryName(palsuDaemon));
+            File.WriteAllText(palsuDaemon, "");
+            Environment.SetEnvironmentVariable("PHORON_DAEMON_EXE", palsuDaemon);
+            try
+            {
+                Ok("Autostart 1.41 (Phoron.exe --tray milik exe ini) dimigrasi ke phorond",
+                   Autostart.MigrasiEntriLama("\"" + exeLama + "\" --tray", exeLama, catat) && ditulis.Count == 1);
+                Ok("Entri yang sudah menunjuk phorond tidak ditulis ulang",
+                   !Autostart.MigrasiEntriLama("\"" + palsuDaemon + "\" --baki", exeLama, catat) && ditulis.Count == 1);
+                Ok("Entri milik salinan Phoron lain tidak disentuh",
+                   !Autostart.MigrasiEntriLama("\"D:\\Lain\\Phoron.exe\" --tray", exeLama, catat) && ditulis.Count == 1);
+                Ok("Tanpa entri, tidak ada yang ditulis",
+                   !Autostart.MigrasiEntriLama(null, exeLama, catat) && ditulis.Count == 1);
+                File.Delete(palsuDaemon);
+                Ok("phorond.exe tidak ada: entri lama dibiarkan",
+                   !ModeDaemon.DaemonAda && !Autostart.MigrasiEntriLama("\"" + exeLama + "\" --tray", exeLama, catat));
+            }
+            finally { Environment.SetEnvironmentVariable("PHORON_DAEMON_EXE", lamaDaemonExe); }
+            var dh = BacaSumber("Phoron.App", "DaftarHosts.cs");
+            if (dh != null)
+                Ok("Daftar hosts mode daemon memakai phorond --sinkron-hosts, bukan Phoron.exe",
+                   dh.Contains("daemon ? ModeDaemon.JalurDaemon : Assembly.GetEntryAssembly().Location"));
             Ok("Mode daemon bisa dipaksa", ModeDaemon.Aktif);
             Ok("Autostart mode daemon menunjuk phorond.exe",
                Autostart.ExeTujuan.EndsWith(ModeDaemon.NamaExe, StringComparison.OrdinalIgnoreCase), Autostart.ExeTujuan);

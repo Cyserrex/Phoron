@@ -84,9 +84,11 @@ namespace Phoron.App
             bool keTray = Array.Exists(args, a =>
                 string.Equals(a, Phoron.Core.Autostart.ArgumenTray, StringComparison.OrdinalIgnoreCase));
 
-            // Mode daemon: phorond.exe ada di sebelah exe ini. Layanan dan ikon
-            // baki milik daemon; UI hanya hidup selama jendelanya terbuka.
+            // Mode daemon (wajib sejak 1.43): layanan dan ikon baki milik
+            // phorond; UI hanya hidup selama jendelanya terbuka.
             bool modeDaemon = Phoron.Core.Jarak.ModeDaemon.Aktif;
+            if (modeDaemon && !Phoron.Core.Jarak.ModeDaemon.DaemonAda)
+                return DaemonHilang();
             Phoron.Core.Jarak.KlienDaemon klien = null;
             // Sambung di utas latar, BERSAMAAN dengan WPF menyiapkan App dan
             // kamus Wpf.Ui di bawah: keduanya tidak saling membutuhkan, dan dulu
@@ -103,6 +105,9 @@ namespace Phoron.App
                 klien = TungguDaemon(sambung);
                 if (klien == null) return KeluarGalat;
                 klien.Dispose();
+                // Entri itulah yang menjalankan proses ini: ganti dengan
+                // phorond --baki supaya boot berikutnya tidak lewat .NET dulu.
+                Phoron.Core.Autostart.MigrasiEntriLama();
                 return 0;
             }
 
@@ -123,6 +128,7 @@ namespace Phoron.App
             {
                 klien = TungguDaemon(sambung);
                 if (klien == null) return KeluarGalat;
+                Phoron.Core.Autostart.MigrasiEntriLama();
             }
             // Engine dibuat DI SINI, bukan sebagai penginisialisasi medan di
             // MainWindow. Penginisialisasi medan jalan sebelum badan konstruktor
@@ -150,6 +156,24 @@ namespace Phoron.App
             // dan sinyal antarproses harus tetap hidup selagi jendelanya dibuang.
             new Pengendali(engine).Mulai(!keTray);
             return app.Run();
+        }
+
+        /// <summary>
+        /// phorond.exe tidak ada di sebelah exe ini - lazimnya karena hanya
+        /// Phoron.exe yang diganti (aset rilis terpisah, salinan portabel).
+        /// Dulu ini diam-diam berarti mode lama; sejak 1.43 tidak ada mesin
+        /// cadangan, jadi katakan terus terang dan tunjukkan jalan pulangnya.
+        /// </summary>
+        static int DaemonHilang()
+        {
+            // Bahasa belum diterapkan di titik ini (setelan belum dimuat).
+            var folder = System.IO.Path.GetDirectoryName(Phoron.Core.Jarak.ModeDaemon.JalurDaemon);
+            var jawab = MessageBox.Show(
+                Phoron.Core.Lang.T("Phoron membutuhkan phorond.exe di folder yang sama, tetapi berkas itu tidak ditemukan di {0}. Sejak versi 1.43 Phoron tidak lagi menjalankan layanan tanpa daemon. Pasang ulang Phoron dengan installer (Setup) terbaru.", folder)
+                + "\n\n" + Phoron.Core.Lang.T("Buka halaman unduhan sekarang?"),
+                "Phoron", MessageBoxButton.YesNo, MessageBoxImage.Error);
+            if (jawab == MessageBoxResult.Yes) Phoron.Core.Shell.Open(Phoron.Core.Updater.HalamanRilis + "/latest");
+            return KeluarGalat;
         }
 
         static int GagalMembuatEngine(Exception ex)
