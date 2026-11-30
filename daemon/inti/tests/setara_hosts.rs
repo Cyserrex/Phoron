@@ -137,7 +137,8 @@ fn bagian_ssl(akar: &Path, kerja: &Path, gagal: &mut Vec<String>) {
     let d = kerja.join("ssl-akar");
     fs::create_dir_all(&d).unwrap();
     paths::set_root(&d);
-    if let Err(e) = ssl::generate(Some(&apache), "test", &["local"]) {
+    let nama_situs: Vec<String> = ["Toko.test", "blog.test", "x.com", "a.local"].iter().map(|s| s.to_string()).collect();
+    if let Err(e) = ssl::generate(Some(&apache), "test", &["local"], &nama_situs) {
         gagal.push(format!("ssl::generate gagal: {e:?}"));
         return;
     }
@@ -158,7 +159,7 @@ fn bagian_ssl(akar: &Path, kerja: &Path, gagal: &mut Vec<String>) {
             }
         }
     };
-    let san = ["DNS:*.test", "DNS:test", "DNS:localhost", "IP Address:127.0.0.1", "IP Address:0:0:0:0:0:0:0:1", "CA:FALSE", "TLS Web Server Authentication"];
+    let san = ["DNS:localhost, DNS:a.local, DNS:blog.test, DNS:toko.test, IP Address:127.0.0.1", "IP Address:0:0:0:0:0:0:0:1", "CA:FALSE", "TLS Web Server Authentication"];
     let nc = ["X509v3 Name Constraints: critical", "DNS:test", "DNS:localhost", "DNS:local", "IP:127.0.0.1/255.255.255.255", "CA:TRUE, pathlen:0"];
     tuntut("sertifikat situs Rust", &situs, &san, gagal);
     tuntut("sertifikat situs C#", &situs_cs, &san, gagal);

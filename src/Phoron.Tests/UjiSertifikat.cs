@@ -36,7 +36,9 @@ namespace Phoron.Tests
             Ok("Belum ada sertifikat di awal", !SslTool.Exists);
 
             var versiAwal = ConfigWriter.VersiKonfigWeb;
-            var err = SslTool.Generate(apache, "test");
+            Ok("Tanpa phoron-nama.txt, nama situs dianggap belum tercakup (sertifikat lama ber-*.test)",
+               !SslTool.NamaTercakup(new string[0]));
+            var err = SslTool.Generate(apache, "test", null, new[] { "simpdam.test", "Blog.test" });
             Ok("Generate berhasil dengan openssl " + apache.Id, err == null, err ?? "");
             if (err != null) return;
             Ok("CA, sertifikat situs, dan kuncinya ada",
@@ -61,8 +63,16 @@ namespace Phoron.Tests
                 var san = situs.Extensions.Cast<X509Extension>()
                                .FirstOrDefault(x => x.Oid.Value == "2.5.29.17");
                 var sanTeks = san == null ? "" : san.Format(false);
-                Ok("SAN memuat *.test dan localhost",
-                   sanTeks.Contains("*.test") && sanTeks.Contains("localhost"), sanTeks);
+                Ok("SAN memuat localhost dan nama tiap situs",
+                   sanTeks.Contains("DNS Name=localhost") && sanTeks.Contains("DNS Name=blog.test")
+                   && sanTeks.Contains("DNS Name=simpdam.test"), sanTeks);
+                // Firefox (mozilla::pkix) menolak *.test sebagai nama tak sah, dan
+                // di bawah nameConstraints itu menggagalkan SELURUH sertifikat.
+                Ok("SAN tanpa wildcard (Firefox: SEC_ERROR_BAD_DER)", !sanTeks.Contains("*"), sanTeks);
+                Ok("Daftar nama tercatat di phoron-nama.txt",
+                   File.Exists(SslTool.NamaPath) && File.ReadAllText(SslTool.NamaPath) == "blog.test\r\nsimpdam.test\r\n");
+                Ok("Nama yang sudah ada tercakup, nama baru tidak",
+                   SslTool.NamaTercakup(new[] { "blog.test" }) && !SslTool.NamaTercakup(new[] { "toko.test" }));
 
                 Ok("Sertifikat situs diterbitkan oleh CA Phoron", situs.Issuer == ca.Subject,
                    situs.Issuer + " vs " + ca.Subject);
@@ -94,6 +104,17 @@ namespace Phoron.Tests
             }
 
             UjiPalsuDitolak(apache);
+
+            var disaring = SslTool.NamaUntukSan("lokal", new[] { "local" }, new[]
+            {
+                " Toko.Test. ", "blog.test", "blog.test", "localhost", "test", "x.com", "a.local", "*.test",
+                "bad_name.test", "-awal.test", "a..test", "kafé.test", "dua.tingkat.test", "", "c.lokal",
+            });
+            Ok("Nama SAN disaring sama seperti versi Rust",
+               string.Join(",", disaring) == "a.local,blog.test,c.lokal,dua.tingkat.test,toko.test",
+               string.Join(",", disaring));
+            Ok("Nama di luar batasan CA tidak masuk SAN",
+               SslTool.NamaUntukSan("test", null, new[] { "a.lokal" }).Count == 0);
 
             Ok("Batasan dicocokkan per nama utuh",
                SslTool.BatasanMemuat("DNS Name=testing, DNS Name=localhost", "localhost")

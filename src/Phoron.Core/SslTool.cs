@@ -8,8 +8,10 @@ using System.Text;
 namespace Phoron.Core
 {
     /// <summary>
-    /// Membuat sertifikat untuk *.test supaya situs lokal bisa diakses lewat
-    /// https tanpa peringatan (setelah CA-nya dipasang ke Trusted Root).
+    /// Membuat sertifikat untuk localhost dan situs *.test supaya situs lokal
+    /// bisa diakses lewat https tanpa peringatan (setelah CA-nya dipasang ke
+    /// Trusted Root). SAN-nya nama situs satu per satu, bukan wildcard - lihat
+    /// <see cref="NamaUntukSan"/>.
     ///
     /// Dua sertifikat, bukan satu: CA lokal (phoron-ca.crt) yang dipercayai
     /// Windows, dan sertifikat situs (phoron.crt) yang ditandatangani CA itu dan
@@ -47,14 +49,67 @@ namespace Phoron.Core
             return File.Exists(p) ? p : null;
         }
 
+        /// <summary>Daftar nama situs yang tercakup sertifikat situs saat ini, satu per baris.</summary>
+        public static string NamaPath { get { return Path.Combine(Paths.EtcSsl, "phoron-nama.txt"); } }
+
         /// <summary>
-        /// Buat sertifikat wildcard untuk akhiran situs (mis. *.test) plus
-        /// localhost, ditandatangani CA lokal. CA yang sudah ada DIPAKAI ULANG,
-        /// jadi kepercayaan yang sudah dipasang tetap berlaku. Mengembalikan
-        /// pesan kesalahan, atau null bila berhasil.
+        /// Nama situs yang masuk SAN: huruf kecil, tanpa titik di tepi, hanya
+        /// [a-z0-9.-] dengan label tidak kosong dan tidak diawali/diakhiri '-',
+        /// dan harus BERADA DI BAWAH salah satu akhiran yang diizinkan batasan
+        /// nama CA (akhiran aktif, "test", akhiran profil lain) - satu nama di
+        /// luar batasan membuat Firefox menolak seluruh sertifikat. "localhost"
+        /// dibuang (selalu ada sebagai DNS.1). Unik, urut ordinal.
+        ///
+        /// Dulu SAN-nya wildcard *.akhiran. mozilla::pkix menolak wildcard
+        /// dengan kurang dari dua label sesudahnya, jadi *.test tidak pernah
+        /// cocok di Firefox - dan sejak CA punya nameConstraints, SAN *.test
+        /// membuat SELURUH sertifikat ditolak (SEC_ERROR_BAD_DER), localhost
+        /// sekalipun.
+        /// </summary>
+        public static List<string> NamaUntukSan(string siteSuffix, IEnumerable<string> akhiranLain,
+                                                IEnumerable<string> nama)
+        {
+            var izin = new List<string> { Akhiran(siteSuffix), "test" };
+            if (akhiranLain != null)
+                foreach (var a in akhiranLain)
+                    if (!string.IsNullOrWhiteSpace(a)) izin.Add(Akhiran(a));
+            var hasil = new List<string>();
+            if (nama != null)
+                foreach (var mentah in nama)
+                {
+                    var n = (mentah ?? "").Trim().Trim('.').ToLowerInvariant();
+                    if (n.Length == 0 || n == "localhost") continue;
+                    if (!n.All(c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.')) continue;
+                    if (n.Split('.').Any(l => l.Length == 0 || l.StartsWith("-") || l.EndsWith("-"))) continue;
+                    bool diBawah = izin.Any(a => n.Length > a.Length + 1 && n.EndsWith("." + a, StringComparison.Ordinal));
+                    if (diBawah && !hasil.Contains(n)) hasil.Add(n);
+                }
+            hasil.Sort(StringComparer.Ordinal);
+            return hasil;
+        }
+
+        /// <summary>
+        /// Semua nama ini sudah ada di sertifikat situs sekarang (menurut
+        /// phoron-nama.txt). Berkas yang tidak ada = belum tercakup: sertifikat
+        /// dari versi sebelum 1.42.6 masih ber-SAN *.test dan harus diganti.
+        /// </summary>
+        public static bool NamaTercakup(IEnumerable<string> nama)
+        {
+            string[] baris;
+            try { baris = File.ReadAllLines(NamaPath); } catch { return false; }
+            var ada = new HashSet<string>(baris.Select(b => b.Trim()).Where(b => b.Length > 0), StringComparer.Ordinal);
+            return (nama ?? Enumerable.Empty<string>()).All(ada.Contains);
+        }
+
+        /// <summary>
+        /// Buat sertifikat situs untuk localhost, loopback, dan nama situs
+        /// (disaring <see cref="NamaUntukSan"/>), ditandatangani CA lokal. CA
+        /// yang sudah ada DIPAKAI ULANG, jadi kepercayaan yang sudah dipasang
+        /// tetap berlaku. Mengembalikan pesan kesalahan, atau null bila berhasil.
         /// </summary>
         public static string Generate(BinPackage apache, string siteSuffix,
-                                      IEnumerable<string> akhiranLain = null)
+                                      IEnumerable<string> akhiranLain = null,
+                                      IEnumerable<string> namaSitus = null)
         {
             var openssl = FindOpenSsl(apache);
             if (openssl == null) return Lang.T("openssl.exe tidak ditemukan di paket Apache yang dipilih.");
@@ -132,7 +187,7 @@ namespace Phoron.Core
             sb.AppendLine("[dn]");
             sb.AppendLine("C = ID");
             sb.AppendLine("O = " + Organisasi);
-            sb.AppendLine("CN = *." + suffix);
+            sb.AppendLine("CN = localhost");
             sb.AppendLine();
             sb.AppendLine("[leaf]");
             sb.AppendLine("basicConstraints = critical, CA:FALSE");
@@ -144,9 +199,10 @@ namespace Phoron.Core
             sb.AppendLine("subjectAltName = @alt");
             sb.AppendLine();
             sb.AppendLine("[alt]");
-            sb.AppendLine("DNS.1 = *." + suffix);
-            sb.AppendLine("DNS.2 = " + suffix);
-            sb.AppendLine("DNS.3 = localhost");
+            var nama = NamaUntukSan(suffix, akhiranLain, namaSitus);
+            sb.AppendLine("DNS.1 = localhost");
+            for (int i = 0; i < nama.Count; i++)
+                sb.AppendLine("DNS." + (i + 2) + " = " + nama[i]);
             sb.AppendLine("IP.1 = 127.0.0.1");
             sb.AppendLine("IP.2 = ::1");
             File.WriteAllText(cnf, sb.ToString(), new UTF8Encoding(false));
@@ -184,6 +240,10 @@ namespace Phoron.Core
                 GantiBerkas(crtBaru, CrtPath);
             }
             catch (Exception ex) { return Lang.T("Sertifikat tidak bisa disimpan: {0}", ex.Message); }
+            // Gagal menulis daftar ini hanya berarti sertifikat dibuat ulang lagi
+            // pada penerapan berikutnya - tidak ada yang rusak.
+            try { File.WriteAllText(NamaPath, string.Concat(nama.Select(n => n + "\r\n")), new UTF8Encoding(false)); }
+            catch { }
             ConfigWriter.TandaiWebBerubah();
             return null;
         }

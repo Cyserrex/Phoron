@@ -215,7 +215,8 @@ namespace Phoron.Tests
             var akar = Path.Combine(folder, "csharp", "ssl-akar");
             Directory.CreateDirectory(akar);
             Paths.Root = akar;
-            var err = SslTool.Generate(apache, "test", new[] { "local" });
+            var err = SslTool.Generate(apache, "test", new[] { "local" },
+                                       new[] { "Toko.test", "blog.test", "x.com", "a.local" });
             File.WriteAllText(Path.Combine(folder, "csharp", "ssl.txt"),
                 "generate=" + (err == null ? "ok" : "galat") + "\nmencakup-test=" + SslTool.CaMencakup("test")
                 + "\nmencakup-local=" + SslTool.CaMencakup("local") + "\nmencakup-com=" + SslTool.CaMencakup("com"),

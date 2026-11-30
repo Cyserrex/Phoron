@@ -968,8 +968,10 @@ impl Engine {
         let Some(mut active) = active else { return Ok(None) };
         pastikan_halaman_sambutan(&active);
         let pk = PaketProfil::dari(&packages, &active);
-        let awal = self.pastikan_sertifikat(&active, pk.apache.as_ref(), &profiles);
+        // Situs dipindai DULU: sertifikat situs memuat nama tiap situs (SAN),
+        // jadi situs baru harus sudah dikenal saat sertifikat dipastikan.
         let (sites, sw) = pindai_situs(Some(&active), settings.auto_vhost);
+        let awal = self.pastikan_sertifikat(&active, pk.apache.as_ref(), &profiles, &sites);
         self.inti.layanan.set_log_rinci(settings.log_rinci);
         let kolam = susun_kolam(&packages, &profiles, &active, &sites, pk.php.as_ref());
         let opsi = Opsi {
@@ -1072,11 +1074,18 @@ impl Engine {
 
     /// Buat sertifikat sekali bila belum ada. Tanpanya HTTPS mati total dan
     /// browser hanya bilang "tidak dapat tersambung".
-    fn pastikan_sertifikat(&self, p: &Profile, apache: Option<&BinPackage>, profiles: &[Profile]) -> Vec<Pesan> {
+    fn pastikan_sertifikat(
+        &self,
+        p: &Profile,
+        apache: Option<&BinPackage>,
+        profiles: &[Profile],
+        sites: &[Site],
+    ) -> Vec<Pesan> {
         let lain: Vec<&str> = profiles.iter().map(|x| x.site_suffix.as_str()).collect();
+        let nama: Vec<String> = sites.iter().map(|s| s.host_name.clone()).collect();
         let akhiran = situs::suffix(Some(p));
-        match ssl::pastikan(apache, &p.web_server, &p.site_suffix, &lain) {
-            ssl::HasilPastikan::TidakPerlu => Vec::new(),
+        match ssl::pastikan(apache, &p.web_server, &p.site_suffix, &lain, &nama) {
+            ssl::HasilPastikan::TidakPerlu | ssl::HasilPastikan::Diperbarui => Vec::new(),
             ssl::HasilPastikan::Gagal(e) => vec![awali("HTTPS tidak aktif - ", &e)],
             ssl::HasilPastikan::CaDiganti => vec![Pesan::dengan(
                 "CA HTTPS Phoron dibuat ulang supaya hanya sah untuk akhiran situs Phoron (*.{0}) dan localhost. \
@@ -1565,10 +1574,11 @@ impl Engine {
         };
         let suffix = active.as_ref().map(|p| p.site_suffix.as_str()).unwrap_or("test");
         let lain: Vec<&str> = profiles.iter().map(|x| x.site_suffix.as_str()).collect();
+        let nama: Vec<String> = pindai_situs(active.as_ref(), true).0.into_iter().map(|s| s.host_name).collect();
         {
             // Terapkan juga bisa membuat sertifikat (pastikan_sertifikat).
             let _g = kunci(&self.inti.kunci_terapkan);
-            ssl::generate(Some(&apache), suffix, &lain).map_err(|pesan| Galat::Gagal { pesan })?;
+            ssl::generate(Some(&apache), suffix, &lain, &nama).map_err(|pesan| Galat::Gagal { pesan })?;
         }
         self.say(Pesan::baru("Sertifikat SSL dibuat di etc\\ssl."));
         Ok(())

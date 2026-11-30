@@ -920,8 +920,10 @@ namespace Phoron.Core
             if (ModeJarak) return AksiSistem("buat_sertifikat", null, null);
             var apache = Apache;
             if (apache == null) return new HasilAksi { Galat = Lang.T("Butuh paket Apache (openssl.exe ada di dalamnya).") };
+            RefreshSites();
             var err = SslTool.Generate(apache, Active != null ? Active.SiteSuffix : "test",
-                                       Profiles.Select(x => x.SiteSuffix));
+                                       Profiles.Select(x => x.SiteSuffix),
+                                       (Sites ?? new List<Site>()).Select(s => s.HostName));
             if (err != null) return new HasilAksi { Galat = err };
             Say("Sertifikat SSL dibuat di etc\\ssl.");
             return new HasilAksi();

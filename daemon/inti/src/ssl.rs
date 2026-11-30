@@ -17,8 +17,13 @@
 //! - CA tanpa batasan (buatan sebelum 1.39) atau yang tidak mencakup akhiran
 //!   ini dibuang BESERTA kuncinya, lalu dibuat baru. Kecocokan per nama utuh:
 //!   "test" tidak cocok dengan "testing".
-//! - SAN wajib (*.akhiran, akhiran, localhost, 127.0.0.1, ::1): tanpa SAN
-//!   browser modern menolak sertifikatnya.
+//! - SAN wajib: localhost, 127.0.0.1, ::1, lalu NAMA TIAP SITUS satu per satu
+//!   ([`nama_untuk_san`]). Bukan wildcard *.akhiran: mozilla::pkix menolak
+//!   wildcard dengan kurang dari dua label sesudahnya, jadi *.test tidak
+//!   pernah cocok di Firefox - dan sejak CA punya nameConstraints, SAN *.test
+//!   membuat SELURUH sertifikat ditolak (SEC_ERROR_BAD_DER), localhost
+//!   sekalipun. Nama yang tercakup dicatat di phoron-nama.txt; situs baru di
+//!   luar daftar itu membuat sertifikat situs dibuat ulang (CA tetap).
 //! - Ekstensi lewat berkas konfigurasi, bukan -addext (baru ada di OpenSSL
 //!   1.1.1; paket Apache lama membawa 1.0.2).
 //! - OPENSSL_CONF disetel ke berkas cnf kita: tanpa itu openssl bawaan Apache
@@ -58,6 +63,11 @@ pub fn ca_crt_path() -> PathBuf {
 
 pub fn ca_key_path() -> PathBuf {
     paths::etc_ssl().join("phoron-ca.key")
+}
+
+/// Daftar nama situs yang tercakup sertifikat situs saat ini, satu per baris.
+pub fn nama_path() -> PathBuf {
+    paths::etc_ssl().join("phoron-nama.txt")
 }
 
 /// CA ikut disyaratkan: instalasi lama hanya punya phoron.crt model lama, dan
@@ -142,14 +152,51 @@ pub fn isi_cnf_ca<S: AsRef<str>>(suffix: &str, akhiran_lain: &[S]) -> String {
     ])
 }
 
+/// Nama situs yang masuk SAN, padanan `SslTool.NamaUntukSan`: huruf kecil,
+/// tanpa titik di tepi, hanya [a-z0-9.-] dengan label tidak kosong dan tidak
+/// diawali/diakhiri '-', dan harus BERADA DI BAWAH salah satu akhiran yang
+/// diizinkan batasan nama CA (akhiran aktif, "test", akhiran profil lain).
+/// Satu nama di luar batasan membuat Firefox menolak seluruh sertifikat.
+/// "localhost" dibuang (selalu ada sebagai DNS.1). Unik, urut ordinal.
+pub fn nama_untuk_san<S: AsRef<str>>(suffix: &str, akhiran_lain: &[S], nama: &[String]) -> Vec<String> {
+    let mut izin = vec![akhiran(suffix), "test".to_string()];
+    izin.extend(akhiran_lain.iter().map(|a| a.as_ref()).filter(|a| !a.trim().is_empty()).map(akhiran));
+    let mut hasil: Vec<String> = Vec::new();
+    for n in nama {
+        let n = n.trim().trim_matches('.').to_lowercase();
+        if n.is_empty() || n == "localhost" {
+            continue;
+        }
+        if !n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.') {
+            continue;
+        }
+        if n.split('.').any(|l| l.is_empty() || l.starts_with('-') || l.ends_with('-')) {
+            continue;
+        }
+        let di_bawah = izin.iter().any(|a| n.len() > a.len() + 1 && n.ends_with(&format!(".{a}")));
+        if di_bawah && !hasil.contains(&n) {
+            hasil.push(n);
+        }
+    }
+    hasil.sort();
+    hasil
+}
+
+/// Semua nama ini sudah ada di sertifikat situs sekarang (menurut
+/// phoron-nama.txt). Berkas yang tidak ada = belum tercakup: sertifikat dari
+/// versi sebelum 1.42.6 masih ber-SAN *.test dan harus diganti.
+pub fn nama_tercakup(nama: &[String]) -> bool {
+    let Ok(isi) = std::fs::read_to_string(nama_path()) else { return false };
+    let ada: Vec<&str> = isi.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    nama.iter().all(|n| ada.contains(&n.as_str()))
+}
+
 /// Berkas konfigurasi openssl untuk sertifikat situs (CSR + ekstensi "leaf").
-pub fn isi_cnf_situs(suffix: &str) -> String {
-    let a = akhiran(suffix);
+/// `nama` sudah disaring [`nama_untuk_san`].
+pub fn isi_cnf_situs(nama: &[String]) -> String {
     let o = format!("O = {ORGANISASI}");
-    let cn = format!("CN = *.{a}");
-    let d1 = format!("DNS.1 = *.{a}");
-    let d2 = format!("DNS.2 = {a}");
-    baris(&[
+    let alt: Vec<String> = nama.iter().enumerate().map(|(i, n)| format!("DNS.{} = {n}", i + 2)).collect();
+    let mut v: Vec<&str> = vec![
         "[req]",
         "default_bits = 2048",
         "prompt = no",
@@ -158,8 +205,8 @@ pub fn isi_cnf_situs(suffix: &str) -> String {
         "",
         "[dn]",
         "C = ID",
-        &o,
-        &cn,
+        o.as_str(),
+        "CN = localhost",
         "",
         "[leaf]",
         "basicConstraints = critical, CA:FALSE",
@@ -170,12 +217,11 @@ pub fn isi_cnf_situs(suffix: &str) -> String {
         "subjectAltName = @alt",
         "",
         "[alt]",
-        &d1,
-        &d2,
-        "DNS.3 = localhost",
-        "IP.1 = 127.0.0.1",
-        "IP.2 = ::1",
-    ])
+        "DNS.1 = localhost",
+    ];
+    v.extend(alt.iter().map(String::as_str));
+    v.extend(["IP.1 = 127.0.0.1", "IP.2 = ::1"]);
+    baris(&v)
 }
 
 fn jalankan_openssl(openssl: &Path, cnf: &Path, args: &str) -> shell::RunResult {
@@ -212,10 +258,15 @@ fn ganti_berkas(sumber: &Path, tujuan: &Path) -> std::io::Result<()> {
     std::fs::rename(sumber, tujuan)
 }
 
-/// Buat sertifikat wildcard untuk akhiran situs (mis. *.test) plus localhost,
-/// ditandatangani CA lokal. CA yang sudah ada (dan mencakup akhiran ini)
-/// dipakai ulang.
-pub fn generate<S: AsRef<str>>(apache: Option<&BinPackage>, suffix: &str, akhiran_lain: &[S]) -> Result<(), Pesan> {
+/// Buat sertifikat situs untuk localhost, loopback, dan `nama_situs` (disaring
+/// [`nama_untuk_san`]), ditandatangani CA lokal. CA yang sudah ada (dan
+/// mencakup akhiran ini) dipakai ulang.
+pub fn generate<S: AsRef<str>>(
+    apache: Option<&BinPackage>,
+    suffix: &str,
+    akhiran_lain: &[S],
+    nama_situs: &[String],
+) -> Result<(), Pesan> {
     let Some(openssl) = find_openssl(apache) else {
         return Err(Pesan::baru("openssl.exe tidak ditemukan di paket Apache yang dipilih."));
     };
@@ -258,7 +309,8 @@ pub fn generate<S: AsRef<str>>(apache: Option<&BinPackage>, suffix: &str, akhira
 
     let cnf = tmp.join("phoron-ssl.cnf");
     let csr = tmp.join("phoron.csr");
-    if let Err(e) = std::fs::write(&cnf, isi_cnf_situs(&suffix)) {
+    let nama = nama_untuk_san(&suffix, akhiran_lain, nama_situs);
+    if let Err(e) = std::fs::write(&cnf, isi_cnf_situs(&nama)) {
         return Err(Pesan::dengan("openssl gagal: {0}", &[&e.to_string()]));
     }
 
@@ -304,6 +356,10 @@ pub fn generate<S: AsRef<str>>(apache: Option<&BinPackage>, suffix: &str, akhira
     if let Err(e) = ganti_berkas(&key_baru, &key).and_then(|_| ganti_berkas(&crt_baru, &crt)) {
         return Err(Pesan::dengan("Sertifikat tidak bisa disimpan: {0}", &[&e.to_string()]));
     }
+    // Gagal menulis daftar ini hanya berarti sertifikat dibuat ulang lagi pada
+    // penerapan berikutnya - tidak ada yang rusak.
+    let refs: Vec<&str> = nama.iter().map(String::as_str).collect();
+    let _ = std::fs::write(nama_path(), baris(&refs));
     crate::tulis::tandai_web_berubah();
     Ok(())
 }
@@ -318,6 +374,9 @@ pub enum HasilPastikan {
     Dibuat,
     /// CA lama diganti; kepercayaannya hilang, pengguna perlu "Percayai" lagi.
     CaDiganti,
+    /// Hanya sertifikat situs yang dibuat ulang karena ada nama situs baru
+    /// (CA tetap, kepercayaan tetap) - tidak perlu diberitahukan.
+    Diperbarui,
     Gagal(Pesan),
 }
 
@@ -328,14 +387,20 @@ pub fn pastikan<S: AsRef<str>>(
     web_server: &str,
     suffix: &str,
     akhiran_lain: &[S],
+    nama_situs: &[String],
 ) -> HasilPastikan {
-    if !perlu_dibuat(suffix) || apache.is_none() || web_server == "nginx" || find_openssl(apache).is_none() {
+    let dasar = perlu_dibuat(suffix);
+    if !dasar && nama_tercakup(&nama_untuk_san(suffix, akhiran_lain, nama_situs)) {
         return HasilPastikan::TidakPerlu;
     }
-    let ganti_ca = exists();
-    match generate(apache, suffix, akhiran_lain) {
+    if apache.is_none() || web_server == "nginx" || find_openssl(apache).is_none() {
+        return HasilPastikan::TidakPerlu;
+    }
+    let ganti_ca = ca_crt_path().is_file() && !ca_mencakup(suffix);
+    match generate(apache, suffix, akhiran_lain, nama_situs) {
         Err(p) => HasilPastikan::Gagal(p),
         Ok(()) if ganti_ca => HasilPastikan::CaDiganti,
+        Ok(()) if !dasar => HasilPastikan::Diperbarui,
         Ok(()) => HasilPastikan::Dibuat,
     }
 }
@@ -662,9 +727,29 @@ pub(crate) mod uji {
     }
 
     #[test]
+    fn nama_san_disaring_seperti_csharp() {
+        let masuk: Vec<String> = [
+            " Toko.Test. ", "blog.test", "blog.test", "localhost", "test", "x.com", "a.local", "*.test",
+            "bad_name.test", "-awal.test", "a..test", "kafé.test", "dua.tingkat.test", "", "c.lokal",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            nama_untuk_san("lokal", &["local"], &masuk),
+            ["a.local", "blog.test", "c.lokal", "dua.tingkat.test", "toko.test"]
+        );
+        assert!(nama_untuk_san::<&str>("test", &[], &["a.lokal".into()]).is_empty(), "di luar batasan CA");
+    }
+
+    #[test]
     fn cnf_memuat_san_dan_batasan() {
-        let s = isi_cnf_situs("test");
-        assert!(s.contains("\r\nDNS.1 = *.test\r\nDNS.2 = test\r\nDNS.3 = localhost\r\nIP.1 = 127.0.0.1\r\nIP.2 = ::1\r\n"));
+        let s = isi_cnf_situs(&["blog.test".into(), "toko.test".into()]);
+        assert!(s.contains(
+            "\r\nDNS.1 = localhost\r\nDNS.2 = blog.test\r\nDNS.3 = toko.test\r\nIP.1 = 127.0.0.1\r\nIP.2 = ::1\r\n"
+        ));
+        assert!(s.contains("CN = localhost\r\n") && !s.contains('*'), "tanpa wildcard: Firefox menolaknya");
+        assert!(isi_cnf_situs(&[]).contains("\r\nDNS.1 = localhost\r\nIP.1 = 127.0.0.1\r\n"));
         assert!(s.contains("basicConstraints = critical, CA:FALSE\r\n") && s.contains("subjectAltName = @alt"));
         let c = isi_cnf_ca("test", &["local"]);
         assert!(c.contains("basicConstraints = critical, CA:TRUE, pathlen:0\r\n"));
@@ -685,13 +770,14 @@ pub(crate) mod uji {
         let (_g, d) = paths::sandbox_uji("ssl-kosong");
         let palsu = BinPackage::baru(BinKind::Apache, "x", &d.to_string_lossy(), "");
         assert_eq!(
-            generate::<&str>(Some(&palsu), "test", &[]),
+            generate::<&str>(Some(&palsu), "test", &[], &[]),
             Err(Pesan::baru("openssl.exe tidak ditemukan di paket Apache yang dipilih."))
         );
         assert!(!exists() && perlu_dibuat("test") && !ca_mencakup("test") && !is_trusted());
+        assert!(!nama_tercakup(&[]), "tanpa phoron-nama.txt = sertifikat lama, harus diganti");
         // Diperiksa SEBELUM hak Administrator: uji tidak pernah memasang apa pun.
         assert_eq!(trust(), Err(Pesan::baru("Sertifikat belum dibuat.")));
-        assert_eq!(pastikan::<&str>(Some(&palsu), "apache", "test", &[]), HasilPastikan::TidakPerlu);
+        assert_eq!(pastikan::<&str>(Some(&palsu), "apache", "test", &[], &[]), HasilPastikan::TidakPerlu);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -703,19 +789,32 @@ pub(crate) mod uji {
         };
         let (_g, d) = paths::sandbox_uji("ssl-openssl");
         let v0 = crate::tulis::versi_konfig_web();
-        assert_eq!(pastikan::<&str>(Some(&apache), "nginx", "test", &[]), HasilPastikan::TidakPerlu);
-        assert_eq!(pastikan::<&str>(Some(&apache), "apache", "test", &[]), HasilPastikan::Dibuat);
+        let situs: Vec<String> = vec!["blog.test".into()];
+        assert_eq!(pastikan::<&str>(Some(&apache), "nginx", "test", &[], &situs), HasilPastikan::TidakPerlu);
+        assert_eq!(pastikan::<&str>(Some(&apache), "apache", "test", &[], &situs), HasilPastikan::Dibuat);
         assert!(exists() && ca_key_path().is_file());
         assert!(crate::tulis::versi_konfig_web() > v0);
         assert!(ca_mencakup("test") && ca_mencakup("localhost") && !ca_mencakup("com"));
-        assert!(!perlu_dibuat("test"));
+        assert!(!perlu_dibuat("test") && nama_tercakup(&situs));
+        assert_eq!(std::fs::read_to_string(nama_path()).unwrap(), "blog.test\r\n");
         // Sandbox CA tidak pernah dipasang, jadi tidak mungkin dipercaya.
         assert!(!is_trusted());
+
+        // Situs yang sudah tercakup: tidak dibuat ulang. Situs baru: sertifikat
+        // situs saja yang dibuat ulang, diam-diam, CA tetap.
+        let ca_awal = std::fs::read(ca_crt_path()).unwrap();
+        assert_eq!(pastikan::<&str>(Some(&apache), "apache", "test", &[], &situs), HasilPastikan::TidakPerlu);
+        let dua: Vec<String> = vec!["blog.test".into(), "toko.test".into()];
+        assert_eq!(pastikan::<&str>(Some(&apache), "apache", "test", &[], &dua), HasilPastikan::Diperbarui);
+        assert_eq!(std::fs::read(ca_crt_path()).unwrap(), ca_awal);
+        assert!(nama_tercakup(&dua));
+        // Situs yang dihapus tidak memaksa pembuatan ulang.
+        assert_eq!(pastikan::<&str>(Some(&apache), "apache", "test", &[], &situs), HasilPastikan::TidakPerlu);
 
         // Membuat ulang: CA tetap, sertifikat situs berganti, tanpa sisa.
         let ca_lama = std::fs::read(ca_crt_path()).unwrap();
         let situs_lama = std::fs::read(crt_path()).unwrap();
-        generate::<&str>(Some(&apache), "test", &[]).unwrap();
+        generate::<&str>(Some(&apache), "test", &[], &[]).unwrap();
         assert_eq!(std::fs::read(ca_crt_path()).unwrap(), ca_lama);
         assert_ne!(std::fs::read(crt_path()).unwrap(), situs_lama);
         assert!(!tambah(&crt_path(), ".baru").exists() && !tambah(&key_path(), ".baru").exists());
@@ -723,7 +822,7 @@ pub(crate) mod uji {
 
         // Akhiran di luar batasan: CA dibuat ulang, mencakup keduanya.
         assert!(perlu_dibuat("lokal"));
-        assert_eq!(pastikan(Some(&apache), "apache", "lokal", &["test"]), HasilPastikan::CaDiganti);
+        assert_eq!(pastikan(Some(&apache), "apache", "lokal", &["test"], &[]), HasilPastikan::CaDiganti);
         assert_ne!(std::fs::read(ca_crt_path()).unwrap(), ca_lama);
         assert!(ca_mencakup("lokal") && ca_mencakup("test"));
 

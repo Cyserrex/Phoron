@@ -608,8 +608,10 @@ namespace Phoron.Core
             if (Active == null) return new List<string> { "Belum ada profil." };
             if (ModeJarak) return TerapkanJarak();
             PastikanHalamanSambutan();
-            var awal = PastikanSertifikat();
+            // Situs dipindai DULU: sertifikat situs memuat nama tiap situs (SAN),
+            // jadi situs baru harus sudah dikenal saat sertifikat dipastikan.
             RefreshSites();
+            var awal = PastikanSertifikat();
             _svc.LogRinci = Settings.LogRinci;
             LastBuild = ConfigWriter.Build(Active, Php, Apache, MySql, Nginx,
                                            Settings.AutoVhost ? Sites : new List<Site>(),
@@ -716,20 +718,24 @@ namespace Phoron.Core
         List<string> PastikanSertifikat()
         {
             var pesan = new List<string>();
-            if (!SslTool.PerluDibuat(Active.SiteSuffix)) return pesan;
+            var lain = Profiles.Select(x => x.SiteSuffix).ToList();
+            var nama = (Sites ?? new List<Site>()).Select(s => s.HostName).ToList();
+            bool dasar = SslTool.PerluDibuat(Active.SiteSuffix);
+            if (!dasar && SslTool.NamaTercakup(SslTool.NamaUntukSan(Active.SiteSuffix, lain, nama))) return pesan;
             var apache = Apache;
             if (apache == null || Active.WebServer == "nginx") return pesan;
             if (SslTool.FindOpenSsl(apache) == null) return pesan;   // paket tanpa openssl: diam saja
 
             // CA lama tanpa batasan nama diganti di sini, sekali. Kepercayaannya
             // ikut hilang, jadi pengguna perlu menekan "Percayai" lagi.
-            bool gantiCa = SslTool.Exists;
-            var err = SslTool.Generate(apache, Active.SiteSuffix, Profiles.Select(x => x.SiteSuffix));
+            bool gantiCa = System.IO.File.Exists(SslTool.CaCrtPath) && !SslTool.CaMencakup(Active.SiteSuffix);
+            var err = SslTool.Generate(apache, Active.SiteSuffix, lain, nama);
             if (err != null) pesan.Add("HTTPS tidak aktif - " + err);
             else if (gantiCa)
                 pesan.Add("CA HTTPS Phoron dibuat ulang supaya hanya sah untuk akhiran situs Phoron (*."
                           + SiteScanner.Suffix(Active) + ") dan localhost. "
                           + "Percayai sertifikatnya lagi lewat Beranda.");
+            else if (!dasar) { }   // hanya nama situs baru: CA dan kepercayaannya tetap, diam saja
             else Say("Sertifikat HTTPS dibuat untuk *." + SiteScanner.Suffix(Active)
                      + " (pasang ke Trusted Root lewat Beranda agar browser tidak memperingatkan).");
             return pesan;
