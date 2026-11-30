@@ -920,10 +920,23 @@ fn node_terdaftar_dijalankan_lewat_perintah() {
 
 const LARAGON_BIN: &str = r"C:\laragon\bin";
 const PHP81: &str = r"C:\laragon\bin\php\php-8.1.10-Win32-vs16-x64";
-const PHP74: &str = r"C:\laragon\bin\php\php-7.4.22-Win32-VC15-x64";
+/// Folder PHP 7.4 thread-safe x64 di Laragon, patch berapa pun. Arsip resmi
+/// windows.php.net hanya menyimpan patch terakhir cabang 7.4 (7.4.33), jadi
+/// CI tidak bisa memasang 7.4.22 milik Laragon lama; uji cukup butuh "PHP
+/// lain yang bukan 8.1".
+fn php74_laragon() -> Option<String> {
+    let mut v: Vec<String> = fs::read_dir(r"C:\laragon\bin\php")
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("php-7.4.") && !n.to_lowercase().contains("nts") && n.to_lowercase().contains("x64"))
+        .collect();
+    v.sort();
+    v.pop().map(|n| format!(r"C:\laragon\bin\php\{n}"))
+}
 
 fn laragon_ada() -> bool {
-    Path::new(PHP81).is_dir() && Path::new(PHP74).is_dir()
+    Path::new(PHP81).is_dir() && php74_laragon().is_some()
 }
 
 #[test]
@@ -986,7 +999,7 @@ fn engine_laragon(d: &Path) -> (Engine, Arc<Mutex<Vec<Kabar>>>, Profile, Profile
     }
     e.muat_ulang();
     let p81 = e.active().unwrap();
-    let p74 = e.profiles().into_iter().find(|p| p.php_id.starts_with("php-7.4.22")).unwrap();
+    let p74 = e.profiles().into_iter().find(|p| p.php_id.starts_with("php-7.4.")).unwrap();
     (e, r, p81, p74)
 }
 
@@ -1157,7 +1170,7 @@ fn nyata_ujung_ke_ujung() {
     e.muat_ulang();
     let p81 = e.active().unwrap();
     assert!(p81.php_id.starts_with("php-8.1.10"));
-    let p74 = e.profiles().into_iter().find(|p| p.php_id.starts_with("php-7.4.22")).unwrap();
+    let p74 = e.profiles().into_iter().find(|p| p.php_id.starts_with("php-7.4.")).unwrap();
 
     let w = e.terapkan().unwrap();
     assert!(!w.iter().any(|p| p.kunci.contains("tidak ada di komputer ini")), "{w:#?}");

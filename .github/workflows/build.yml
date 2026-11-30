@@ -71,11 +71,48 @@ jobs:
       - name: Jalankan tes
         run: dotnet run --project src/Phoron.Tests -c Release --nologo
 
-      # Daemon Rust (daemon/). Uji yang butuh Apache/PHP/MySQL sungguhan
-      # melewati diri sendiri di runner, sama seperti harness C#.
+      # Paket SUNGGUHAN untuk uji nyata_* Rust: Laragon 6.0 membawa persis
+      # Apache 2.4.54, PHP 8.1.10, MySQL 8.0.30, Nginx 1.22.0 yang diacu uji,
+      # ditambah PHP 7.4 (arsip resmi hanya menyimpan 7.4.33). Sejak Core C#
+      # dipensiunkan (1.43), ini satu-satunya tempat config buatan daemon diuji
+      # terhadap httpd/php/mysqld/nginx sungguhan: cargo tidak ada di mesin
+      # pengembang, dan uji berkas emas hanya membandingkan teks.
+      - name: Ambil paket uji nyata dari cache
+        id: paket
+        uses: actions/cache@v4
+        with:
+          path: C:\laragon\bin
+          key: paket-nyata-laragon-6.0.0-php-7.4.33-v1
+
+      - name: Pasang Laragon 6.0 + PHP 7.4.33
+        if: steps.paket.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $l = Join-Path $env:RUNNER_TEMP 'laragon-wamp.exe'
+          Invoke-WebRequest 'https://github.com/leokhoa/laragon/releases/download/6.0.0/laragon-wamp.exe' -OutFile $l
+          Start-Process $l -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=C:\laragon' -Wait
+          Get-Process laragon -ErrorAction SilentlyContinue | Stop-Process -Force
+          $z = Join-Path $env:RUNNER_TEMP 'php74.zip'
+          Invoke-WebRequest 'https://windows.php.net/downloads/releases/archives/php-7.4.33-Win32-vc15-x64.zip' -OutFile $z -UserAgent 'Mozilla/5.0'
+          Expand-Archive $z 'C:\laragon\bin\php\php-7.4.33-Win32-vc15-x64'
+
+      - name: Daftar paket uji nyata
+        shell: pwsh
+        run: Get-ChildItem C:\laragon\bin\*\* -Directory | ForEach-Object FullName
+
+      # Daemon Rust (daemon/), tanpa uji nyata_* (dijalankan di langkah
+      # berikutnya supaya keluarannya terlihat).
       - name: Jalankan tes daemon Rust
         working-directory: daemon
-        run: cargo test --release
+        run: cargo test --release -- --skip nyata
+
+      # Uji nyata_* dengan keluaran terbuka: "dilewati: ..." di log berarti
+      # paketnya tidak ketemu, bukan lulus - periksa bila jumlah uji turun.
+      - name: Jalankan tes nyata daemon (Apache/PHP/MySQL/Nginx sungguhan)
+        working-directory: daemon
+        run: cargo test --release nyata -- --nocapture
 
   build:
     name: Bangun exe + installer

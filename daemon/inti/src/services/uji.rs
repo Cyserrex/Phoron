@@ -180,6 +180,19 @@ const NGINX: &str = r"C:\laragon\bin\nginx\nginx-1.22.0";
 const MYSQL8: &str = r"C:\laragon\bin\mysql\mysql-8.0.30-winx64";
 const XAMPP_MYSQL: &str = r"C:\xampp\mysql";
 
+/// PHP 7.4 thread-safe x64 di Laragon, patch berapa pun (padanan di
+/// engine/uji.rs): arsip resmi hanya menyimpan 7.4.33, bukan 7.4.22.
+fn php74_laragon() -> Option<String> {
+    let mut v: Vec<String> = fs::read_dir(r"C:\laragon\bin\php")
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("php-7.4.") && !n.to_lowercase().contains("nts") && n.to_lowercase().contains("x64"))
+        .collect();
+    v.sort();
+    v.pop().map(|n| format!(r"C:\laragon\bin\php\{n}"))
+}
+
 /// Profil web uji dengan situs berisi uji.php; port acak.
 fn profil_web(d: &Path, web_server: &str, web: &BinPackage, php: &BinPackage) -> Profile {
     let www = d.join("www");
@@ -708,7 +721,7 @@ fn init_terputus_tidak_dianggap_siap() {
 #[test]
 fn nyata_nginx_fastcgi_bangkit() {
     let (Some(ng), Some(php)) = (paket(NGINX), paket(PHP81)) else { return };
-    let php74 = paket(r"C:\laragon\bin\php\php-7.4.22-Win32-VC15-x64");
+    let php74 = php74_laragon().and_then(|d| paket(&d));
     if !port::is_free(config::FASTCGI_PORT as u16) || !port::is_free(config::FASTCGI_PORT as u16 + 1) {
         eprintln!("dilewati: port FastCGI 9123/9124 dipakai");
         return;
