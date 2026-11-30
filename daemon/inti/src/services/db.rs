@@ -100,6 +100,22 @@ pub fn minta_mysql_berhenti(pid: u32) -> bool {
     kena
 }
 
+/// Diagnosis uji: event "MySQLShutdown<PID>" ada atau tidak (tanpa
+/// menyetelnya).
+#[cfg(test)]
+pub(crate) fn ada_event_berhenti(pid: u32) -> bool {
+    let nama: Vec<u16> = format!("MySQLShutdown{pid}").encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: nama berakhiran nol; handle ditutup.
+    unsafe {
+        let h = OpenEventW(EVENT_MODIFY_STATE, 0, nama.as_ptr());
+        if h.is_null() {
+            return false;
+        }
+        CloseHandle(h);
+        true
+    }
+}
+
 fn setel_event_berhenti(pid: u32) -> bool {
     let nama: Vec<u16> = format!("MySQLShutdown{pid}").encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: nama berakhiran nol dan hidup sepanjang panggilan; handle ditutup.

@@ -1134,6 +1134,11 @@ fn nyata_mysql_lambat_siap_tidak_dibunuh() {
     let (l, r) = rekam();
     // Folder data disiapkan lewat start biasa lebih dulu.
     assert!(l.start_db(&p, Some(&m)), "log: {:#?}", log(&r));
+    let pid0 = l.db_pid();
+    let anak0: Vec<(u32, bool)> =
+        process_job::anak_dari(pid0).into_iter().map(|a| (a, super::db::ada_event_berhenti(a))).collect();
+    let diag0 = format!("normal: pid {pid0} event={} anak: {anak0:?}", super::db::ada_event_berhenti(pid0));
+    eprintln!("DIAG mysql {diag0}");
     l.stop_db(Some(&p), Some(&m));
     assert!(tunggu(|| port::is_free(p.mysql_port as u16), 5000));
 
@@ -1151,6 +1156,18 @@ fn nyata_mysql_lambat_siap_tidak_dibunuh() {
     assert!(mulai.elapsed() >= Duration::from_secs(20));
     let pid = l.db_pid();
     assert!(pid > 0 && process_job::masih_hidup(pid), "mysqld dibunuh sebelum batasnya: {:#?}", log(&r));
+    // Diagnosis: siapa yang dipegang Phoron, anak-anaknya, dan event berhenti
+    // milik siapa yang ada.
+    let anak: Vec<(u32, String, bool)> = process_job::anak_dari(pid)
+        .into_iter()
+        .map(|a| (a, port::jalur_proses(a), super::db::ada_event_berhenti(a)))
+        .collect();
+    let diag = format!(
+        "pid dipegang {pid} ({}) event={}; anak: {anak:?}",
+        port::jalur_proses(pid),
+        super::db::ada_event_berhenti(pid)
+    );
+    eprintln!("DIAG mysql: {diag}");
     assert_eq!(l.db_state(), ServiceState::Menyalakan);
 
     assert!(!t.join().unwrap(), "start yang tidak pernah siap melapor berhasil");
@@ -1161,7 +1178,7 @@ fn nyata_mysql_lambat_siap_tidak_dibunuh() {
     let ekor = String::from_utf8_lossy(semua.get(panjang_log..).unwrap_or(&[])).into_owned();
     // Rincian untuk diagnosis: apakah mysqld sempat menerima permintaan
     // berhenti (event MySQLShutdown<PID>) sebelum dipaksa.
-    assert!(!ada_log(&r, "dimatikan paksa"), "log: {:#?}\nmysql-error.log (bagian baru):\n{ekor}", log(&r));
+    assert!(!ada_log(&r, "dimatikan paksa"), "DIAG: {diag0} | {diag}\nlog: {:#?}\nmysql-error.log (bagian baru):\n{ekor}", log(&r));
     assert!(!process_job::masih_hidup(pid));
     assert!(ekor.contains("Shutdown complete"), "mysqld tidak berhenti rapi: {ekor}");
     jaga.pastikan_bersih();
