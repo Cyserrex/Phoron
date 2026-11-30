@@ -612,8 +612,9 @@ namespace Phoron.App.Pages
             TxtJumlahNode.Text = daftar.Count == 0 ? "" : Lang.T("{0} jalan · {1} proyek", jalan, daftar.Count);
             TxtNodeKosong.Visibility = daftar.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             DaftarNode.Children.Clear();
-            // Yang sedang jalan lebih dulu: itulah yang sedang dikerjakan.
-            foreach (var a in daftar.OrderByDescending(x => _e.Node.IsRunning(x.Path)))
+            // Paling sering dijalankan lebih dulu. Bukan "yang sedang jalan dulu":
+            // dengan aturan itu kartu melompat ke bawah begitu dihentikan.
+            foreach (var a in NodePemakaian.Urutkan(daftar))
                 DaftarNode.Children.Add(KartuNode(a));
         }
 

@@ -1073,7 +1073,15 @@ namespace Phoron.Core
         public string JalankanNode(NodeApp app, int portSekali)
         {
             if (app == null) return Lang.T("Proyek belum dipilih.");
-            if (ModeJarak) return JalankanNodeJarak(app, portSekali);
+            var err = ModeJarak ? JalankanNodeJarak(app, portSekali) : JalankanNodeLokal(app, portSekali);
+            // Dicatat di sini, satu jalur untuk kedua mode: urutan kartu Node di
+            // Beranda mengikuti seberapa sering proyeknya dijalankan.
+            if (err == null) NodePemakaian.Catat(app.Path);
+            return err;
+        }
+
+        string JalankanNodeLokal(NodeApp app, int portSekali)
+        {
             var node = string.IsNullOrEmpty(app.NodeId) ? null : Find(BinKind.Node, app.NodeId);
             var err = _node.Start(app, node, portSekali);
             if (err == null) Say(Lang.T("Menjalankan {0} ({1} {2}).", app.DisplayName, app.Manager, app.Script)

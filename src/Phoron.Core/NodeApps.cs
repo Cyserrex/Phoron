@@ -89,6 +89,121 @@ namespace Phoron.Core
         }
     }
 
+    /// <summary>
+    /// Seberapa sering tiap proyek Node dijalankan dari jendela Phoron, untuk
+    /// mengurutkan kartu di Beranda.
+    ///
+    /// Sengaja berkas sendiri (node_pakai.ini), bukan kunci baru di apps.ini:
+    /// apps.ini juga dibaca phorond dan dijaga setara byte demi byte dengan
+    /// versi Rust, sedangkan catatan ini murni urusan tampilan di UI. Ditulis
+    /// hanya oleh UI, jadi tidak berebut dengan daemon. Gagal baca/tulis
+    /// diabaikan: paling buruk urutannya kembali ke urutan apps.ini.
+    /// </summary>
+    public static class NodePemakaian
+    {
+        public sealed class Catatan
+        {
+            public int Kali;
+            public DateTime Terakhir;
+        }
+
+        const string FormatWaktu = "yyyy-MM-dd HH:mm:ss";
+        static readonly object _kunci = new object();
+        static Dictionary<string, Catatan> _cache;
+        static string _cacheJalur;
+
+        static string FilePath { get { return System.IO.Path.Combine(Paths.Root, "node_pakai.ini"); } }
+
+        static string Kunci(string folder) { return (folder ?? "").Trim().TrimEnd('\\'); }
+
+        /// <summary>
+        /// Catatan semua proyek, kunci = folder (tanpa beda besar-kecil huruf).
+        /// Dibaca dari disk sekali lalu disimpan di memori: Beranda menggambar
+        /// ulang kartu Node tiap kali server pengembangan mencetak sesuatu.
+        /// </summary>
+        public static Dictionary<string, Catatan> Semua()
+        {
+            lock (_kunci)
+            {
+                var jalur = FilePath;
+                if (_cache != null && string.Equals(_cacheJalur, jalur, StringComparison.OrdinalIgnoreCase)) return _cache;
+                var hasil = new Dictionary<string, Catatan>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    var ini = Ini.Load(jalur);
+                    foreach (var s in ini.Sections)
+                    {
+                        var k = Kunci(s);
+                        if (k.Length == 0) continue;
+                        DateTime t;
+                        DateTime.TryParseExact(ini.Get(s, "terakhir", ""), FormatWaktu,
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.None, out t);
+                        hasil[k] = new Catatan { Kali = Math.Max(0, ini.GetInt(s, "kali", 0)), Terakhir = t };
+                    }
+                }
+                catch { }
+                _cache = hasil;
+                _cacheJalur = jalur;
+                return hasil;
+            }
+        }
+
+        /// <summary>Tambah satu pemakaian proyek ini dan simpan.</summary>
+        public static void Catat(string folder) { Catat(folder, DateTime.Now); }
+
+        public static void Catat(string folder, DateTime waktu)
+        {
+            var k = Kunci(folder);
+            if (k.Length == 0) return;
+            lock (_kunci)
+            {
+                var semua = Semua();
+                Catatan c;
+                if (!semua.TryGetValue(k, out c)) semua[k] = c = new Catatan();
+                c.Kali++;
+                c.Terakhir = waktu;
+                try
+                {
+                    var ini = new Ini();
+                    foreach (var kv in semua.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+                    {
+                        ini.Set(kv.Key, "kali", kv.Value.Kali.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        ini.Set(kv.Key, "terakhir", kv.Value.Terakhir == default(DateTime) ? ""
+                            : kv.Value.Terakhir.ToString(FormatWaktu, System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    ini.Save(FilePath,
+                        "Seberapa sering tiap proyek Node dijalankan dari Phoron.\n" +
+                        "Hanya untuk urutan kartu di Beranda; boleh dihapus.");
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>
+        /// Urutan tampil: paling sering dijalankan dulu, seri = yang terakhir
+        /// dipakai, seri lagi = urutan apps.ini (OrderBy LINQ stabil). Sengaja
+        /// TIDAK mendahulukan yang sedang jalan: kartu tidak boleh melompat
+        /// tempat hanya karena proyeknya dijalankan atau dihentikan.
+        /// </summary>
+        public static List<NodeApp> Urutkan(IEnumerable<NodeApp> apps)
+        {
+            var pakai = Semua();
+            Func<NodeApp, Catatan> ambil = a =>
+            {
+                Catatan c;
+                return pakai.TryGetValue(Kunci(a.Path), out c) ? c : null;
+            };
+            return (apps ?? Enumerable.Empty<NodeApp>())
+                .OrderByDescending(a => { var c = ambil(a); return c == null ? 0 : c.Kali; })
+                .ThenByDescending(a => { var c = ambil(a); return c == null ? default(DateTime) : c.Terakhir; })
+                .ToList();
+        }
+
+        /// <summary>Lupakan salinan di memori (uji, atau berkas disunting di luar).</summary>
+        public static void Lupakan() { lock (_kunci) { _cache = null; _cacheJalur = null; } }
+    }
+
     /// <summary>Membaca package.json tanpa pustaka JSON - hanya bagian yang benar-benar dipakai.</summary>
     public static class PackageJson
     {

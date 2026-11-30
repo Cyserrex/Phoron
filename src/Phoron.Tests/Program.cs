@@ -91,6 +91,7 @@ namespace Phoron.Tests
                 UjiHostsAman();
                 UjiPortCheck();
                 UjiNodeApps();
+                UjiUrutanNode();
                 UjiPembaruan();
                 UjiAutostart();
                 UjiLabelVersi();
@@ -2913,6 +2914,52 @@ namespace Phoron.Tests
                 d = d.Parent;
             }
             return null;
+        }
+
+        static void UjiUrutanNode()
+        {
+            Bagian("Urutan kartu Node di Beranda");
+            var berkas = Path.Combine(Paths.Root, "node_pakai.ini");
+            if (File.Exists(berkas)) File.Delete(berkas);
+            NodePemakaian.Lupakan();
+            var a = new NodeApp { Path = @"D:\proyek\a" };
+            var b = new NodeApp { Path = @"D:\proyek\b" };
+            var c = new NodeApp { Path = @"D:\proyek\c" };
+            var daftar = new List<NodeApp> { a, b, c };
+            Func<string> urutan = () => string.Join(",", NodePemakaian.Urutkan(daftar).Select(x => x.DisplayName));
+
+            Ok("Tanpa catatan, urutan apps.ini", urutan() == "a,b,c", urutan());
+
+            var t = new DateTime(2026, 11, 30, 9, 0, 0);
+            NodePemakaian.Catat(@"D:\proyek\c", t);
+            NodePemakaian.Catat(@"D:\PROYEK\C\", t.AddMinutes(1));
+            NodePemakaian.Catat(@"D:\proyek\b", t.AddMinutes(2));
+            Ok("Paling sering dijalankan lebih dulu (besar-kecil huruf dan \\ akhir diabaikan)",
+                urutan() == "c,b,a", urutan());
+
+            NodePemakaian.Catat(@"D:\proyek\b", t.AddMinutes(3));
+            Ok("Sama sering: yang terakhir dipakai lebih dulu", urutan() == "b,c,a", urutan());
+
+            NodePemakaian.Lupakan();
+            Ok("Catatan bertahan setelah dibaca ulang dari disk", urutan() == "b,c,a", urutan());
+            var isi = File.Exists(berkas) ? File.ReadAllText(berkas) : "";
+            Ok("Ditulis ke node_pakai.ini, bukan apps.ini",
+                isi.Contains("kali=2") && isi.Contains("terakhir=2026-11-30 09:03:00"), isi);
+
+            File.WriteAllText(berkas, "[D:\\proyek\\a]\nkali=bukan-angka\nterakhir=kemarin\n");
+            NodePemakaian.Lupakan();
+            Ok("Berkas rusak tidak membuat galat, urutan kembali ke apps.ini", urutan() == "a,b,c", urutan());
+
+            var dirApp = CariFolderApp();
+            if (dirApp != null)
+            {
+                var sumber = File.ReadAllText(Path.Combine(dirApp, "Pages", "DashboardPage.xaml.cs"));
+                Ok("Beranda memakai urutan pemakaian, bukan 'yang jalan dulu'",
+                    sumber.Contains("NodePemakaian.Urutkan(daftar)") && !sumber.Contains("OrderByDescending(x => _e.Node.IsRunning"));
+            }
+
+            File.Delete(berkas);
+            NodePemakaian.Lupakan();
         }
 
         static void UjiNodeApps()
