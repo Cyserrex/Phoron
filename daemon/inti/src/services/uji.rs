@@ -754,11 +754,11 @@ fn nyata_nginx_fastcgi_bangkit() {
     assert!(ada_log(&r, "php-cgi (FastCGI) jalan di 127.0.0.1:9123."));
     let halaman = ambil(port, "/uji.php").unwrap_or_default();
     assert!(halaman.contains("phoron-uji 8.1.10 cgi-fcgi"), "halaman: {halaman}");
-    if php74.is_some() {
+    if let Some(v74) = php74.as_ref().map(|x| x.version.clone()) {
         assert_eq!(cfg.kolam.len(), 1);
-        assert!(ada_log(&r, "PHP 7.4.22 jalan di 127.0.0.1:9124 untuk lama."), "log: {:#?}", log(&r));
+        assert!(ada_log(&r, &format!("PHP {v74} jalan di 127.0.0.1:9124 untuk lama.")), "log: {:#?}", log(&r));
         let h = ambil(port, "/lama/index.php").unwrap_or_default();
-        assert!(h.contains("kolam 7.4.22"), "halaman kolam: {h}");
+        assert!(h.contains(&format!("kolam {v74}")), "halaman kolam: {h}");
     }
 
     // php-cgi profil dibunuh dari luar: dinyalakan ulang, halaman pulih.
@@ -876,7 +876,13 @@ fn nyata_mysql_stop_lalu_start_saat_init() {
     assert_eq!(l.db_state(), ServiceState::Jalan);
     assert!(ada_log(&r, "Penyiapan folder data dibatalkan."), "{:#?}", log(&r));
     assert!(ada_log(&r, "Sisa percobaan yang gagal dipindah ke"));
-    assert!(init.iter().all(|x| !process_job::masih_hidup(x.0)), "init yang dibatalkan masih hidup");
+    let masih: Vec<&Info> = init.iter().filter(|x| process_job::masih_hidup(x.0)).collect();
+    assert!(
+        masih.is_empty(),
+        "init yang dibatalkan masih hidup: {masih:?}\nproses di paket sekarang: {:?}\nlog: {:#?}",
+        proses_di(&[m.path.as_str()]),
+        log(&r)
+    );
     assert!(!db::penanda_init(&data_dir).exists());
     assert!(kueri(&m, p.mysql_port as u16, "SELECT VERSION()").contains("8.0.30"));
     l.stop_db(Some(&p), Some(&m));
@@ -1151,10 +1157,12 @@ fn nyata_mysql_lambat_siap_tidak_dibunuh() {
     assert!(mulai.elapsed() < Duration::from_secs(60), "start tidak berhenti pada batasnya");
     assert_eq!(l.db_state(), ServiceState::Gagal);
     assert!(ada_log(&r, "MySQL gagal siap dalam 26 detik."));
-    assert!(!ada_log(&r, "dimatikan paksa"), "log: {:#?}", log(&r));
-    assert!(!process_job::masih_hidup(pid));
     let semua = fs::read(mysql_error_log()).unwrap();
     let ekor = String::from_utf8_lossy(semua.get(panjang_log..).unwrap_or(&[])).into_owned();
+    // Rincian untuk diagnosis: apakah mysqld sempat menerima permintaan
+    // berhenti (event MySQLShutdown<PID>) sebelum dipaksa.
+    assert!(!ada_log(&r, "dimatikan paksa"), "log: {:#?}\nmysql-error.log (bagian baru):\n{ekor}", log(&r));
+    assert!(!process_job::masih_hidup(pid));
     assert!(ekor.contains("Shutdown complete"), "mysqld tidak berhenti rapi: {ekor}");
     jaga.pastikan_bersih();
     let _ = fs::remove_dir_all(&d);

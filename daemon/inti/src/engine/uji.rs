@@ -1193,7 +1193,7 @@ fn nyata_ujung_ke_ujung() {
     assert_eq!(e.layanan().web_state(), ServiceState::Jalan, "{}", log_teks());
     assert_eq!(e.layanan().db_state(), ServiceState::Jalan, "{}", log_teks());
     let h = ambil(p74.http_port as u16, "/uji.php");
-    assert!(h.contains("phoron-engine 7.4.22"), "halaman: {h}");
+    assert!(h.contains("phoron-engine 7.4."), "halaman: {h}");
     assert!(tunggu(|| port::is_free(p81.http_port as u16), 5000), "Apache profil lama masih hidup");
     assert!(port::is_free(p81.mysql_port as u16), "MySQL profil lama masih hidup");
     assert!(!port::is_free(p74.mysql_port as u16));

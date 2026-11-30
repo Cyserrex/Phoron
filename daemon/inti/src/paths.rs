@@ -137,10 +137,25 @@ impl Drop for FolderUji {
     }
 }
 
+/// %TEMP% dengan nama PANJANG. Di runner CI TEMP berisi nama pendek 8.3
+/// (C:\Users\RUNNER~1\...), dan nginx Windows menolak membuka berkas lewat
+/// nama pendek ("CreateFile() ... failed (2)") - uji nginx sungguhan gagal
+/// karena jalur sandbox-nya, bukan karena konfigurasinya.
+#[cfg(test)]
+fn temp_panjang() -> PathBuf {
+    let t = std::env::temp_dir();
+    let Ok(p) = std::fs::canonicalize(&t) else { return t };
+    let s = p.to_string_lossy().into_owned();
+    match s.strip_prefix(r"\\?\") {
+        Some(r) if !r.starts_with(r"UNC\") => PathBuf::from(r),
+        _ => t,
+    }
+}
+
 /// Folder uji kosong `phoron-rs-<nama>-<pid>` tanpa mengganti akar Phoron.
 #[cfg(test)]
 pub(crate) fn folder_uji(nama: &str) -> (FolderUji, PathBuf) {
-    let d = std::env::temp_dir().join(format!("phoron-rs-{}-{}", nama, std::process::id()));
+    let d = temp_panjang().join(format!("phoron-rs-{}-{}", nama, std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     (FolderUji { d: d.clone(), _kunci: None }, d)
