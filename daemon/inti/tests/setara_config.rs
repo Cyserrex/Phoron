@@ -21,6 +21,30 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Emas dibuat di mesin yang PATH-nya memuat Oracle Instant Client x86
+/// (instantclient_12_1) lalu x64 (instantclient_19_24), jadi oci8 ditulis ke
+/// php.ini dan tidak ada peringatan Oracle. config::build hanya memeriksa
+/// ARSITEKTUR oci.dll (oracle::periksa), maka dua oci.dll tiruan berheader PE
+/// dengan urutan yang sama di depan PATH membuat hasilnya sama di mesin mana
+/// pun - termasuk runner CI yang tidak punya Instant Client.
+fn pasang_oracle_tiruan(akar: &Path) {
+    let mut depan: Vec<String> = Vec::new();
+    for (nama, mesin) in [("oci-x86", 0x014Cu16), ("oci-x64", 0x8664u16)] {
+        let d = akar.join(nama);
+        fs::create_dir_all(&d).unwrap();
+        let mut b = vec![0u8; 0x100];
+        b[0] = b'M';
+        b[1] = b'Z';
+        b[0x3C] = 0x80;
+        b[0x80..0x84].copy_from_slice(b"PE\0\0");
+        b[0x84..0x86].copy_from_slice(&mesin.to_le_bytes());
+        fs::write(d.join("oci.dll"), b).unwrap();
+        depan.push(d.to_string_lossy().into_owned());
+    }
+    let lama = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{};{lama}", depan.join(";")));
+}
+
 fn baris(f: &Path) -> Vec<String> {
     let t = fs::read_to_string(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
     t.lines().map(String::from).collect()
@@ -145,6 +169,7 @@ fn config_setara_dengan_csharp() {
     bantu::salin_emas(&bantu::emas().join("config"), &akar, &bantu::penanda(&akar));
     let roots = bantu::pasang_kerangka(&akar.join("nyata"));
     eprintln!("kerangka bin: {} akar", roots.len());
+    pasang_oracle_tiruan(&akar);
     let semua = paket(&akar);
     let cari = |k: &str| -> Option<BinPackage> {
         if k.is_empty() {
