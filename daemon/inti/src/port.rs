@@ -112,7 +112,7 @@ pub fn is_free(port: u16) -> bool {
 }
 
 /// Jalur exe sebuah proses; "" untuk proses yang tidak boleh kita buka.
-fn jalur_proses(pid: u32) -> String {
+pub(crate) fn jalur_proses(pid: u32) -> String {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {

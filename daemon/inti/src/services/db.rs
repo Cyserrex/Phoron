@@ -72,7 +72,35 @@ pub fn init_berhasil(res: &RunResult, data_dir: &str) -> bool {
 /// penghentian layanan Windows-nya, tanpa kata sandi apa pun. `false` bila
 /// event itu tidak ada (build yang tidak membuatnya, atau mysqld milik
 /// pengguna lain).
+///
+/// MySQL 8 di Windows berjalan dengan PROSES MONITOR: mysqld yang kita
+/// jalankan hanya induk yang menjalankan mysqld anak, dan anak itulah server
+/// yang membuat event-nya. Event PID induk tidak pernah ada, sehingga dulu
+/// yang tersisa hanya mysqladmin lewat TCP - dan mysqld yang belum mendengar
+/// port (sedang memulihkan InnoDB, persis saat paling berbahaya dibunuh)
+/// berakhir dimatikan paksa. Ditemukan uji nyata_mysql_lambat_siap_tidak_dibunuh
+/// di CI dengan MySQL 8.0.30 sungguhan.
 pub fn minta_mysql_berhenti(pid: u32) -> bool {
+    if setel_event_berhenti(pid) {
+        return true;
+    }
+    // Hanya anak mysqld dari mysqld itu sendiri (pasangan monitor-server).
+    // PID lain - mis. proses yang menjalankan beberapa mysqld sekaligus -
+    // tidak disisir, supaya permintaan ini tidak menghentikan MySQL lain.
+    let mysqld = |p: u32| crate::port::jalur_proses(p).to_lowercase().ends_with("mysqld.exe");
+    if !mysqld(pid) {
+        return false;
+    }
+    let mut kena = false;
+    for anak in crate::process_job::anak_dari(pid) {
+        if mysqld(anak) {
+            kena |= setel_event_berhenti(anak);
+        }
+    }
+    kena
+}
+
+fn setel_event_berhenti(pid: u32) -> bool {
     let nama: Vec<u16> = format!("MySQLShutdown{pid}").encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: nama berakhiran nol dan hidup sepanjang panggilan; handle ditutup.
     unsafe {
