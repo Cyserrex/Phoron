@@ -98,6 +98,29 @@ jobs:
           Invoke-WebRequest 'https://windows.php.net/downloads/releases/archives/php-7.4.33-Win32-vc15-x64.zip' -OutFile $z -UserAgent 'Mozilla/5.0'
           Expand-Archive $z 'C:\laragon\bin\php\php-7.4.33-Win32-vc15-x64'
 
+      # MySQL 5.7 (bukan bawaan Laragon 6): versi yang dipakai di lapangan,
+      # dan perilaku penghentiannya berbeda dari MySQL 8 (tanpa proses monitor).
+      # Cache sendiri supaya cache Laragon di atas tidak perlu dibuat ulang.
+      - name: Ambil MySQL 5.7 dari cache
+        id: mysql57
+        uses: actions/cache@v4
+        with:
+          path: C:\laragon\bin\mysql\mysql-5.7.38-winx64
+          key: paket-nyata-mysql-5.7.38-v1
+
+      - name: Pasang MySQL 5.7.38
+        if: steps.mysql57.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $z = Join-Path $env:RUNNER_TEMP 'mysql57.zip'
+          # downloads.mysql.com menolak klien otomatis (403); CDN-nya tidak.
+          Invoke-WebRequest 'https://cdn.mysql.com/archives/mysql-5.7/mysql-5.7.38-winx64.zip' -OutFile $z -UserAgent 'Mozilla/5.0'
+          Expand-Archive $z 'C:\laragon\bin\mysql'
+          # Berkas simbol debug tidak dipakai uji dan memperbesar cache.
+          Get-ChildItem 'C:\laragon\bin\mysql\mysql-5.7.38-winx64' -Recurse -Include *.pdb | Remove-Item -Force
+
       - name: Daftar paket uji nyata
         shell: pwsh
         run: Get-ChildItem C:\laragon\bin\*\* -Directory | ForEach-Object FullName

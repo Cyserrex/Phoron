@@ -178,6 +178,9 @@ const APACHE: &str = r"C:\laragon\bin\apache\httpd-2.4.54-win64-VS16";
 const PHP81: &str = r"C:\laragon\bin\php\php-8.1.10-Win32-vs16-x64";
 const NGINX: &str = r"C:\laragon\bin\nginx\nginx-1.22.0";
 const MYSQL8: &str = r"C:\laragon\bin\mysql\mysql-8.0.30-winx64";
+/// MySQL 5.7 - versi yang dipakai pemilik Phoron sendiri. Bukan bawaan
+/// Laragon 6; CI memasangnya dari arsip resmi MySQL.
+const MYSQL57: &str = r"C:\laragon\bin\mysql\mysql-5.7.38-winx64";
 const XAMPP_MYSQL: &str = r"C:\xampp\mysql";
 
 /// PHP 7.4 thread-safe x64 di Laragon, patch berapa pun (padanan di
@@ -799,12 +802,24 @@ fn kueri(m: &BinPackage, port: u16, sql: &str) -> String {
     r.all()
 }
 
-/// MySQL 8.0 Laragon dari folder data kosong di sandbox: init, SELECT
-/// VERSION(), lalu stop RAPI ("Shutdown complete" di mysql-error.log).
 #[test]
 fn nyata_mysql_init_dan_rapi() {
-    let Some(m) = paket(MYSQL8) else { return };
-    let (_g, d) = paths::sandbox_uji("svc-mysql");
+    uji_mysql_init_dan_rapi(MYSQL8);
+}
+
+#[test]
+fn nyata_mysql57_init_dan_rapi() {
+    uji_mysql_init_dan_rapi(MYSQL57);
+}
+
+/// MySQL Laragon dari folder data kosong di sandbox: init, SELECT VERSION(),
+/// lalu stop RAPI ("Shutdown complete" di mysql-error.log).
+fn uji_mysql_init_dan_rapi(dir: &str) {
+    let Some(m) = paket(dir) else {
+        eprintln!("dilewati: {dir} tidak ada");
+        return;
+    };
+    let (_g, d) = paths::sandbox_uji(&format!("svc-mysql-{}", m.version));
     let jaga = Penjaga::baru(&[r"C:\laragon\bin", r"C:\xampp"]);
     let p = Profile { name: "Uji MySQL".into(), mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
     let cfg = config::build(&p, None, None, Some(&m), None, &[], &opsi_uji(), Vec::new()).unwrap();
@@ -819,7 +834,7 @@ fn nyata_mysql_init_dan_rapi() {
     assert!(tabel_sistem_ada(&data_dir));
     assert_eq!(config::pemilik_data(&data_dir).as_deref(), Some(m.path.as_str()));
     let v = kueri(&m, port, "SELECT VERSION()");
-    assert!(v.contains("8.0.30"), "SELECT VERSION(): {v}");
+    assert!(v.contains(&m.version), "SELECT VERSION(): {v}");
 
     // Start kedua saat sudah jalan: langsung benar, tidak ada mysqld kedua.
     let pid = l.db_pid();
@@ -854,8 +869,20 @@ fn nyata_mysql_init_dan_rapi() {
 /// yang dibatalkan.
 #[test]
 fn nyata_mysql_stop_lalu_start_saat_init() {
-    let Some(m) = paket(MYSQL8) else { return };
-    let (_g, d) = paths::sandbox_uji("svc-mysql-batal");
+    uji_mysql_stop_lalu_start_saat_init(MYSQL8);
+}
+
+#[test]
+fn nyata_mysql57_stop_lalu_start_saat_init() {
+    uji_mysql_stop_lalu_start_saat_init(MYSQL57);
+}
+
+fn uji_mysql_stop_lalu_start_saat_init(dir: &str) {
+    let Some(m) = paket(dir) else {
+        eprintln!("dilewati: {dir} tidak ada");
+        return;
+    };
+    let (_g, d) = paths::sandbox_uji(&format!("svc-mysql-batal-{}", m.version));
     let jaga = Penjaga::baru(&[r"C:\laragon\bin", r"C:\xampp"]);
     let p = Profile { name: "Uji MySQL".into(), mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
     config::build(&p, None, None, Some(&m), None, &[], &opsi_uji(), Vec::new()).unwrap();
@@ -884,7 +911,7 @@ fn nyata_mysql_stop_lalu_start_saat_init() {
         log(&r)
     );
     assert!(!db::penanda_init(&data_dir).exists());
-    assert!(kueri(&m, p.mysql_port as u16, "SELECT VERSION()").contains("8.0.30"));
+    assert!(kueri(&m, p.mysql_port as u16, "SELECT VERSION()").contains(&m.version));
     l.stop_db(Some(&p), Some(&m));
     assert!(!ada_log(&r, "dimatikan paksa"), "log: {:#?}", log(&r));
     assert!(tunggu(|| port::is_free(p.mysql_port as u16), 5000));
@@ -1124,11 +1151,20 @@ fn kolam_mati_sendiri_dibangkitkan_lalu_dihentikan() {
 /// jalan): port-nya tidak pernah didengar.
 #[test]
 fn nyata_mysql_lambat_siap_tidak_dibunuh() {
-    let Some(m) = paket(MYSQL8) else {
-        eprintln!("dilewati: MySQL 8 Laragon tidak ada");
+    uji_mysql_lambat_siap_tidak_dibunuh(MYSQL8);
+}
+
+#[test]
+fn nyata_mysql57_lambat_siap_tidak_dibunuh() {
+    uji_mysql_lambat_siap_tidak_dibunuh(MYSQL57);
+}
+
+fn uji_mysql_lambat_siap_tidak_dibunuh(dir: &str) {
+    let Some(m) = paket(dir) else {
+        eprintln!("dilewati: {dir} tidak ada");
         return;
     };
-    let (_g, d) = paths::sandbox_uji("svc-mysql-lambat");
+    let (_g, d) = paths::sandbox_uji(&format!("svc-mysql-lambat-{}", m.version));
     let jaga = Penjaga::baru(&[r"C:\laragon\bin", r"C:\xampp"]);
     let p = Profile { name: "Uji MySQL".into(), mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
     config::build(&p, None, None, Some(&m), None, &[], &opsi_uji(), Vec::new()).unwrap();
