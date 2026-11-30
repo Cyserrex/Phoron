@@ -79,7 +79,7 @@ jobs:
       # pengembang, dan uji berkas emas hanya membandingkan teks.
       - name: Ambil paket uji nyata dari cache
         id: paket
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\laragon\bin
           key: paket-nyata-laragon-6.0.0-php-7.4.33-v1
@@ -103,7 +103,7 @@ jobs:
       # Cache sendiri supaya cache Laragon di atas tidak perlu dibuat ulang.
       - name: Ambil MySQL 5.7 dari cache
         id: mysql57
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: C:\laragon\bin\mysql\mysql-5.7.38-winx64
           key: paket-nyata-mysql-5.7.38-v1

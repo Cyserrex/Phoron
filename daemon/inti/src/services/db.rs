@@ -209,7 +209,9 @@ impl Layanan {
                     "MySQL belum siap setelah 20 detik - biasanya sedang memulihkan basis data sesudah komputer \
                      mati mendadak. Ditunggu sampai {0} menit; tekan Stop untuk membatalkan. Jangan matikan paksa \
                      lewat Task Manager.",
-                    &[&(batas.as_secs() / 60).to_string()],
+                    // Dibulatkan ke atas: batas di bawah semenit (uji) dulu
+                    // tertulis "sampai 0 menit".
+                    &[&batas.as_secs().div_ceil(60).to_string()],
                 ));
             }
             // Mati sendiri di tengah start: dilaporkan SEKALI (pengawas atau di
