@@ -438,9 +438,6 @@ fn tanpa_paket_dan_stop_tanpa_proses() {
 fn event_mysql_yang_tidak_ada() {
     assert!(!minta_mysql_berhenti(std::process::id()));
     assert!(!minta_mysql_berhenti(u32::MAX - 3));
-    // PID tanpa konsol yang bisa ditempeli: Ctrl+C tidak terkirim, dan konsol
-    // proses uji ini sendiri dipasang lagi.
-    assert!(!kirim_ctrl_c(u32::MAX - 3));
 }
 
 #[test]
@@ -1120,8 +1117,9 @@ fn kolam_mati_sendiri_dibangkitkan_lalu_dihentikan() {
 
 /// Penjaga 1.36.0: mysqld yang belum siap sesudah 20 detik TIDAK dibunuh -
 /// pengguna diberi tahu bahwa ia mungkin sedang memulihkan basis data - dan
-/// yang tidak pernah siap sampai `batas_siap_db` dihentikan dengan RAPI,
-/// bukan dibunuh. "Tidak pernah siap" dibuat dengan MySQL 8 sungguhan tanpa
+/// yang tidak pernah siap sampai `batas_siap_db` dihentikan dengan rapi bila
+/// ada jalannya (event MySQLShutdown); bila tidak ada - MySQL 8 tanpa TCP -
+/// pemaksaannya dilaporkan. "Tidak pernah siap" dibuat dengan MySQL 8 sungguhan tanpa
 /// TCP (skip-networking; shared-memory supaya mysqld Windows tetap mau
 /// jalan): port-nya tidak pernah didengar.
 #[test]
@@ -1171,6 +1169,7 @@ fn nyata_mysql_lambat_siap_tidak_dibunuh() {
         super::db::ada_event_berhenti(pid)
     );
     eprintln!("DIAG mysql: {diag}");
+    let ada_event = super::db::ada_event_berhenti(pid) || anak.iter().any(|x| x.2);
     assert_eq!(l.db_state(), ServiceState::Menyalakan);
 
     assert!(!t.join().unwrap(), "start yang tidak pernah siap melapor berhasil");
@@ -1179,11 +1178,19 @@ fn nyata_mysql_lambat_siap_tidak_dibunuh() {
     assert!(ada_log(&r, "MySQL gagal siap dalam 26 detik."));
     let semua = fs::read(mysql_error_log()).unwrap();
     let ekor = String::from_utf8_lossy(semua.get(panjang_log..).unwrap_or(&[])).into_owned();
-    // Rincian untuk diagnosis: apakah mysqld sempat menerima permintaan
-    // berhenti (event MySQLShutdown<PID>) sebelum dipaksa.
-    assert!(!ada_log(&r, "dimatikan paksa"), "DIAG: {diag0} | {diag}\nlog: {:#?}\nmysql-error.log (bagian baru):\n{ekor}", log(&r));
+    // mysqld yang punya event MySQLShutdown (MariaDB, MySQL lama) WAJIB
+    // berhenti rapi. MySQL 8 tidak membuat event itu (terukur di CI, lihat
+    // DIAG), dan mysqld ini tidak mendengar TCP - jadi memang tidak ada jalan
+    // rapi. Yang dituntut untuknya: tidak dibunuh SEBELUM batasnya (di atas),
+    // dan pemaksaan di batas itu DILAPORKAN, bukan disamarkan sebagai rapi.
     assert!(!process_job::masih_hidup(pid));
-    assert!(ekor.contains("Shutdown complete"), "mysqld tidak berhenti rapi: {ekor}");
+    let rincian = format!("DIAG: {diag0} | {diag}\nlog: {:#?}\nmysql-error.log (bagian baru):\n{ekor}", log(&r));
+    if ada_event {
+        assert!(!ada_log(&r, "dimatikan paksa"), "{rincian}");
+        assert!(ekor.contains("Shutdown complete"), "mysqld tidak berhenti rapi: {rincian}");
+    } else {
+        assert!(ada_log(&r, "MySQL tidak mau berhenti dengan rapi - dimatikan paksa."), "pemaksaan tidak dilaporkan: {rincian}");
+    }
     jaga.pastikan_bersih();
     let _ = fs::remove_dir_all(&d);
 }

@@ -75,54 +75,12 @@ pub fn init_berhasil(res: &RunResult, data_dir: &str) -> bool {
 ///
 /// MySQL 8.0 (terukur di CI dengan 8.0.30 sungguhan, 30-11-2026) TIDAK
 /// membuat event ini sama sekali - tidak di mysqld induk (proses monitor)
-/// maupun anaknya - jadi untuk MySQL 8 yang bekerja adalah [`kirim_ctrl_c`].
+/// maupun anaknya. Ctrl+C ke konsolnya juga BUKAN jalan keluar (dicoba di
+/// CI): mysqld 8 keluar seketika tanpa shutdown - tanpa "Shutdown complete"
+/// di log - sama saja dibunuh, hanya tanpa peringatan. Untuk MySQL 8 satu-
+/// satunya jalan rapi adalah mysqladmin, jadi akunnya harus benar.
 pub fn minta_mysql_berhenti(pid: u32) -> bool {
     setel_event_berhenti(pid)
-}
-
-/// Kirim Ctrl+C ke konsol milik mysqld - shutdown normal mysqld `--console`,
-/// tanpa TCP dan tanpa kata sandi. Inilah jalan rapi untuk MySQL 8, yang tidak
-/// membuat event MySQLShutdown: dulu yang tersisa hanya mysqladmin lewat TCP
-/// tanpa sandi, sehingga mysqld ber-sandi root, atau yang belum mendengar port
-/// (sedang memulihkan InnoDB sesudah komputer mati mendadak - saat paling
-/// berbahaya dibunuh), berakhir dimatikan paksa.
-///
-/// mysqld dijalankan CREATE_NO_WINDOW, jadi punya konsol tersembunyi sendiri;
-/// mysqld anak (proses monitor MySQL 8) berbagi konsol itu dan ikut menerima.
-/// Satu proses hanya bisa menempel ke satu konsol, maka pemanggilan
-/// diurutkan dan konsol proses ini sendiri (ada saat uji, tidak ada di
-/// daemon rilis) dipasang lagi sesudahnya. `false` bila tidak bisa menempel.
-pub fn kirim_ctrl_c(pid: u32) -> bool {
-    use std::sync::Mutex;
-    use windows_sys::Win32::System::Console::{
-        AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, GetConsoleCP, SetConsoleCtrlHandler,
-        ATTACH_PARENT_PROCESS, CTRL_C_EVENT,
-    };
-    static KUNCI: Mutex<()> = Mutex::new(());
-    let _g = KUNCI.lock().unwrap_or_else(|e| e.into_inner());
-    // SAFETY: panggilan API konsol tanpa penunjuk; urutannya dijaga KUNCI.
-    unsafe {
-        let punya_konsol = GetConsoleCP() != 0;
-        FreeConsole();
-        if AttachConsole(pid) == 0 {
-            if punya_konsol {
-                AttachConsole(ATTACH_PARENT_PROCESS);
-            }
-            return false;
-        }
-        // Ctrl+C dikirim ke SEMUA proses di konsol itu, termasuk proses ini.
-        SetConsoleCtrlHandler(None, 1);
-        let ok = GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) != 0;
-        FreeConsole();
-        // Kirimannya asinkron; proses ini baru boleh peka Ctrl+C lagi sesudah
-        // kiriman itu pasti lewat.
-        std::thread::sleep(Duration::from_millis(500));
-        SetConsoleCtrlHandler(None, 0);
-        if punya_konsol {
-            AttachConsole(ATTACH_PARENT_PROCESS);
-        }
-        ok
-    }
 }
 
 /// Diagnosis uji: event "MySQLShutdown<PID>" ada atau tidak (tanpa
@@ -322,9 +280,10 @@ impl Layanan {
 
     /// Minta mysqld berhenti dengan tertib, tunggu, lalu paksa. Benar bila ia
     /// berhenti sendiri. Urutannya:
-    /// 1. event MySQLShutdown<PID> (MariaDB, MySQL lama) atau Ctrl+C ke
-    ///    konsolnya (MySQL 8) - tanpa TCP, tanpa sandi, juga saat mysqld
-    ///    belum mendengar port;
+    /// 1. event MySQLShutdown<PID> (MariaDB, MySQL lama) - tanpa TCP, tanpa
+    ///    sandi, juga saat mysqld belum mendengar port. MySQL 8 tidak membuat
+    ///    event ini, jadi mysqld 8 yang belum mendengar port (memulihkan
+    ///    InnoDB) tidak punya jalan rapi sama sekali;
     /// 2. mysqladmin lewat TCP dengan akun halaman Basis Data (root tanpa sandi
     ///    bila tidak diisi) - sandinya lewat MYSQL_PWD, bukan argumen yang
     ///    terlihat di daftar proses;
@@ -333,7 +292,7 @@ impl Layanan {
         if p.keluar() {
             return true;
         }
-        if (minta_mysql_berhenti(p.pid) || kirim_ctrl_c(p.pid)) && p.tunggu_keluar(BATAS_RAPI) {
+        if minta_mysql_berhenti(p.pid) && p.tunggu_keluar(BATAS_RAPI) {
             return true;
         }
         if port > 0 {

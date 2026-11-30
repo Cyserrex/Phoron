@@ -155,7 +155,7 @@ mod web;
 #[cfg(test)]
 mod uji;
 
-pub use db::{init_berhasil, kirim_ctrl_c, minta_mysql_berhenti, mysql_error_log, penanda_init, tabel_sistem_ada};
+pub use db::{init_berhasil, minta_mysql_berhenti, mysql_error_log, penanda_init, tabel_sistem_ada};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -1017,7 +1017,7 @@ impl Layanan {
             let port_s = u.port.to_string();
             if u.process_name.eq_ignore_ascii_case("mysqld") {
                 self.say(Pesan::dengan("Meminta mysqld (PID {0}) berhenti dengan rapi...", &[&pid]));
-                if minta_mysql_berhenti(u.pid) || kirim_ctrl_c(u.pid) {
+                if minta_mysql_berhenti(u.pid) {
                     for _ in 0..30 {
                         if port::is_free(u.port) {
                             break;
