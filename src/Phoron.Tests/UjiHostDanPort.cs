@@ -9,12 +9,13 @@ namespace Phoron.Tests
     public static partial class Program
     {
         /// <summary>
-        /// Nama host ASCII, encoding berkas hosts yang dipertahankan, dan
-        /// pengenalan port bentrok proyek Node.
+        /// Nama host ASCII, berkas hosts ANSI yang tetap terbaca, keadaan
+        /// sertifikat, dan port tetap proyek Node. Menulis hosts dan mengenali
+        /// port bentrok kini urusan daemon (diuji di daemon/).
         /// </summary>
         static void UjiHostDanPort(string sandbox)
         {
-            Bagian("Nama host, encoding hosts, port Node");
+            Bagian("Nama host, hosts ANSI, sertifikat, port Node");
 
             // ------------------------------------------- Nama host ASCII
             Ok("Huruf beraksen diturunkan ke huruf dasar", SiteScanner.SafeHost("kafé") == "kafe", SiteScanner.SafeHost("kafé"));
@@ -23,9 +24,7 @@ namespace Phoron.Tests
             Ok("Aksara non-Latin tidak lolos ke nama host", SiteScanner.SafeHost("日本") == "situs", SiteScanner.SafeHost("日本"));
             Ok("Nama biasa tidak berubah", SiteScanner.SafeHost("sotk_bsc") == "sotk-bsc");
 
-            // ------------------------------------------- Encoding hosts
-            // Akar tersendiri: folder cadangan harus kosong supaya hosts-asli.bak
-            // yang diperiksa benar-benar dibuat dari berkas ANSI ini.
+            // ------------------------------------------- hosts ANSI
             var hostsLama = Paths.HostsFile;
             var akarLama = Paths.Root;
             Paths.Root = Path.Combine(sandbox, "hosts-ansi-akar");
@@ -35,35 +34,55 @@ namespace Phoron.Tests
             try
             {
                 var ansi = Encoding.Default;
-                var asli = ansi.GetBytes("# komentar café\r\n127.0.0.1 localhost\r\n");
+                var asli = ansi.GetBytes("# komentar café\r\n127.0.0.1 localhost\r\n10.0.0.5 kafé-lama.test\r\n");
                 File.WriteAllBytes(hosts, asli);
                 Ok("Berkas ANSI dikenali sebagai bukan UTF-8",
                    !(HostsFile.DeteksiEncoding(asli) is UTF8Encoding) || ansi is UTF8Encoding);
+                // Dibaca dengan encoding-nya sendiri: nama di baris ber-aksen
+                // tidak berubah jadi U+FFFD dan tetap dikenali sebagai terdaftar.
+                var nama = HostsFile.AllNames();
+                Ok("Nama dari berkas ANSI terbaca utuh",
+                   nama.Contains("localhost") && (nama.Contains("kafé-lama.test") || ansi is UTF8Encoding),
+                   string.Join(", ", nama.ToArray()));
+                Ok("Tidak ada karakter pengganti U+FFFD", !nama.Any(n => n.Contains('\uFFFD')));
 
-                HostsFile.Sync(new[] { "toko.test" });
-                var sesudah = File.ReadAllBytes(hosts);
-                var teks = ansi.GetString(sesudah);
-                Ok("Komentar ber-aksen tetap utuh sesudah ditulis ulang", teks.Contains("# komentar café"),
-                   teks.Split('\n')[0]);
-                Ok("Tidak ada karakter pengganti U+FFFD", !teks.Contains('\uFFFD'));
-                Ok("Blok Phoron tertulis", teks.Contains("toko.test"));
-
-                var bak = Path.Combine(HostsFile.FolderCadangan, "hosts-asli.bak");
-                Ok("hosts-asli.bak salinan byte demi byte dari aslinya",
-                   File.Exists(bak) && File.ReadAllBytes(bak).SequenceEqual(asli));
+                // Daftar cadangan (halaman Setelan): cadangan tulisan daemon di
+                // folder data, terbaru dulu, dan yang asli dikenali.
+                var folder = HostsFile.FolderCadangan;
+                File.WriteAllText(Path.Combine(folder, HostsFile.NamaAsli), "asli");
+                File.WriteAllText(Path.Combine(folder, "hosts-20260101-000000.bak"), "lama");
+                File.WriteAllText(Path.Combine(folder, "hosts-20260102-000000.bak"), "baru");
+                File.WriteAllText(Path.Combine(folder, "catatan.txt"), "bukan cadangan");
+                File.SetLastWriteTime(Path.Combine(folder, HostsFile.NamaAsli), new DateTime(2025, 1, 1));
+                File.SetLastWriteTime(Path.Combine(folder, "hosts-20260101-000000.bak"), new DateTime(2026, 1, 1));
+                File.SetLastWriteTime(Path.Combine(folder, "hosts-20260102-000000.bak"), new DateTime(2026, 1, 2));
+                var cadangan = HostsFile.DaftarCadangan();
+                Ok("Cadangan hosts terdaftar terbaru dulu, berkas lain tidak ikut",
+                   cadangan.Select(c => c.Nama).SequenceEqual(new[] { "hosts-20260102-000000.bak", "hosts-20260101-000000.bak", HostsFile.NamaAsli }),
+                   string.Join(", ", cadangan.Select(c => c.Nama)));
+                Ok("Cadangan asli dikenali", cadangan.Count(c => c.Asli) == 1 && cadangan.Last().Asli);
             }
             finally { Paths.HostsFile = hostsLama; Paths.Root = akarLama; }
 
-            // ------------------------------------------- Port Node
-            Ok("Keluhan Next.js dikenali beserta portnya",
-               NodeRunner.PortDariKeluhan("⚠ Port 3000 is in use, trying 3001 instead.") == 3000);
-            Ok("EADDRINUSE dikenali beserta portnya",
-               NodeRunner.PortDariKeluhan("Error: listen EADDRINUSE: address already in use :::5173") == 5173);
-            Ok("EADDRINUSE tanpa angka tetap terhitung bentrok",
-               NodeRunner.PortDariKeluhan("Error: EADDRINUSE") == -1);
-            Ok("Baris biasa bukan keluhan port", NodeRunner.PortDariKeluhan("✓ Ready in 2.1s") == 0);
-            Ok("Vite dan Astro butuh --port", NodeRunner.ButuhArgumenPort("vite") && NodeRunner.ButuhArgumenPort("Astro"));
-            Ok("Next.js membaca PORT", !NodeRunner.ButuhArgumenPort("next"));
+            // ------------------------------------------- Sertifikat
+            // Instalasi lama hanya punya phoron.crt model lama, tanpa CA. Harus
+            // dianggap belum ada, supaya daemon membuatkan pasangan baru dan
+            // Beranda tidak menawarkan mempercayai sertifikat yang ditolak Firefox.
+            var akarSsl = Paths.Root;
+            Paths.Root = Path.Combine(sandbox, "ssl-akar");
+            try
+            {
+                Directory.CreateDirectory(Paths.EtcSsl);
+                File.WriteAllText(SslTool.CrtPath, "x");
+                File.WriteAllText(SslTool.KeyPath, "x");
+                Ok("Sertifikat model lama (tanpa CA) dianggap belum ada", !SslTool.Exists);
+                Ok("Sertifikat yang tidak ada tidak dipercaya", !SslTool.IsTrusted);
+                File.WriteAllText(SslTool.CaCrtPath, "x");
+                Ok("CA, sertifikat situs, dan kuncinya = sertifikat ada", SslTool.Exists);
+                SslTool.LupakanKepercayaan();
+                Ok("CA yang tidak terbaca tidak dianggap dipercaya", !SslTool.IsTrusted);
+            }
+            finally { SslTool.LupakanKepercayaan(); Paths.Root = akarSsl; }
 
             var appsLama = Paths.Root;
             try

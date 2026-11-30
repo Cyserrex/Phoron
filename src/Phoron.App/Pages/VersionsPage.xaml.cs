@@ -97,7 +97,7 @@ namespace Phoron.App.Pages
 
         void BtnPindai_Click(object sender, RoutedEventArgs e)
         {
-            // PindaiUlang, bukan Reload: di mode daemon Reload hanya meminta
+            // PindaiUlang, bukan Reload: Reload hanya meminta
             // daftar yang sudah dipegang daemon - folder yang baru disalin ke
             // bin tidak akan terlihat.
             _e.PindaiUlang();

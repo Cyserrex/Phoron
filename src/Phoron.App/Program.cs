@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
@@ -9,6 +8,11 @@ namespace Phoron.App
 {
     public static class Program
     {
+        /// <summary>
+        /// Mutex instans tunggal. Dipegang di medan statis selama proses hidup:
+        /// tanpa rujukan, pemulung memori boleh membuang objeknya dan menutup
+        /// handle-nya, dan salinan kedua tidak lagi mengenali yang pertama.
+        /// </summary>
         static Mutex _single;
 
         [STAThread]
@@ -22,7 +26,11 @@ namespace Phoron.App
             return Start(args);
         }
 
-        /// <summary>Argumen proses pembantu yang HANYA menulis berkas hosts lalu keluar.</summary>
+        /// <summary>
+        /// Argumen phorond.exe untuk proses pembantu yang HANYA menulis berkas
+        /// hosts lalu keluar (lihat DaftarHosts). Phoron.exe sendiri tidak lagi
+        /// mengenalnya: penulis hosts hanya satu, yaitu daemon.
+        /// </summary>
         public const string ArgumenSinkronHosts = "--sinkron-hosts";
 
         /// <summary>Kode keluar proses pembantu, dibaca pemanggilnya untuk melaporkan hasil.</summary>
@@ -32,16 +40,8 @@ namespace Phoron.App
 
         static int Start(string[] args)
         {
-            // Dijalankan berhak Administrator lewat "runas", menulis hosts, lalu
-            // keluar. Sengaja diperiksa SEBELUM mutex instans tunggal: Phoron yang
-            // biasa masih berjalan saat ini dipanggil, dan pembantu ini bukan
-            // salinan kedua aplikasi - ia tidak membuka jendela dan tidak
-            // menyentuh Apache, MySQL, atau berkas konfigurasi apa pun.
-            if (Array.Exists(args, a => string.Equals(a, ArgumenSinkronHosts, StringComparison.OrdinalIgnoreCase)))
-                return SinkronHostsSaja();
-
-            // Dua salinan Phoron berarti dua Apache berebut port 80 dan dua
-            // penulis berkas konfigurasi yang sama. Instans kedua langsung keluar.
+            // Satu jendela Phoron saja: dua jendela yang sama-sama menyunting
+            // profil dan setelan saling menimpa. Instans kedua langsung keluar.
             bool baru;
             bool tertutup = false;
             try
@@ -79,26 +79,24 @@ namespace Phoron.App
                 return 0;
             }
 
-            // --tray: dijalankan Windows saat boot (lihat Autostart). Jendelanya
-            // tidak dimunculkan, cukup ikon di baki sistem.
+            // --tray: entri autostart model lama (sampai 1.41) yang masih
+            // dijalankan Windows saat boot. Jendelanya tidak dimunculkan - ikon
+            // baki milik daemon (lihat cabang keTray di bawah).
             bool keTray = Array.Exists(args, a =>
                 string.Equals(a, Phoron.Core.Autostart.ArgumenTray, StringComparison.OrdinalIgnoreCase));
 
-            // Mode daemon (wajib sejak 1.43): layanan dan ikon baki milik
-            // phorond; UI hanya hidup selama jendelanya terbuka.
-            bool modeDaemon = Phoron.Core.Jarak.ModeDaemon.Aktif;
-            if (modeDaemon && !Phoron.Core.Jarak.ModeDaemon.DaemonAda)
+            // Layanan dan ikon baki milik phorond (wajib sejak 1.43); UI hanya
+            // klien yang hidup selama jendelanya terbuka.
+            if (!Phoron.Core.Jarak.ModeDaemon.DaemonAda)
                 return DaemonHilang();
-            Phoron.Core.Jarak.KlienDaemon klien = null;
+            Phoron.Core.Jarak.KlienDaemon klien;
             // Sambung di utas latar, BERSAMAAN dengan WPF menyiapkan App dan
             // kamus Wpf.Ui di bawah: keduanya tidak saling membutuhkan, dan dulu
             // jendela menunggu jabat tangan pipe (sekitar 100 ms, termasuk JIT
             // klien dan serializer JSON) sebelum WPF sempat mulai. Kotak pesan
             // kegagalannya tetap ditampilkan di utas ini, lewat TungguDaemon.
-            var sambung = modeDaemon
-                ? System.Threading.Tasks.Task.Run(() => SambungDaemonLatar())
-                : null;
-            if (modeDaemon && keTray)
+            var sambung = System.Threading.Tasks.Task.Run(() => SambungDaemonLatar());
+            if (keTray)
             {
                 // Entri autostart lama (Phoron.exe --tray): cukup pastikan
                 // daemonnya hidup - ikon baki memang miliknya.
@@ -116,20 +114,16 @@ namespace Phoron.App
             // app.Run(). Jendela dan Beranda sudah dibuat sebelum loop pesan
             // berjalan, dan "await" yang dimulai di sana (ShowConflicts) tanpa
             // konteks ini melanjutkan di thread pool lalu menyentuh kontrol WPF -
-            // dalam mode daemon, Phoron mati tiga detik sesudah dibuka.
+            // Phoron mati tiga detik sesudah dibuka.
             System.Threading.SynchronizationContext.SetSynchronizationContext(
                 new System.Windows.Threading.DispatcherSynchronizationContext(app.Dispatcher));
             app.InitializeComponent();
-            // Tanpa ini, mulai dalam keadaan tersembunyi berarti tidak ada jendela
-            // terbuka sama sekali, dan WPF akan menutup aplikasinya seketika.
-            // Penutupan sekarang jadi urusan Pengendali yang memanggil Shutdown().
+            // Penutupan jadi urusan Pengendali yang memanggil Shutdown(): ia
+            // yang tahu kapan UI selesai (jendela ditutup, daemon berpamitan).
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            if (modeDaemon)
-            {
-                klien = TungguDaemon(sambung);
-                if (klien == null) return KeluarGalat;
-                Phoron.Core.Autostart.MigrasiEntriLama();
-            }
+            klien = TungguDaemon(sambung);
+            if (klien == null) return KeluarGalat;
+            Phoron.Core.Autostart.MigrasiEntriLama();
             // Engine dibuat DI SINI, bukan sebagai penginisialisasi medan di
             // MainWindow. Penginisialisasi medan jalan sebelum badan konstruktor
             // mana pun, jadi tidak ada satu pun tempat yang bisa menangkapnya:
@@ -137,32 +131,24 @@ namespace Phoron.App
             // antivirus yang sedang memindainya - membuat Phoron mati saat start
             // tanpa sepatah pun keterangan.
             Phoron.Core.Engine engine;
-            if (klien != null)
+            try
             {
-                try
-                {
-                    var d = app.Dispatcher;
-                    engine = new Phoron.Core.Engine(klien, kerja => d.BeginInvoke(kerja));
-                }
-                catch (Exception ex) { klien.Dispose(); return GagalMembuatEngine(ex); }
+                var d = app.Dispatcher;
+                engine = new Phoron.Core.Engine(klien, kerja => d.BeginInvoke(kerja));
             }
-            else
-            {
-                try { engine = new Phoron.Core.Engine(); }
-                catch (Exception ex) { return GagalMembuatEngine(ex); }
-            }
+            catch (Exception ex) { klien.Dispose(); return GagalMembuatEngine(ex); }
 
-            // Pengendali, bukan jendela, yang memiliki umur aplikasi: ikon baki
-            // dan sinyal antarproses harus tetap hidup selagi jendelanya dibuang.
-            new Pengendali(engine).Mulai(!keTray);
+            // Pengendali, bukan jendela, yang memiliki umur UI: sinyal
+            // antarproses dan sambungan ke daemon dibereskan di satu tempat.
+            new Pengendali(engine).Mulai();
             return app.Run();
         }
 
         /// <summary>
         /// phorond.exe tidak ada di sebelah exe ini - lazimnya karena hanya
         /// Phoron.exe yang diganti (aset rilis terpisah, salinan portabel).
-        /// Dulu ini diam-diam berarti mode lama; sejak 1.43 tidak ada mesin
-        /// cadangan, jadi katakan terus terang dan tunjukkan jalan pulangnya.
+        /// Dulu (1.42) ini diam-diam berarti mode lama; sejak 1.43 tidak ada
+        /// mesin cadangan, jadi katakan terus terang dan tunjukkan jalan pulangnya.
         /// </summary>
         static int DaemonHilang()
         {
@@ -215,8 +201,7 @@ namespace Phoron.App
 
         /// <summary>
         /// Hasil <see cref="SambungDaemonLatar"/>. Null (sesudah kotak pesan) bila
-        /// tidak bisa - UI tanpa daemon tidak punya apa pun untuk dikendalikan,
-        /// dan diam-diam memegang layanan sendiri justru membuat dua pemilik Apache.
+        /// tidak bisa - UI tanpa daemon tidak punya apa pun untuk dikendalikan.
         /// </summary>
         static Phoron.Core.Jarak.KlienDaemon TungguDaemon(System.Threading.Tasks.Task<Phoron.Core.Jarak.KlienDaemon> sambung)
         {
@@ -298,66 +283,23 @@ namespace Phoron.App
             catch { /* izin ini penyedap, bukan syarat */ }
         }
 
-        static int SinkronHostsSaja()
-        {
-            try
-            {
-                if (!Phoron.Core.HostsFile.IsAdmin()) return KeluarTidakBerhak;
-                Phoron.Core.HostsTool.DaftarkanSemua();
-                return KeluarBerhasil;
-            }
-            catch (UnauthorizedAccessException) { return KeluarTidakBerhak; }
-            catch { return KeluarGalat; }
-        }
-
         /// <summary>
-        /// Jalankan ulang dengan hak Administrator. Dibutuhkan untuk menyunting
-        /// berkas hosts dan memasang sertifikat ke Trusted Root - dua hal yang
-        /// tidak sering dilakukan, jadi tidak sepadan memaksa UAC di tiap start.
+        /// Naikkan hak Administrator. Dibutuhkan untuk menyunting berkas hosts
+        /// dan memasang sertifikat ke Trusted Root - dua hal yang tidak sering
+        /// dilakukan, jadi tidak sepadan memaksa UAC di tiap start.
+        ///
+        /// Hosts dan sertifikat ditulis phorond, jadi DAEMON yang dijalankan
+        /// ulang ber-Administrator (dialog UAC muncul dari daemon). UI ini tetap
+        /// jalan apa adanya, sebagai pengguna biasa.
         /// </summary>
-        public static bool RestartAsAdmin(string reason)
+        public static void RestartAsAdmin(string reason)
         {
             var jawab = MessageBox.Show(
                 reason + "\n\n" + Phoron.Core.Lang.T("Jalankan ulang Phoron sebagai Administrator sekarang?"),
                 Phoron.Core.Lang.T("Perlu hak Administrator"), MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (jawab != MessageBoxResult.Yes) return false;
-            // Mode daemon: hosts dan sertifikat ditulis phorond, jadi DAEMON yang
-            // dijalankan ulang ber-Administrator. UI ini tetap jalan apa adanya.
+            if (jawab != MessageBoxResult.Yes) return;
             var mesin = AppState.Engine;
-            if (mesin != null && mesin.ModeJarak) { NaikkanDaemon(mesin); return false; }
-            try
-            {
-                var psi = new ProcessStartInfo(Assembly.GetEntryAssembly().Location)
-                {
-                    UseShellExecute = true,
-                    Verb = "runas",
-                };
-                // Handle mutex DITUTUP, bukan sekadar dilepas, dan dilakukan
-                // SEBELUM salinan baru dijalankan. Penjaga instans tunggal
-                // bersandar pada ada atau tidaknya objek mutex, bukan pada
-                // kepemilikannya - selama proses ini masih memegang handle-nya,
-                // salinan yang baru naik hak akan mengira Phoron sudah berjalan
-                // lalu keluar seketika dengan kotak pesan yang membingungkan.
-                try { _single.ReleaseMutex(); } catch { }
-                try { _single.Close(); } catch { }
-                Process.Start(psi);
-                Application.Current.Shutdown();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                // Lazimnya UAC dibatalkan (Win32Exception 1223). Mutexnya sudah
-                // ditutup di atas, dan Phoron ini tetap berjalan - tanpa
-                // mengambilnya lagi, klik ikon berikutnya menyalakan Phoron
-                // KEDUA yang berebut port 80 dan 3306 dengan yang ini.
-                AmbilMutexLagi();
-                bool dibatalkan = ex is System.ComponentModel.Win32Exception
-                                  && ((System.ComponentModel.Win32Exception)ex).NativeErrorCode == 1223;
-                if (!dibatalkan)
-                    MessageBox.Show(Phoron.Core.Lang.T("Gagal menaikkan hak akses: {0}", ex.Message), "Phoron",
-                        MessageBoxButton.OK, MessageBoxImage.Error);
-                return false;
-            }
+            if (mesin != null) NaikkanDaemon(mesin);
         }
 
         /// <summary>
@@ -377,16 +319,6 @@ namespace Phoron.App
             if (galat != null)
                 MessageBox.Show(Phoron.Core.Lang.T("Gagal menaikkan hak akses: {0}", galat), "Phoron",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-
-        static void AmbilMutexLagi()
-        {
-            try
-            {
-                bool baru;
-                _single = ObjekAntarProses.BuatMutex(NamaMutex, true, out baru);
-            }
-            catch { }
         }
     }
 }

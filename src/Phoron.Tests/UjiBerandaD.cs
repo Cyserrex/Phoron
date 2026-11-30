@@ -50,14 +50,7 @@ namespace Phoron.Tests
             var situs = BacaSumber("Phoron.App", "Pages", "SitesPage.xaml.cs");
             if (situs != null)
                 Ok("Halaman Situs membuka lewat Engine", situs.Contains("_e.BukaSitus(s)"));
-
-            var baki = BacaSumber("Phoron.App", "Pengendali.cs");
-            if (baki != null)
-            {
-                Ok("Menu baki dirakit ulang setiap kali dibuka", baki.Contains("menu.Opening += (s, e) => IsiMenuBaki(menu);"),
-                   "menu yang dirakit sekali menawarkan proyek dan situs yang sudah lewat");
-                Ok("Menu baki bisa menjalankan proyek Node", baki.Contains("_engine.JalankanNode(app)"));
-            }
+            // Menu baki sejak 1.43 milik phorond (Rust); ujinya di daemon/.
 
             var beranda = BacaSumber("Phoron.App", "Pages", "DashboardPage.xaml.cs");
             if (beranda != null)
@@ -66,7 +59,7 @@ namespace Phoron.Tests
                 Ok("Beranda melanggan keluaran Node di Loaded, bukan di konstruktor",
                    Regex.IsMatch(ktor, @"Loaded \+= \(s, ev\) =>\s*\{\s*LepasNode\(\);\s*_e\.Node\.Output \+= OnNode;")
                    && ktor.Contains("Unloaded += (s, ev) => LepasNode();"));
-                Ok("Kartu Node membaca keluaran dari NodeRunner", beranda.Contains("_e.Node.Riwayat(a.Path)"));
+                Ok("Kartu Node membaca keluaran dari Engine.Node", beranda.Contains("_e.Node.Riwayat(a.Path)"));
                 Ok("Kartu Node digambar ulang secara digabung",
                    Regex.IsMatch(beranda, @"Interlocked\.Exchange\(ref _nodeTertunda, 1\) == 1\) return;"));
             }

@@ -876,6 +876,62 @@ mod uji {
         selesai(&d);
     }
 
+    /// Padanan sisi hosts UjiVirtualHostMati C#: situs hasil pemindai dua
+    /// folder proyek, Virtual Host nyala -> mati -> nyala. Mati mengosongkan
+    /// blok tanpa penanda tertinggal dan tanpa menyentuh baris orang lain;
+    /// nyala lagi menulis ulang nama yang SAMA (termasuk nama bentrok yang
+    /// diberi angka). Mematikan dua kali tidak menulis ulang berkas.
+    #[test]
+    fn siklus_vhost_mati_nyala_dengan_situs_pindaian() {
+        let (_g, d, h) = siapkan("hosts-siklus");
+        fs::write(&h, s(&["127.0.0.1 localhost", "10.0.0.1 kantor.internal"]).join("\r\n") + "\r\n").unwrap();
+        let utama = d.join("proyek");
+        let kedua = d.join("proyek-lain");
+        for f in [utama.join("toko"), kedua.join("gudang"), utama.join("kembar"), kedua.join("kembar")] {
+            fs::create_dir_all(f).unwrap();
+        }
+        let p = crate::model::Profile {
+            project_roots: vec![utama.to_string_lossy().into(), kedua.to_string_lossy().into()],
+            site_suffix: "test".into(),
+            ..Default::default()
+        };
+        let mut catatan = Vec::new();
+        let situs = crate::situs::scan(Some(&p), &all_names(), &mut catatan);
+        assert_eq!(situs.len(), 4);
+        let mut nama: Vec<&str> = situs.iter().map(|x| x.host_name.as_str()).collect();
+        nama.sort();
+        assert_eq!(nama, ["gudang.test", "kembar-2.test", "kembar.test", "toko.test"]);
+        let pengguna = s(&["127.0.0.1 localhost", "10.0.0.1 kantor.internal"]);
+        let terdaftar = || {
+            let mut v: Vec<String> = all_names().into_iter().filter(|n| n.ends_with(".test")).collect();
+            v.sort();
+            v
+        };
+
+        let mut w = Vec::new();
+        sinkron_situs(true, &situs, &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(terdaftar(), s(&["gudang.test", "kembar-2.test", "kembar.test", "toko.test"]));
+        let nyala = fs::read(&h).unwrap();
+
+        sinkron_situs(false, &situs, &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        assert!(terdaftar().is_empty(), "{:?}", terdaftar());
+        assert_eq!(baris_berkas(&h), pengguna, "penanda blok atau baris orang lain berubah");
+        // Mati lagi: tidak ada yang perlu ditulis, berkas tidak disentuh.
+        let n = daftar_cadangan().len();
+        let mati = fs::read(&h).unwrap();
+        assert!(!sync(std::iter::empty::<&str>()).unwrap());
+        sinkron_situs(false, &situs, &mut w);
+        assert_eq!(fs::read(&h).unwrap(), mati);
+        assert_eq!(daftar_cadangan().len(), n);
+
+        sinkron_situs(true, &situs, &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(fs::read(&h).unwrap(), nyala, "nyala lagi tidak menghasilkan isi yang sama");
+        selesai(&d);
+    }
+
     #[test]
     fn semua_nama_dari_seluruh_profil() {
         let (_g, d, h) = siapkan("hosts-tool");

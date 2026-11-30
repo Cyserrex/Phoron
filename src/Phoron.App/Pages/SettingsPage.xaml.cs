@@ -271,7 +271,7 @@ namespace Phoron.App.Pages
                               + Lang.T("Keadaan sekarang ikut dicadangkan lebih dulu, jadi langkah ini masih bisa dibatalkan. Cadangan lain ada di folder cadangan.")))
                 return;
 
-            // Lewat Engine: dalam mode daemon yang menulis hosts adalah daemon.
+            // Lewat Engine: yang menulis hosts adalah daemon.
             var h = _e.PulihkanHosts(pilihan);
             if (h.Ok) AppState.Info(Lang.T("Berkas hosts dikembalikan dari {0}.", pilihan.Nama));
             else if (h.PerluAdmin) Program.RestartAsAdmin(Lang.T("Menyunting berkas hosts butuh hak Administrator."));

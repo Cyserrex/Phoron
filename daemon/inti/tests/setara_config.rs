@@ -5,8 +5,9 @@
 //! yang dibekukan (lihat `tests/emas/README.md`). Paketnya dari kerangka
 //! folder bin (`tests/emas/kerangka`: susunan dan berkas teks paket PHP,
 //! Apache, Nginx, MySQL sungguhan, tanpa biner), ditambah paket palsu di
-//! dalam tiap kasus. Uji ini berjalan tanpa C#, juga di CI. Membuat ulang
-//! emasnya: `daemon\uji_setara_modul.ps1 config` (selama Core C# masih ada).
+//! dalam tiap kasus. Uji ini berjalan tanpa C#, juga di CI. Emasnya BEKU
+//! sejak Core C# dihapus (1.43); mengubahnya dengan sengaja:
+//! `tests/emas/README.md`, "Memperbarui emas".
 //!
 //! Tiap kasus disalin dari masuk\<kasus> ke kerja\<kasus> - jalur yang sama
 //! dengan yang dipakai C# - lalu seluruh berkas dibandingkan byte demi byte

@@ -47,16 +47,14 @@ namespace Phoron.Core
         public static string Profiles { get { return Sub("profiles"); } }
         public static string EtcApache { get { return Sub(Path.Combine("etc", "apache2")); } }
         public static string SitesEnabled { get { return Sub(Path.Combine("etc", "apache2", "sites-enabled")); } }
-        public static string EtcNginx { get { return Sub(Path.Combine("etc", "nginx")); } }
         public static string EtcSsl { get { return Sub(Path.Combine("etc", "ssl")); } }
-        public static string EtcMysql { get { return Sub(Path.Combine("etc", "mysql")); } }
         public static string SettingsFile { get { return Path.Combine(Root, "phoron.ini"); } }
 
         // Folder yang sudah dipastikan ada.
         //
         // KENAPA DISINGGAHKAN. Sub() dipanggil dari properti yang dibaca sangat
-        // sering: Engine.Say menyentuh Paths.Logs untuk SETIAP baris log, dan
-        // SslTool menyentuh Paths.EtcSsl beberapa kali tiap penyegaran. Tanpa
+        // sering: SslTool menyentuh Paths.EtcSsl beberapa kali tiap penyegaran
+        // Beranda, dan PhpLokal membaca Paths.Etc untuk tiap PHP. Tanpa
         // singgahan, sekadar MEMBACA sebuah jalur berarti satu panggilan
         // CreateDirectory yang menemui cakram.
         //
@@ -89,12 +87,6 @@ namespace Phoron.Core
                 if (Directory.Exists(p)) _sub[name] = p;
                 return p;
             }
-        }
-
-        /// <summary>Apache dan MySQL hanya menerima garis miring maju di berkas konfigurasinya.</summary>
-        public static string Fwd(string path)
-        {
-            return path == null ? null : path.Replace('\\', '/');
         }
 
         static string _hostsFile;

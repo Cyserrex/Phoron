@@ -59,12 +59,18 @@ namespace Phoron.Core.Jarak
 
     /// <summary>
     /// Proyek Node yang dijalankan phorond. Keluarannya ditampung di sini dari
-    /// kabar node_keluaran, persis seperti NodeRunner menampung keluaran
-    /// prosesnya sendiri, supaya halaman yang dibuka belakangan tetap melihat
+    /// kabar node_keluaran, supaya halaman yang dibuka belakangan tetap melihat
     /// ekornya.
     /// </summary>
     public sealed class NodeJarak : IProsesNode
     {
+        /// <summary>
+        /// Jumlah baris keluaran terakhir yang disimpan per proyek. Server
+        /// pengembangan bisa mencetak ribuan baris; hanya ekor terakhirnya yang
+        /// berguna dan hanya itu yang disimpan.
+        /// </summary>
+        public const int BatasRiwayat = 400;
+
         readonly KlienDaemon _klien;
         readonly object _kunci = new object();
 
@@ -151,7 +157,7 @@ namespace Phoron.Core.Jarak
                             // bisa sudah ada di ekor riwayat daemon; bagian yang
                             // tumpang tindih cukup sekali.
                             if (q != null) foreach (var b in q.Skip(Tumpang(dulu, q.ToList()))) baru.Enqueue(b);
-                            while (baru.Count > NodeRunner.BatasRiwayat) baru.Dequeue();
+                            while (baru.Count > BatasRiwayat) baru.Dequeue();
                             _riwayat[k] = baru;
                         }
                     }
@@ -190,7 +196,7 @@ namespace Phoron.Core.Jarak
                     Queue<string> q;
                     if (!_riwayat.TryGetValue(k, out q)) _riwayat[k] = q = new Queue<string>();
                     q.Enqueue(baris ?? "");
-                    while (q.Count > NodeRunner.BatasRiwayat) q.Dequeue();
+                    while (q.Count > BatasRiwayat) q.Dequeue();
                 }
             }
             var h = Output;

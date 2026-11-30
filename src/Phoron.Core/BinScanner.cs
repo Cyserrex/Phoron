@@ -11,6 +11,10 @@ namespace Phoron.Core
     /// folder bin. Sengaja berbasis nama folder + keberadaan exe, bukan menjalankan
     /// "php -v": memindai sepuluh folder dengan memanggil exe tiap kali makan
     /// beberapa detik, sedangkan daftar versi dipakai di layar pembuka.
+    ///
+    /// Biasanya daftar paket datang dari phorond (perintah paket). Pemindai ini
+    /// cadangan untuk daemon 1.42.0-1.42.2 yang belum mengenal perintah itu -
+    /// lihat Engine.Reload.
     /// </summary>
     public static class BinScanner
     {
@@ -212,20 +216,6 @@ namespace Phoron.Core
             if (pkg.Arch.Length == 0) pkg.Arch = BinProbe.Arsitektur(exe);
             if (pkg.Version.Length == 0) pkg.Version = BinProbe.Versi(kind, exe);
             return pkg;
-        }
-
-        /// <summary>
-        /// Nama modul Apache untuk sebuah PHP: php5_module / php7_module / php_module.
-        /// PHP 8 memakai "php_module" tanpa angka - salah menulisnya bikin Apache
-        /// menolak start dengan pesan yang tidak menyebut sebabnya.
-        /// </summary>
-        public static string ApacheModuleName(BinPackage php)
-        {
-            if (php == null) return "php_module";
-            var major = php.Parsed.Major;
-            if (major == 5) return "php5_module";
-            if (major == 7) return "php7_module";
-            return "php_module";
         }
     }
 }

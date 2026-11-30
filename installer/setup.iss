@@ -127,8 +127,9 @@ Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 ; Tanpa itu, di komputer yang hanya punya 4.0-4.7 aplikasinya tetap mulai lalu
 ; gagal di tengah dengan galat yang tidak menjelaskan apa pun.
 Source: "..\dist\{#MyAppExeName}.config"; DestDir: "{app}"; Flags: ignoreversion
-; Daemon Rust: ikon baki dan layanan. Kehadirannya di samping Phoron.exe yang
-; membuat UI berjalan sebagai klien daemon (lihat daemon\PROTOKOL.md).
+; Daemon Rust: ikon baki dan layanan. Sejak 1.43 WAJIB ada di samping
+; Phoron.exe: UI hanya klien daemon dan menolak berjalan tanpanya (lihat
+; daemon\PROTOKOL.md).
 Source: "..\dist\phorond.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 ; HeidiSQL - pengelola basis data grafis, program TERSENDIRI berlisensi GPL-2.0.

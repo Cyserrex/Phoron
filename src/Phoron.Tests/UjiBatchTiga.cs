@@ -37,19 +37,13 @@ namespace Phoron.Tests
         {
             Bagian("Sisa audit: switch, dobel klik, mysqldump, unduhan, Node");
 
-            // ------------------------------------------- Switch saat menyala
-            Ok("Menyalakan dihitung hidup", Engine.Hidup(ServiceState.Menyalakan));
-            Ok("Jalan dihitung hidup", Engine.Hidup(ServiceState.Jalan));
-            Ok("Berhenti, Gagal, Mematikan tidak dihitung hidup",
-               !Engine.Hidup(ServiceState.Berhenti) && !Engine.Hidup(ServiceState.Gagal)
-               && !Engine.Hidup(ServiceState.Mematikan));
+            // ------------------------------------------- Switch
+            // Mematikan layanan yang masih menyala sebelum ganti profil kini
+            // dikerjakan daemon (ganti_profil); yang dijaga di UI hanya antrean.
             var engine = BacaSumber("Phoron.Core", "Engine.cs");
             if (engine != null)
             {
                 var sw = Potong(engine, "public async Task<List<string>> SwitchAsync", "\n        }\n");
-                Ok("Switch menghentikan layanan yang masih menyala",
-                   sw.Contains("Hidup(Services.WebState)") && sw.Contains("Hidup(Services.DbState)"),
-                   "hanya Jalan yang dihentikan - start yang sedang berjalan selesai dengan profil lama");
                 Ok("Ganti profil diantre satu per satu",
                    sw.Contains("_gantiProfil.WaitAsync()") && sw.Contains("_gantiProfil.Release()"),
                    "dua ganti profil bersamaan saling membatalkan");
@@ -93,22 +87,29 @@ namespace Phoron.Tests
             }
 
             // ------------------------------------------- Keluaran Node
-            var node = new NodeRunner();
-            var folder = @"C:\proyek-uji";
-            node.Sisipkan(folder, "baris pertama");
-            node.Sisipkan(folder, "galat: port 5173 dipakai");
-            var riwayat = node.Riwayat(folder);
-            Ok("Keluaran Node tersimpan walau tidak ada yang mendengarkan",
-               riwayat.Count == 2 && riwayat[1] == "galat: port 5173 dipakai", string.Join(" | ", riwayat));
-            Ok("Riwayat tidak peka huruf besar-kecil folder", node.Riwayat(folder.ToUpperInvariant()).Count == 2);
-            for (int i = 0; i < NodeRunner.BatasRiwayat + 50; i++) node.Sisipkan(folder, "baris " + i);
-            riwayat = node.Riwayat(folder);
-            Ok("Riwayat dibatasi " + NodeRunner.BatasRiwayat + " baris terakhir",
-               riwayat.Count == NodeRunner.BatasRiwayat && riwayat.Last() == "baris " + (NodeRunner.BatasRiwayat + 49));
-            Ok("Riwayat folder lain kosong", node.Riwayat(@"C:\lain").Count == 0);
+            // Riwayat keluaran dipegang Engine.Node (NodeJarak, diisi kabar
+            // node_keluaran), bukan oleh halaman - jadi baris yang datang selagi
+            // halamannya tertutup tetap ada.
+            using (var mesin = new EngineUji())
+            {
+                var node = mesin.E.Node;
+                var folder = @"C:\proyek-uji";
+                node.Sisipkan(folder, "baris pertama");
+                node.Sisipkan(folder, "galat: port 5173 dipakai");
+                var riwayat = node.Riwayat(folder);
+                Ok("Keluaran Node tersimpan walau tidak ada yang mendengarkan",
+                   riwayat.Count == 2 && riwayat[1] == "galat: port 5173 dipakai", string.Join(" | ", riwayat));
+                Ok("Riwayat tidak peka huruf besar-kecil folder", node.Riwayat(folder.ToUpperInvariant()).Count == 2);
+                var batas = Phoron.Core.Jarak.NodeJarak.BatasRiwayat;
+                for (int i = 0; i < batas + 50; i++) node.Sisipkan(folder, "baris " + i);
+                riwayat = node.Riwayat(folder);
+                Ok("Riwayat dibatasi " + batas + " baris terakhir",
+                   riwayat.Count == batas && riwayat.Last() == "baris " + (batas + 49));
+                Ok("Riwayat folder lain kosong", node.Riwayat(@"C:\lain").Count == 0);
+            }
             var halNode = BacaSumber("Phoron.App", "Pages", "NodePage.xaml.cs");
             if (halNode != null)
-                Ok("Halaman Node membaca riwayat dari NodeRunner, bukan penampung sendiri",
+                Ok("Halaman Node membaca riwayat dari Engine.Node, bukan penampung sendiri",
                    halNode.Contains("_e.Node.Riwayat(") && !halNode.Contains("Dictionary<string, Queue<string>>"));
         }
     }

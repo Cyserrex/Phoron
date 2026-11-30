@@ -63,13 +63,11 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      # Runner GitHub tidak punya PHP/Apache/MySQL versi Windows, jadi uji yang
-      # menghakimi dengan httpd.exe dan php.exe sungguhan MELEWATI diri sendiri
-      # di sini (harness melaporkannya sebagai "dilewati"). Yang tetap jalan:
-      # INI, profil, pemindai situs, hosts, port, autostart. Uji penuh
-      # dijalankan di mesin pengembang lewat "build.bat test" dan "build.bat
-      # live" - memasang Apache+PHP di CI hanya menguji paket Chocolatey, bukan
-      # kombinasi versi yang benar-benar dipakai orang.
+      # Harness C# menguji UI dan bagian Core yang dipakainya (INI, profil,
+      # pemindai situs, hosts, port, autostart, klien daemon lewat daemon
+      # tiruan). Uji yang butuh PHP sungguhan melewati diri sendiri di runner
+      # (harness melaporkannya sebagai "dilewati"); penulis konfigurasi dan
+      # pengendali layanan milik daemon Rust dan diuji di langkah berikutnya.
       - name: Jalankan tes
         run: dotnet run --project src/Phoron.Tests -c Release --nologo
 

@@ -1,7 +1,9 @@
 # Rencana: Core Phoron di Rust (daemon)
 
-Branch: `rust-daemon`. Tidak masuk rilis sampai lulus uji setara (lihat
-"Gerbang rilis"). Rilis 1.41.x tetap dari kode C# di `main`.
+Dikerjakan di branch `rust-daemon`, digabung ke `main` dan dirilis sejak
+1.42.0 (gerbang rilis di bawah). Sejak 1.43 Core C# dalam-proses ("mode lama")
+sudah pensiun: phorond.exe satu-satunya mesin, Phoron.exe hanya klien pipe
+(lihat "Tahap pensiun"). Rilis 1.41.x adalah versi C# terakhir.
 
 ## Bentuk akhir
 
@@ -26,8 +28,8 @@ UI yang crash tidak ikut mematikan Apache/MySQL. Di baki, yang hidup hanya
   Rust dipakai (mis. port dan PID dari `GetExtendedTcpTable`, bukan `netstat`).
 - **Yang tetap wajib sama:**
   1. Format berkas milik pengguna (`phoron.ini`, `profiles\*.ini`, `apps.ini`)
-     identik byte demi byte - orang bisa pindah bolak-balik antara versi C#
-     dan Rust.
+     identik byte demi byte - pengguna 1.41 (C#) naik ke versi Rust tanpa
+     kehilangan apa pun. Sesudah C# pensiun, ini dijaga berkas emas.
   2. Hasil yang dilihat pengguna: daftar paket hasil pindai, daftar situs dan
      nama hostnya, config yang membuat Apache/PHP/MySQL jalan. Dibuktikan
      dengan membandingkan HASIL (uji setara, uji live), bukan kodenya.
@@ -38,7 +40,8 @@ UI yang crash tidak ikut mematikan Apache/MySQL. Di baki, yang hidup hanya
   `windows-sys` untuk Win32, `unicode-normalization` untuk nama host. Tidak ada
   runtime async.
 - **Satu fitur selesai = daftar periksa terpenuhi + uji Rust + hasil setara
-  dengan Phoron C# pada data nyata.**
+  dengan Phoron C# pada data nyata.** (Berlaku selama port; sesudah pensiun,
+  "setara" berarti sama dengan berkas emas, lihat "Uji setara".)
 
 ## Tata letak
 
@@ -47,8 +50,9 @@ daemon/
   Cargo.toml          workspace
   inti/               crate lib `phoron_inti` - port Phoron.Core
   phorond/            crate bin - pipe server, baki, siklus hidup (tahap D)
-  inti/tests/setara.rs  uji setara; bahannya dibangkitkan Phoron.Tests saat uji
-  uji_setara.ps1      menjalankan uji setara C# -> Rust
+  inti/tests/setara*.rs uji setara: keluaran Rust vs berkas emas
+  inti/tests/emas/    berkas emas (keluaran Core C# yang dibekukan), BEKU
+  uji_setara*.ps1     usang: kini hanya menolak dan menjelaskan
 ```
 
 ## Urutan port
@@ -74,15 +78,24 @@ dan argumennya, UI yang menerjemahkan.
 
 ## Uji setara
 
-Untuk tiap modul yang menulis berkas: jalankan versi C# dan Rust pada sandbox
-yang sama (`PHORON_HOME`), bandingkan berkas hasilnya byte demi byte. Fixture
-di `daemon/setara/` dibangkitkan dari data demo, bukan data pengguna.
+Selama port: untuk tiap modul yang menulis berkas, versi C# dan Rust
+dijalankan pada sandbox yang sama (`PHORON_HOME`) dan berkas hasilnya
+dibandingkan byte demi byte. Bahannya dibangkitkan dari data demo, bukan data
+pengguna.
+
+Sejak tahap pensiun 2: keluaran C# itu dibekukan sebagai berkas emas di
+`inti/tests/emas/` (lihat README di sana), dan `cargo test` membandingkan
+keluaran Rust dengan emas tanpa C#, juga di CI. Core C# sudah dihapus, jadi
+emas tidak bisa dibuat ulang. Perubahan perilaku Rust yang disengaja =
+sunting berkas emas yang bersangkutan dengan tangan, tinjau diff-nya, dan
+tulis alasannya di pesan commit.
 
 ## Gerbang rilis
 
 1. Semua uji Rust lulus, dan uji setara identik untuk semua profil demo.
 2. Uji live (`build.bat live`) lulus dengan daemon Rust: Apache tiap kombinasi
-   PHP, MySQL dari folder data kosong.
+   PHP, MySQL dari folder data kosong. (Target `live` dibuang di tahap
+   pensiun 3; padanannya kini uji `nyata_*` di `cargo test`.)
 3. Uji asap UI lulus dengan UI sebagai klien pipe.
 4. Dipakai harian minimal satu minggu tanpa regresi.
 
@@ -90,8 +103,8 @@ di `daemon/setara/` dibangkitkan dari data demo, bukan data pengguna.
 
 ```powershell
 cd daemon
-cargo test                                   # uji unit Rust
-powershell -ExecutionPolicy Bypass -File uji_setara.ps1   # setara dengan C#
+cargo test                     # semua uji Rust, termasuk uji setara vs emas
+cargo test --test setara       # hanya uji setara (juga setara_config, setara_hosts, setara_proses)
 ```
 
 Uji setara juga bisa dijalankan pada SALINAN data sungguhan: salin
@@ -138,3 +151,30 @@ Selesai:
 
 Tersisa:
 1. Dipakai harian minimal satu minggu (gerbang rilis butir 4).
+
+## Tahap pensiun Core C# (1.43) - selesai
+
+Sampai 1.42.x Phoron.exe masih bisa menjalankan semua layanan sendiri bila
+phorond.exe tidak ada ("mode lama", juga `PHORON_DAEMON=0`). Dua mesin berarti
+setiap perbaikan ditulis dua kali dan uji C# yang menjaga mode lama ikut
+membebani. Mode itu dipensiunkan dalam tiga tahap:
+
+1. **Daemon wajib.** Tanpa phorond.exe, Program.cs menjawab `DaemonHilang`
+   (pesan + tawaran halaman unduhan) alih-alih jatuh ke mode lama.
+2. **Acuan setara tanpa C#.** Keluaran Core C# dibekukan sebagai berkas emas
+   (`inti/tests/emas/`), uji setara Rust membacanya tanpa C#, dan uji C#
+   dalam-proses diporting ke Rust (38 uji baru). CI hijau.
+3. **Core C# dalam-proses dihapus.** ConfigWriter, ServiceManager, NodeRunner,
+   ProcessJob, HstsPeriksa, LogFile, jalur `new Engine()` tanpa klien,
+   `ModeDaemon.Aktif`/`Paksa`, baki milik jendela, target `build.bat live`,
+   dan mode harness `live`/`setara`/`setara-modul`. Yang masih dipakai UI
+   (php.ini lokal untuk daftar ekstensi, cadangan hosts, status sertifikat)
+   dipindah ke `PhpLokal.cs` dkk. Uji C#: 656 lulus (dulu 1013, selisihnya
+   uji mode lama yang kini ada di Rust atau tidak relevan lagi).
+
+Yang sengaja dipertahankan: `BinScanner` di UI sebagai cadangan, karena
+handshake hanya menyamakan versi protokol dan daemon 1.42.0-1.42.2 belum
+mengenal perintah `paket` (menjawab `belum_ada`).
+
+Akibatnya: berkas emas BEKU (tidak bisa dibuat ulang), dan
+`buat_emas.ps1`/`uji_setara*.ps1` kini hanya menolak sambil menjelaskan.

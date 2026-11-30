@@ -506,7 +506,7 @@ namespace Phoron.App.Pages
                 if (apache != null) p.ApacheId = apache.NilaiSimpan;
                 // Sama seperti profil bawaan: lahir dengan daftar ekstensi yang
                 // masuk akal, bukan kosong.
-                p.PhpExtensions = ConfigWriter.EkstensiDisarankan(php);
+                p.PhpExtensions = PhpLokal.EkstensiDisarankan(php);
             }
             var db = _e.Of(BinKind.MySql).FirstOrDefault();
             if (db != null) p.MySqlId = db.NilaiSimpan;

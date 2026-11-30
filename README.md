@@ -103,8 +103,9 @@ a cross-platform tool. It is a Windows desktop app for local development.
 Download `Phoron-<version>-Setup.exe` from the
 [Releases page](https://github.com/Cyserrex/Phoron/releases), or take
 `Phoron.exe` and `phorond.exe` and put them in the same folder — that is all
-Phoron needs. `Phoron.exe` on its own still works: without `phorond.exe` next to
-it, it runs everything inside its own process, exactly like 1.41.
+Phoron needs. Both are required: since 1.43 `Phoron.exe` no longer runs services
+itself, so without `phorond.exe` next to it the window says what is missing,
+offers the download page and exits.
 
 The installer offers two modes:
 
@@ -496,8 +497,10 @@ installed versions in `bin` also comes from the daemon, which
 has already scanned `bin`, so opening the window from the tray does not scan the
 disk a second time. Every file
 Phoron writes — `phoron.ini`, profiles, `apps.ini`, `httpd.conf`, `php.ini`,
-`my.ini`, virtual hosts, the hosts block — is byte-for-byte identical to what the
-C# version wrote, so you can move between 1.41 and 1.42 without losing anything.
+`my.ini`, virtual hosts, the hosts block — was checked byte for byte against what
+the old C# engine of 1.41 wrote, so upgrading keeps every setting, profile and
+site. Since 1.43 the window carries no service code at all: the daemon is the
+only engine.
 The pipe, the single-instance mutex and the exit event accept only your user,
 SYSTEM and Administrators, with a medium integrity label so a normal window can
 still talk to a daemon running as Administrator.
@@ -578,25 +581,27 @@ Windows 10/11) and a Rust toolchain (`cargo`) for the daemon.
 ```
 build.bat              Release build -> dist\Phoron.exe (~3 MB) + dist\phorond.exe (~1.5 MB)
 build.bat run          Debug build, then run it
-build.bat test         C# test harness (996 tests)
-build.bat live         end-to-end: starts real Apache & MySQL
+build.bat test         C# test harness for the window (656 tests)
 build.bat ui           UI smoke test: drives the real Phoron.exe through UI Automation
 build.bat clean
 build_installer.bat    exe + installer (needs Inno Setup 6; downloads HeidiSQL)
 set_version.bat 1.2.0  bump the version in every file at once (daemon included)
 
 cd daemon
-cargo test                                       daemon tests (215), real Apache/MySQL/Node from Laragon if present
-powershell -File uji_setara.ps1                  C# and Rust must write identical files
-powershell -File uji_setara_modul.ps1 config     same, for one feature (config, hosts, proses)
+cargo test                   daemon tests (more than 250), real Apache/MySQL/Node from Laragon if present
+cargo test --test setara     parity tests only (also setara_config, setara_hosts, setara_proses)
 ```
 
-The daemon is not a line-by-line translation of the C# code; it follows Phoron's
-features. What must stay the same is checked by **parity tests**: the C# test
-harness generates inputs and its own output, and the Rust code must produce
-identical files — settings, profiles, every generated `httpd.conf`/`php.ini`/
-`my.ini` for real Laragon and XAMPP packages (validated again with `httpd -t` and
-`nginx -t`), hosts files in ANSI and UTF-8, and log rotation.
+The daemon is not a line-by-line translation of the old C# engine; it follows
+Phoron's features. What had to stay the same is pinned by **parity tests**
+against frozen **golden files** in
+[`daemon/inti/tests/emas`](daemon/inti/tests/emas/README.md): output the C#
+engine produced before it was removed — settings, profiles, every generated
+`httpd.conf`/`php.ini`/`my.ini` for snapshots of real Laragon and XAMPP
+packages, hosts files in ANSI and UTF-8, and log rotation. The Rust code must
+reproduce them byte for byte, in CI too. With the C# engine gone the golden
+files can no longer be regenerated: a deliberate change in behaviour means
+editing the affected golden file by hand and reviewing its diff.
 
 **Releases are automatic.** Pushing to `main` with a new version number makes
 GitHub Actions publish `v<version>` with both executables, the installer and checksums.
@@ -604,13 +609,14 @@ Existing tags are skipped, so an ordinary push never overwrites a release people
 have already downloaded. Use `set_version.bat`; CI refuses to build if the version
 differs between files.
 
-The tests are deliberately not pure unit tests. `build.bat test` has the **real
-`httpd.exe`** validate every generated `httpd.conf` (`httpd -t`, `httpd -S`), the
-**real `nginx.exe`** validate every `nginx.conf`, and the **real `php.exe`** load every
-generated `php.ini` (`php -m`, `php -l`). `build.bat live` goes further: it starts
-Apache for every PHP + Apache combination available, fetches a PHP page over HTTP,
-checks that the version answering is exactly the one the profile asked for, then
-starts MySQL from an empty data folder and runs `SELECT VERSION()`. `build.bat ui`
+The tests are deliberately not pure unit tests. When Laragon or XAMPP packages
+are installed, `cargo test` has the **real `httpd.exe`** and **real `nginx.exe`**
+validate the generated configuration (`httpd -t`, `nginx -t`), the **real
+`php.exe`** load the generated `php.ini`, and starts real Apache, MySQL and Node
+projects in a sandbox on random free ports; without those packages (as in CI)
+these tests skip themselves. `build.bat test` covers the window: the pipe client
+against a fake daemon, settings and profile files, translations and PHP
+extension handling. `build.bat ui`
 starts the real `Phoron.exe` in a sandbox and presses its buttons through UI
 Automation — the text buttons, switching pages on the rail, the Home "…" menu,
 then a clean exit. It

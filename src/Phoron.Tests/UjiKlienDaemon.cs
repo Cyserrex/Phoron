@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
@@ -166,6 +166,47 @@ namespace Phoron.Tests
         }
     }
 
+    /// <summary>
+    /// Engine sungguhan yang tersambung ke <see cref="DaemonPalsu"/>, untuk
+    /// menguji bagian Engine yang hidup di UI - Find, Pakai, Penyesuaian,
+    /// situs, riwayat - tanpa phorond. Sejak Core dalam-proses dipensiunkan,
+    /// Engine tidak bisa dibuat tanpa klien daemon.
+    ///
+    /// DaemonPalsu menjawab "paket" tanpa hasil, jadi Reload memindai folder
+    /// bin sendiri lewat BinScanner - jalur untuk daemon 1.42.0-1.42.2 yang
+    /// memang dipertahankan. Setelan dibaca dari phoron.ini di Paths.Root
+    /// saat dibuat; Settings.Save hanya mengirim ubah_setelan ke daemon palsu.
+    /// </summary>
+    sealed class EngineUji : IDisposable
+    {
+        public readonly DaemonPalsu Daemon = new DaemonPalsu();
+        public readonly KlienDaemon Klien;
+        public readonly Engine E;
+
+        public EngineUji()
+        {
+            Klien = new KlienDaemon(Daemon.Nama);
+            try
+            {
+                Klien.Sambung();
+                E = new Engine(Klien);
+            }
+            catch
+            {
+                Klien.Dispose();
+                Daemon.Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            try { E.Lepas(); } catch { }
+            Klien.Dispose();
+            Daemon.Dispose();
+        }
+    }
+
     public static partial class Program
     {
         static bool TungguSampai(Func<bool> syarat, int ms = 3000)
@@ -194,16 +235,21 @@ namespace Phoron.Tests
         {
             Bagian("Klien daemon (pipe protokol v2)");
 
-            // Sejak 1.43 tidak ada mesin cadangan: tanpa phorond.exe pun mode
-            // daemon yang dipakai, dan Program menjawabnya dengan pesan jelas.
-            Ok("Tanpa PHORON_DAEMON, mode daemon selalu dipakai (tidak jatuh diam-diam ke mode lama)",
-               Environment.GetEnvironmentVariable("PHORON_DAEMON") != null || ModeDaemon.Aktif);
+            // Sejak 1.43 tidak ada mesin cadangan: Core dalam-proses sudah
+            // dipensiunkan, dan phorond.exe yang hilang dijawab pesan jelas.
+            Ok("Tidak ada lagi sakelar mode lama (ModeDaemon.Aktif/Paksa)",
+               typeof(ModeDaemon).GetProperty("Aktif") == null && typeof(ModeDaemon).GetField("Paksa") == null);
             var progMode = BacaSumber("Phoron.App", "Program.cs");
             if (progMode != null)
+            {
                 Ok("phorond.exe yang hilang dijawab pesan, bukan mode lama",
                    System.Text.RegularExpressions.Regex.IsMatch(progMode,
-                       @"if \(modeDaemon && !Phoron\.Core\.Jarak\.ModeDaemon\.DaemonAda\)\s*return DaemonHilang\(\);"));
-            ModeDaemon.Paksa = true;
+                       @"if \(!Phoron\.Core\.Jarak\.ModeDaemon\.DaemonAda\)\s*return DaemonHilang\(\);"));
+                Ok("Program tidak punya jalur Engine tanpa daemon",
+                   !progMode.Contains("new Phoron.Core.Engine()") && !progMode.Contains("ModeDaemon.Aktif"));
+                Ok("Phoron.exe tidak lagi menulis hosts sendiri (--sinkron-hosts milik phorond)",
+                   !progMode.Contains("SinkronHostsSaja") && !progMode.Contains("HostsTool."));
+            }
             var exeLama = @"C:\Phoron\Phoron.exe";
             var ditulis = new List<string>();
             Func<string, bool> catat = s => { ditulis.Add(s); return true; };
@@ -229,43 +275,38 @@ namespace Phoron.Tests
             finally { Environment.SetEnvironmentVariable("PHORON_DAEMON_EXE", lamaDaemonExe); }
             var dh = BacaSumber("Phoron.App", "DaftarHosts.cs");
             if (dh != null)
-                Ok("Daftar hosts mode daemon memakai phorond --sinkron-hosts, bukan Phoron.exe",
-                   dh.Contains("daemon ? ModeDaemon.JalurDaemon : Assembly.GetEntryAssembly().Location"));
-            Ok("Mode daemon bisa dipaksa", ModeDaemon.Aktif);
-            Ok("Autostart mode daemon menunjuk phorond.exe",
+                Ok("Daftar hosts memakai phorond --sinkron-hosts, bukan Phoron.exe",
+                   dh.Contains("new ProcessStartInfo(ModeDaemon.JalurDaemon)") && !dh.Contains("GetEntryAssembly"));
+            Ok("Autostart menunjuk phorond.exe",
                Autostart.ExeTujuan.EndsWith(ModeDaemon.NamaExe, StringComparison.OrdinalIgnoreCase), Autostart.ExeTujuan);
-            ModeDaemon.Paksa = false;
-            Ok("Autostart mode lama tetap menunjuk exe ini", Autostart.ExeTujuan == Autostart.ExePath);
-            ModeDaemon.Paksa = null;
+            Ok("Autostart tidak pernah menunjuk Phoron.exe lagi", Autostart.ExeTujuan != Autostart.ExePath);
 
-            // Pengendali: dalam mode daemon UI tidak memegang baki, sinyal
-            // keluar, maupun layanan.
+            // Pengendali: UI tidak memegang baki, sinyal keluar, maupun layanan.
             var pg = BacaSumber("Phoron.App", "Pengendali.cs");
             if (pg != null)
             {
-                var mulai = Potong(pg, "public void Mulai(bool tampilkan)", "async Task MulaiAsync()");
-                Ok("Mode daemon tanpa ikon baki dan sinyal keluar di UI",
-                   System.Text.RegularExpressions.Regex.IsMatch(mulai, @"if \(!ModeDaemon\)\s*\{\s*SetupTray\(\);[\s\S]*PasangSinyalKeluar\(\);\s*\}"));
-                Ok("Mode daemon: menutup jendela = UI keluar",
-                   Potong(pg, "void JendelaTertutup(", "void JadwalkanLepasMemori(").Contains("if (ModeDaemon) { KeluarUi(); return; }"));
-                Ok("Mode daemon: Keluar meminta daemon berhenti",
+                Ok("Tanpa ikon baki, pendengar akhir sesi, dan sinyal keluar di UI",
+                   !pg.Contains("SetupTray") && !pg.Contains("NotifyIcon") && !pg.Contains("HwndSource")
+                   && !pg.Contains("PasangSinyalKeluar"));
+                Ok("Menutup jendela = UI keluar",
+                   Potong(pg, "void JendelaTertutup(", "public void SegarkanStatus()").Contains("KeluarUi();"));
+                Ok("Keluar meminta daemon berhenti",
                    pg.Contains("KirimAsync(\"keluar\"") && pg.Contains("_engine.Pamit +="));
-                var beres = Potong(pg, "void Bereskan()", "// ----");
-                int iMode = beres.IndexOf("if (ModeDaemon)"), iLepas = beres.IndexOf("Klien.Dispose()"),
-                    iLain = beres.IndexOf("else"), iStop = beres.IndexOf("_engine.Services.StopAll()");
-                Ok("Mode daemon: membereskan UI tidak mematikan layanan",
-                   iMode >= 0 && iMode < iLepas && iLepas < iLain && iLain < iStop);
-                // Event Phoron.KeluarSekarang milik daemon: satu-satunya tempat
-                // UI membuatnya adalah PasangSinyalKeluar, yang hanya dipanggil
-                // di mode lama. UI mode daemon ikut keluar lewat kabar pamit.
+                var beres = Potong(pg, "void Bereskan()", "\n        }\n");
+                Ok("Membereskan UI hanya melepas pipe, tidak mematikan layanan",
+                   beres.Contains("Klien.Dispose()") && !pg.Contains("Services.StopAll()") && !pg.Contains("Node.StopAll()"));
+                // Event Phoron.KeluarSekarang milik daemon. Event-nya AutoReset:
+                // kalau UI ikut menunggunya, sinyal dari pemasang bisa jatuh ke
+                // UI dan daemon tidak pernah berhenti.
                 int sebut = System.Text.RegularExpressions.Regex.Matches(pg, "\"Phoron\\.KeluarSekarang\"").Count;
-                int panggil = System.Text.RegularExpressions.Regex.Matches(pg, @"PasangSinyalKeluar\(\);").Count;
-                Ok("Mode daemon: UI tidak membuat atau menunggu event Phoron.KeluarSekarang",
-                   sebut == 1 && panggil == 1 && Potong(pg, "void PasangSinyalKeluar()", "void PasangSinyalTampil()").Contains("\"Phoron.KeluarSekarang\""),
-                   "sebut " + sebut + ", panggil " + panggil);
-                Ok("Mode daemon: kabar pamit membuat UI keluar",
+                Ok("UI tidak membuat atau menunggu event Phoron.KeluarSekarang", sebut == 0, "sebut " + sebut);
+                Ok("Kabar pamit membuat UI keluar",
                    pg.Contains("_engine.Pamit += () => d.BeginInvoke(new Action(KeluarUi));"));
             }
+            var app = BacaSumber("Phoron.App", "App.xaml.cs");
+            if (app != null)
+                Ok("Galat UI tidak mematikan layanan daemon",
+                   !app.Contains("Services.StopAll()") && !app.Contains("Node.StopAll()"));
             foreach (var hal in new[] { "DashboardPage.xaml.cs", "SettingsPage.xaml.cs", "AboutPage.xaml.cs" })
             {
                 var isi = BacaSumber("Phoron.App", "Pages", hal);
@@ -280,10 +321,9 @@ namespace Phoron.Tests
             var prog = BacaSumber("Phoron.App", "Program.cs");
             if (prog != null)
             {
-                var restart = Potong(prog, "public static bool RestartAsAdmin", "\n        }\n");
-                int iJarak = restart.IndexOf("mesin.ModeJarak"), iRunas = restart.IndexOf("Verb = \"runas\"");
-                Ok("RestartAsAdmin mode daemon menaikkan daemon, bukan UI",
-                   iJarak >= 0 && iJarak < iRunas && restart.Contains("NaikkanDaemon(mesin); return false;")
+                var restart = Potong(prog, "public static void RestartAsAdmin", "\n        }\n");
+                Ok("RestartAsAdmin menaikkan daemon, bukan UI",
+                   restart.Contains("NaikkanDaemon(mesin)") && !prog.Contains("Verb = \"runas\"")
                    && Potong(prog, "static async void NaikkanDaemon", "\n        }\n").Contains("MulaiUlangAdminAsync()"));
             }
 
@@ -652,7 +692,7 @@ namespace Phoron.Tests
                 klien.Sambung();
                 e = new Engine(klien);
 
-                Ok("Engine jarak tahu dirinya jarak", e.ModeJarak && e.Services is LayananJarak && e.Node is NodeJarak);
+                Ok("Engine memakai cerminan layanan dan Node milik daemon", e.Services is LayananJarak && e.Node is NodeJarak);
                 Ok("Keadaan awal diambil dari daemon",
                    e.Services.WebState == ServiceState.Jalan && e.Services.DbState == ServiceState.Berhenti,
                    e.Services.WebState + "/" + e.Services.DbState);
@@ -936,10 +976,17 @@ namespace Phoron.Tests
                     finally { e2.Lepas(); }
                 }
 
-                // Mode lama tidak berubah.
-                var lama = new Engine();
-                Ok("Engine tanpa klien tetap memegang layanan sendiri",
-                   !lama.ModeJarak && lama.Services is ServiceManager && lama.Node is NodeRunner);
+                // Mode lama sudah tidak ada: Engine hanya bisa dibuat dengan
+                // klien daemon, dan pengendali layanan dalam-proses sudah dibuang.
+                Ok("Engine tanpa klien daemon tidak bisa dibuat",
+                   typeof(Engine).GetConstructor(Type.EmptyTypes) == null);
+                bool tolakNull = false;
+                try { new Engine(null); } catch (ArgumentNullException) { tolakNull = true; }
+                Ok("Engine(null) ditolak, bukan jatuh ke mode lama", tolakNull);
+                var core = typeof(Engine).Assembly;
+                Ok("Core tidak lagi membawa pengendali layanan dalam-proses",
+                   new[] { "ServiceManager", "NodeRunner", "ConfigWriter", "ProcessJob", "HstsPeriksa", "LogFile" }
+                       .All(n => core.GetType("Phoron.Core." + n) == null));
             }
             catch (Exception ex) { Ok("Engine jarak tanpa pengecualian", false, ex.ToString()); }
             finally

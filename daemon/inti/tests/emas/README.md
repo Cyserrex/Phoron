@@ -3,12 +3,15 @@
 Keluaran Core C# (`src/Phoron.Core`) yang dibekukan sebagai acuan uji setara
 Core Rust. Uji `daemon/inti/tests/setara*.rs` membandingkan keluaran Rust
 dengan berkas di sini, byte demi byte, tanpa menjalankan C#, juga di CI.
-Dengan begitu Core C# dan uji-ujinya boleh dihapus tanpa kehilangan acuan.
+Core C# dalam-proses dan uji setara C#-nya sudah dihapus (Phoron 1.43), jadi
+berkas di sini kini **BEKU**: tidak ada lagi yang bisa membuatnya ulang. Lihat
+"Memperbarui emas" di bawah sebelum mengubah apa pun.
 
 - Dibuat: 2026-11-30, dari Phoron 1.42.6 (commit `7eb187f`), oleh
   `buat_emas.ps1` di folder ini.
 - Asalnya: `Phoron.Tests.exe setara` / `setara-modul <nama>`
-  (`src/Phoron.Tests/UjiSetara*.cs`), dijalankan pada folder sementara.
+  (`src/Phoron.Tests/UjiSetara*.cs`), dijalankan pada folder sementara. Kode
+  itu masih bisa dibaca di riwayat git sebelum penghapusan Core C#.
 
 ## Isi
 
@@ -91,27 +94,40 @@ disamakan).
 - **Jalur Apache mesin ini** (`hosts/masuk/apache.txt`): dibuang; Rust mencari
   sendiri Apache yang membawa openssl.exe.
 
-## Membuat ulang
+## Membuat ulang: tidak bisa lagi
 
-Hanya selama `src/Phoron.Core` dan `src/Phoron.Tests` masih ada (butuh
-.NET SDK, tidak butuh cargo):
+Emas dibuat oleh `buat_emas.ps1`, yang menjalankan mode `setara` /
+`setara-modul` milik `Phoron.Tests.exe` di atas Core C#. Keduanya sudah
+dihapus, jadi skrip itu (dan `daemon\uji_setara.ps1`,
+`daemon\uji_setara_modul.ps1` yang dulu memanggilnya) kini langsung menolak
+dengan penjelasan. Isi `buat_emas.ps1` sengaja disimpan sebagai catatan cara
+emas dibuat: pasangan penanda (`Pasangan-Penanda`), format `.rle`, dan cara
+kerangka dipotret (`Pasang-Kerangka`) dirujuk dari `tests/bantu/mod.rs`.
 
-```
-powershell -ExecutionPolicy Bypass -File daemon\inti\tests\emas\buat_emas.ps1
-powershell -ExecutionPolicy Bypass -File daemon\inti\tests\emas\buat_emas.ps1 -Bagian config,hosts
-powershell -ExecutionPolicy Bypass -File daemon\inti\tests\emas\buat_emas.ps1 -KerangkaBaru
-```
+Jangan mencoba membangkitkan emas dari keluaran Rust: uji setara jadi
+membandingkan Rust dengan dirinya sendiri dan tidak lagi menjaga apa pun.
 
-`daemon\uji_setara.ps1` dan `daemon\uji_setara_modul.ps1 <nama>` memanggil
-skrip yang sama untuk satu bagian, lalu menjalankan uji Rust-nya bila cargo
-ada. `-KerangkaBaru` memotret ulang folder bin mesin ini (hanya dibaca) dan
-ikut membuat ulang `setara/` dan `config/`. Skrip menolak menyimpan bila jalur
-sandbox atau nama pengguna lolos ke berkas emas.
+## Memperbarui emas
 
-Hasilnya deterministik kecuali blob DPAPI di `setara/*/setelan-a/` dan
-sertifikat di `hosts/csharp/ssl-akar/` (kunci acak tiap pembuatan). Periksa
-`git diff` sebelum commit: perbedaan lain berarti perilaku C# berubah.
+Emas hanya boleh berubah karena **perubahan perilaku Rust yang disengaja**
+(mis. baris baru di `httpd.conf`, format peringatan baru). Caranya:
 
-Sesudah Core C# dihapus, emas ini tidak bisa dibuat ulang lagi. Perubahan
-perilaku Rust yang disengaja harus disertai penyuntingan berkas emas yang
-bersangkutan secara manual, dengan alasan di pesan commit.
+1. Ubah kode Rust, jalankan uji setara yang bersangkutan
+   (`cargo test --test setara_config`, dst.). Pesan gagalnya menyebut kasus
+   dan berkas yang berbeda.
+2. Sunting berkas emas yang bersangkutan **dengan tangan**, hanya bagian yang
+   memang harus berubah. Jalur ditulis dengan penanda (`{AKAR}`, `{AKAR/}`,
+   ...), bukan jalur mesinmu. Pertahankan akhir baris dan pengodean berkas
+   (CRLF/LF, BOM, ANSI): `.gitattributes` di sini mematikan konversi justru
+   karena itu bagian dari yang diuji. Berkas `.rle` diubah lewat format
+   `rle1` di atas.
+3. Ulangi uji sampai lulus, lalu tinjau `git diff -- daemon/inti/tests/emas`
+   baris demi baris: tiap perbedaan harus bisa dijelaskan oleh perubahan di
+   langkah 1. Perbedaan yang tidak terduga berarti regresi, bukan emas usang.
+4. Tulis alasannya di pesan commit, dan bila menyangkut berkas milik pengguna
+   (`phoron.ini`, `profiles\*.ini`, `apps.ini`), pastikan berkas lama tetap
+   terbaca.
+
+Kasus baru (profil, situs, paket) sebaiknya diuji di uji Rust biasa, bukan
+dengan menambah emas: emas adalah bukti kesetaraan dengan C#, dan kasus yang
+tidak pernah dijalankan C# tidak membuktikan apa-apa.

@@ -1,29 +1,29 @@
-# Membuat ulang berkas emas uji setara satu fitur dari Core C#, lalu - bila
-# cargo ada - menjalankan uji Rust-nya.
+# USANG sejak Phoron 1.43 - skrip ini hanya menolak dan menjelaskan.
 #
-#   C#   : src\Phoron.Tests\UjiSetara<Nama>.cs, kelas UjiSetara_<nama>
-#   emas : daemon\inti\tests\emas\<nama>\
-#   Rust : daemon\inti\tests\setara_<nama>.rs
+# Dulu skrip ini membuat ulang berkas emas uji setara satu fitur (config,
+# hosts, proses) dari Core C# (src\Phoron.Tests\UjiSetara<Nama>.cs), lalu
+# menjalankan uji Rust-nya (daemon\inti\tests\setara_<nama>.rs). Core C#
+# dalam-proses dan mode `setara-modul` Phoron.Tests sudah dihapus, jadi emas
+# di daemon\inti\tests\emas BEKU dan tidak bisa dibuat ulang.
 #
-# Sejak emas dibekukan (lihat daemon\inti\tests\emas\README.md) uji Rust
-# TIDAK lagi butuh skrip ini: ia membandingkan Core Rust dengan berkas emas di
-# repo, juga di CI. Skrip ini hanya untuk memperbarui emas selama
-# src\Phoron.Core dan src\Phoron.Tests masih ada; sesudah keduanya dihapus,
-# skrip ini usang.
+# Berkas ini sengaja tidak dihapus: kebiasaan lama dan dokumen versi
+# sebelumnya menunjuk ke sini, dan penolakan yang menjelaskan lebih berguna
+# daripada "berkas tidak ditemukan". Argumennya (nama fitur, -KerangkaBaru) diabaikan;
+# tanpa blok param supaya pemanggilan lama tidak tertahan di prompt
+# parameter wajib sebelum pesan ini sempat tampil.
 #
-# Pakai:  powershell -ExecutionPolicy Bypass -File daemon\uji_setara_modul.ps1 config
-param(
-    [Parameter(Mandatory = $true)][ValidateSet('config', 'hosts', 'proses')][string]$Nama,
-    [switch]$KerangkaBaru
-)
-$ErrorActionPreference = 'Stop'
-$buat = Join-Path $PSScriptRoot 'inti\tests\emas\buat_emas.ps1'
-& $buat -Bagian $Nama -KerangkaBaru:$KerangkaBaru
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Write-Host "cargo tidak ada - emas diperbarui, uji Rust tidak dijalankan."
-    exit 0
-}
-Push-Location $PSScriptRoot
-try { cargo test --test "setara_$Nama" '--' --nocapture; $kode = $LASTEXITCODE }
-finally { Pop-Location }
-exit $kode
+# Pengganti:
+#   cd daemon; cargo test --test setara_config   (atau setara_hosts, setara_proses)
+# Mengubah emas dengan sengaja: daemon\inti\tests\emas\README.md,
+# bagian "Memperbarui emas".
+Write-Host @"
+uji_setara_modul.ps1 sudah usang: Core C# yang dulu membuat berkas emas sudah
+dihapus (Phoron 1.43), jadi emas di daemon\inti\tests\emas tidak bisa dibuat
+ulang lagi.
+
+- Menjalankan uji setara satu fitur: cd daemon; cargo test --test setara_<nama>
+  (setara_config, setara_hosts, setara_proses; juga di CI).
+- Perilaku Rust sengaja diubah: sunting berkas emas dengan tangan dan tinjau
+  diff-nya - lihat daemon\inti\tests\emas\README.md, "Memperbarui emas".
+"@
+exit 1

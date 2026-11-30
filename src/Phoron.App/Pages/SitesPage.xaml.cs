@@ -176,7 +176,7 @@ namespace Phoron.App.Pages
                                && string.Equals(dipakai.Path, _e.Php.Path, StringComparison.OrdinalIgnoreCase);
             b.KeteranganPhp = dipakai == null ? ""
                 : "PHP " + dipakai.Version + " - " + dipakai.Path + Environment.NewLine
-                  + "php.ini: " + Path.Combine(ConfigWriter.FolderPhpIni(dipakai,
+                  + "php.ini: " + Path.Combine(PhpLokal.FolderPhpIni(dipakai,
                         milikProfil && _e.Settings.PhpIniKeFolderPhp), "php.ini");
         }
 
@@ -411,9 +411,7 @@ namespace Phoron.App.Pages
             var warnings = _e.Apply();
             Isi();
             if (warnings.Any(w => w.Contains("Administrator")))
-            {
-                if (Program.RestartAsAdmin(Lang.T("Berkas hosts hanya bisa disunting dengan hak Administrator."))) return;
-            }
+                Program.RestartAsAdmin(Lang.T("Berkas hosts hanya bisa disunting dengan hak Administrator."));
             TampilkanInfo();
         }
 

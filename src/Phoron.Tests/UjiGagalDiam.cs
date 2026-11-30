@@ -14,8 +14,8 @@ namespace Phoron.Tests
         /// - Halaman yang berlangganan di konstruktor bocor bila tidak pernah
         ///   Loaded (jendela dibuat ulang dari baki ke tab lain).
         /// - Sandi DB tersandi tertimpa kosong setelah satu kali DPAPI gagal.
-        /// - Init MySQL yang terputus dianggap berhasil karena mysql\ sudah ada.
-        /// - mysqld --console mengabaikan log-error, jadi mysql-error.log kosong.
+        ///
+        /// (Init MySQL dan mysql-error.log kini urusan daemon; ujinya di daemon/.)
         /// </summary>
         static void UjiGagalDiam(string sandbox)
         {
@@ -50,36 +50,6 @@ namespace Phoron.Tests
                Rahasia.TutupUntukSimpan("", tersandi, "rahasia") == "");
             Ok("Belum pernah ada sandi tetap kosong",
                Rahasia.TutupUntukSimpan("", "", "") == "");
-
-            // ------------------------------------------- Init MySQL
-            var data = Path.Combine(sandbox, "init-mysql");
-            Directory.CreateDirectory(Path.Combine(data, "mysql"));
-            var habis = new Shell.RunResult { ExitCode = -1, TimedOut = true };
-            Ok("Init yang melewati batas waktu gagal walau mysql\\ ada",
-               !ServiceManager.InitBerhasil(habis, data));
-            Ok("Init dibatalkan gagal",
-               !ServiceManager.InitBerhasil(new Shell.RunResult { Dibatalkan = true }, data));
-            Ok("Kode keluar bukan 0 tanpa tabel sistem gagal",
-               !ServiceManager.InitBerhasil(new Shell.RunResult { ExitCode = 1 }, data));
-            Ok("Kode keluar 0 berhasil",
-               ServiceManager.InitBerhasil(new Shell.RunResult { ExitCode = 0 }, data));
-
-            File.WriteAllText(Path.Combine(data, "mysql.ibd"), "");
-            Ok("Kode keluar bukan 0 dimaafkan bila tabel sistem MySQL 8 ada",
-               ServiceManager.InitBerhasil(new Shell.RunResult { ExitCode = 1 }, data));
-            File.Delete(Path.Combine(data, "mysql.ibd"));
-            File.WriteAllText(Path.Combine(data, "mysql", "global_priv.MAD"), "");
-            Ok("Tabel sistem MariaDB 10.4+ dikenali", ServiceManager.TabelSistemAda(data));
-            File.Delete(Path.Combine(data, "mysql", "global_priv.MAD"));
-            File.WriteAllText(Path.Combine(data, "mysql", "user.frm"), "");
-            Ok("Tabel sistem MySQL 5.x dikenali", ServiceManager.TabelSistemAda(data));
-
-            // ------------------------------------------- mysql-error.log
-            var sm = BacaSumber("Phoron.Core", "ServiceManager.cs");
-            if (sm != null)
-                Ok("Keluaran mysqld disalin ke mysql-error.log",
-                   Regex.IsMatch(sm, @"Spawn\(mysqld,[^;]*MysqlErrorLog\);"),
-                   "--console mengabaikan log-error; tanpa salinan berkasnya tidak pernah ada");
         }
     }
 }

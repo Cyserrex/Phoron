@@ -4,8 +4,8 @@
 //! Acuannya berkas emas di `tests/emas/proses`: keluaran Core C# yang
 //! dibekukan (lihat `tests/emas/README.md`; log berukuran megabita disimpan
 //! ringkas sebagai `.rle`), sehingga uji ini berjalan tanpa C#, juga di CI.
-//! Membuat ulang emasnya: `daemon\uji_setara_modul.ps1 proses` (selama Core
-//! C# masih ada).
+//! Emasnya BEKU sejak Core C# dihapus (1.43); mengubahnya dengan sengaja:
+//! `tests/emas/README.md`, "Memperbarui emas".
 
 mod bantu;
 

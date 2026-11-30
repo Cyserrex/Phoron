@@ -11,9 +11,11 @@ namespace Phoron.Tests
     ///
     /// Yang diuji di sini adalah bagian yang TIDAK butuh server menyala: memecah
     /// SQL, membaca keluaran --batch, mengutip nama, dan menyandi sandi. Bagian
-    /// yang butuh server sungguhan ada di LiveTest - dan memang harus di sana,
-    /// sebab satu-satunya cara membuktikan bentuk keluaran adalah menanyakannya
-    /// ke MySQL, bukan mengulang keyakinan sendiri dalam bentuk uji.
+    /// yang butuh server sungguhan ada di uji nyata daemon
+    /// (daemon/inti/src/services/uji.rs: mysqld menyala, mysql.exe ditanya) -
+    /// dan memang harus di sana, sebab satu-satunya cara membuktikan bentuk
+    /// keluaran adalah menanyakannya ke MySQL, bukan mengulang keyakinan sendiri
+    /// dalam bentuk uji.
     /// </summary>
     public static partial class Program
     {
@@ -253,9 +255,9 @@ namespace Phoron.Tests
         ///
         /// YANG DIPERIKSA DI SINI CUMA KABELNYA, bukan perilakunya - harness ini
         /// tidak merujuk WPF dan sebaiknya tetap begitu. Perilakunya dibuktikan
-        /// terpisah dengan menyalakan peristiwa ServiceManager yang sungguhan,
-        /// dan pemeriksaan itu sudah ditunjukkan bisa gagal saat langganannya
-        /// dicabut. Penjaga ini menangkap satu hal yang tetap berharga: kabelnya
+        /// terpisah dengan menyalakan peristiwa pengendali layanan yang sungguhan
+        /// (ServiceManager, sebelum 1.43), dan pemeriksaan itu sudah ditunjukkan
+        /// bisa gagal saat langganannya dicabut. Penjaga ini menangkap satu hal yang tetap berharga: kabelnya
         /// terhapus tanpa ada yang sadar.
         /// </summary>
         static void UjiLanggananHalamanBasisData()
@@ -532,10 +534,12 @@ namespace Phoron.Tests
             var dir = Path.Combine(sandbox, "db-sambung");
             Directory.CreateDirectory(dir);
             var dulu = Paths.Root;
+            EngineUji u = null;
             try
             {
                 Paths.Root = dir;
-                var e = new Engine();
+                u = new EngineUji();
+                var e = u.E;
 
                 Ok("Tanpa profil aktif tidak ada sambungan", MySqlKlien.Untuk(e) == null);
                 Ok("Engine null tidak meledak", MySqlKlien.Untuk(null) == null);
@@ -556,6 +560,7 @@ namespace Phoron.Tests
             }
             finally
             {
+                if (u != null) u.Dispose();
                 Paths.Root = dulu;
                 try { Directory.Delete(dir, true); } catch { }
             }

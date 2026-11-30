@@ -179,7 +179,7 @@
 
             <!-- Proyek Node: aksi yang paling sering dilakukan di Phoron. Kartu
                  dirakit dari kode (IsiNode); keluarannya dibaca dari
-                 NodeRunner.Riwayat, jadi tetap ada walau halaman ini baru dibuka. -->
+                 Engine.Node.Riwayat, jadi tetap ada walau halaman ini baru dibuka. -->
             <Grid Margin="0,6,0,8">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
                     <TextBlock Text="{loc:T 'Proyek Node'}" FontSize="18" FontWeight="SemiBold"/>

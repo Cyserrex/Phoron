@@ -5,7 +5,11 @@ using System.Linq;
 namespace Phoron.Core
 {
     /// <summary>
-    /// Mendaftarkan nama situs ke berkas hosts SEKALI SAJA, lalu dilupakan.
+    /// Nama situs yang perlu ada di berkas hosts, dan mana yang belum. Yang
+    /// MENULISNYA phorond (--sinkron-hosts, atau daftarkan_hosts lewat pipe);
+    /// UI hanya memutuskan perlu tidaknya meminta Administrator.
+    ///
+    /// Nama situs cukup didaftarkan SEKALI SAJA, lalu dilupakan.
     ///
     /// Alasannya: autostart Phoron lewat kunci Run milik Windows selalu jalan
     /// tanpa hak Administrator - Windows sengaja begitu, kalau tidak setiap boot
@@ -50,18 +54,6 @@ namespace Phoron.Core
         {
             var ada = HostsFile.AllNames();
             return SemuaNamaSitus().Where(n => !ada.Contains(n)).ToList();
-        }
-
-        /// <summary>
-        /// Tulis blok Phoron berisi seluruh nama situs. Harus dipanggil dari proses
-        /// yang sudah berhak Administrator; kalau tidak, melempar
-        /// UnauthorizedAccessException dari HostsFile.
-        /// </summary>
-        public static List<string> DaftarkanSemua()
-        {
-            var nama = SemuaNamaSitus();
-            HostsFile.Sync(nama);
-            return nama;
         }
     }
 }

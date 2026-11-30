@@ -1,23 +1,25 @@
-# Membuat ulang berkas emas uji setara bagian "setara" (profil, setelan,
-# pindai bin, situs, apps.ini) dari Core C#, lalu - bila cargo ada - menjalankan
-# uji Rust-nya.
+# USANG sejak Phoron 1.43 - skrip ini hanya menolak dan menjelaskan.
 #
-# Sejak emas dibekukan (lihat daemon\inti\tests\emas\README.md) uji Rust
-# daemon\inti\tests\setara.rs TIDAK lagi butuh skrip ini: ia membandingkan
-# Core Rust dengan berkas emas di repo, juga di CI. Skrip ini hanya untuk
-# memperbarui emas selama src\Phoron.Core dan src\Phoron.Tests masih ada;
-# sesudah keduanya dihapus, skrip ini usang.
+# Dulu skrip ini membuat ulang berkas emas bagian "setara" (profil, setelan,
+# pindai bin, situs, apps.ini) dari Core C#, lalu menjalankan uji Rust-nya.
+# Core C# dalam-proses dan mode `setara` Phoron.Tests sudah dihapus, jadi emas
+# di daemon\inti\tests\emas BEKU dan tidak bisa dibuat ulang.
 #
-# Pakai:  powershell -ExecutionPolicy Bypass -File daemon\uji_setara.ps1
-param([switch]$KerangkaBaru)
-$ErrorActionPreference = 'Stop'
-$buat = Join-Path $PSScriptRoot 'inti\tests\emas\buat_emas.ps1'
-& $buat -Bagian setara -KerangkaBaru:$KerangkaBaru
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    Write-Host "cargo tidak ada - emas diperbarui, uji Rust tidak dijalankan."
-    exit 0
-}
-Push-Location $PSScriptRoot
-try { cargo test --test setara '--' --nocapture; $kode = $LASTEXITCODE }
-finally { Pop-Location }
-exit $kode
+# Berkas ini sengaja tidak dihapus: kebiasaan lama dan dokumen versi
+# sebelumnya menunjuk ke sini, dan penolakan yang menjelaskan lebih berguna
+# daripada "berkas tidak ditemukan".
+#
+# Pengganti:
+#   cd daemon; cargo test --test setara      (juga jalan di CI)
+# Mengubah emas dengan sengaja: daemon\inti\tests\emas\README.md,
+# bagian "Memperbarui emas".
+Write-Host @"
+uji_setara.ps1 sudah usang: Core C# yang dulu membuat berkas emas sudah
+dihapus (Phoron 1.43), jadi emas di daemon\inti\tests\emas tidak bisa dibuat
+ulang lagi.
+
+- Menjalankan uji setara: cd daemon; cargo test --test setara (juga di CI).
+- Perilaku Rust sengaja diubah: sunting berkas emas dengan tangan dan tinjau
+  diff-nya - lihat daemon\inti\tests\emas\README.md, "Memperbarui emas".
+"@
+exit 1

@@ -4,7 +4,8 @@
 //! dibekukan (lihat `tests/emas/README.md`), sehingga uji ini berjalan tanpa
 //! C#, juga di CI. Pindai bin memakai kerangka folder bin
 //! (`tests/emas/kerangka`), bukan folder bin mesin yang menjalankan uji.
-//! Membuat ulang emasnya: `daemon\uji_setara.ps1` (selama Core C# masih ada).
+//! Emasnya BEKU sejak Core C# dihapus (1.43); mengubahnya dengan sengaja:
+//! `tests/emas/README.md`, "Memperbarui emas".
 //!
 //! Satu fungsi uji, bukan banyak: akar Phoron adalah keadaan global proses,
 //! dan uji Rust berjalan paralel.

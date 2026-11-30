@@ -1,12 +1,19 @@
 # Membuat ulang berkas emas uji setara (daemon\inti\tests\emas) dari Core C#.
 #
+# USANG sejak Phoron 1.43: Core C# dalam-proses dan mode `setara` /
+# `setara-modul` Phoron.Tests sudah dihapus, jadi skrip ini langsung menolak
+# (lihat penjaga di bawah blok param) dan emas BEKU. Isinya sengaja disimpan
+# sebagai catatan cara emas dibuat: tests\bantu\mod.rs merujuk
+# Pasangan-Penanda, format .rle, dan Pasang-Kerangka di sini, dan siapa pun
+# yang menyunting emas dengan tangan perlu tahu aturan yang dulu dipakai.
+# Memperbarui emas: README.md di folder ini, bagian "Memperbarui emas".
+#
 # Berkas emas adalah keluaran Core C# yang dibekukan. Uji Rust
 # daemon\inti\tests\setara*.rs membandingkan keluaran Core Rust dengan berkas
 # ini byte demi byte, sehingga tetap berjalan (juga di CI) sesudah Core C#
-# dihapus. Skrip ini hanya bisa dipakai selama src\Phoron.Core dan
-# src\Phoron.Tests masih ada. Lihat README.md di folder ini.
+# dihapus.
 #
-# Pakai:
+# Pemakaian dulu (selama src\Phoron.Core masih berisi ConfigWriter dkk.):
 #   powershell -ExecutionPolicy Bypass -File daemon\inti\tests\emas\buat_emas.ps1
 #   powershell -ExecutionPolicy Bypass -File daemon\inti\tests\emas\buat_emas.ps1 -Bagian config,hosts
 #   ... -KerangkaBaru   memotret ulang kerangka paket dari folder bin di mesin ini
@@ -22,6 +29,24 @@ param(
 $ErrorActionPreference = 'Stop'
 $emas = $PSScriptRoot
 $repo = (Resolve-Path (Join-Path $emas '..\..\..\..')).Path
+
+# Penjaga: tanpa UjiSetara.cs harness tidak punya mode `setara`, dan
+# meneruskan hanya akan berakhir dengan galat refleksi yang membingungkan -
+# atau lebih buruk, emas tertimpa keluaran yang bukan dari C#. Menolak di
+# sini juga melindungi emas yang BEKU dari pemanggilan tak sengaja.
+if (-not (Test-Path (Join-Path $repo 'src\Phoron.Tests\UjiSetara.cs'))) {
+    Write-Host @"
+buat_emas.ps1 sudah usang: Core C# dalam-proses dan mode setara Phoron.Tests
+sudah dihapus (Phoron 1.43), jadi berkas emas tidak bisa dibuat ulang lagi.
+
+- Menjalankan uji setara: cd daemon; cargo test --test setara (dan
+  setara_config, setara_hosts, setara_proses; juga di CI).
+- Perilaku Rust sengaja diubah: sunting berkas emas dengan tangan dan tinjau
+  diff-nya - lihat README.md di folder ini, "Memperbarui emas".
+"@
+    exit 1
+}
+
 $binUji = Join-Path $repo 'src\Phoron.Tests\bin\Debug\net48'
 $exe = Join-Path $binUji 'Phoron.Tests.exe'
 $kerangka = Join-Path $emas 'kerangka'

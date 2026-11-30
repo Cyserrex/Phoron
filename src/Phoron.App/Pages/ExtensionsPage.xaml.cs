@@ -57,7 +57,7 @@ namespace Phoron.App.Pages
 
             var aktif = new HashSet<string>(p.PhpExtensions, StringComparer.OrdinalIgnoreCase);
             _kotak.Clear();
-            foreach (var ext in ConfigWriter.AvailableExtensions(php))
+            foreach (var ext in PhpLokal.AvailableExtensions(php))
             {
                 var cb = new CheckBox
                 {
@@ -106,7 +106,7 @@ namespace Phoron.App.Pages
             {
                 var res = Shell.Run(Path.Combine(php.Path, "php.exe"),
                     "-r \"echo ini_get('" + key + "') ? 1 : 0;\"", php.Path, 15000,
-                    ServiceManager.EnvFor(php, ConfigWriter.FolderPhpIni(php, _e.Settings.PhpIniKeFolderPhp)));
+                    PhpLokal.EnvFor(php, PhpLokal.FolderPhpIni(php, _e.Settings.PhpIniKeFolderPhp)));
                 return res.StdOut.Trim() == "1";
             }
             catch { return false; }
@@ -131,7 +131,7 @@ namespace Phoron.App.Pages
         {
             var php = _e.Php;
             if (php == null) { AppState.Warn(Lang.T("Profil belum menunjuk PHP.")); return; }
-            var dasar = ConfigWriter.EkstensiDariPhpIniDasar(php);
+            var dasar = PhpLokal.EkstensiDariPhpIniDasar(php);
             if (dasar.Count == 0)
             {
                 AppState.Info(Lang.T("php.ini asli di {0} tidak mengaktifkan ekstensi apa pun.", php.Id));
@@ -303,7 +303,7 @@ namespace Phoron.App.Pages
             if (php == null) { AppState.Warn(Lang.T("Profil belum menunjuk PHP.")); return; }
             Simpan();
             var res = Shell.Run(Path.Combine(php.Path, "php.exe"), "-m", php.Path, 30000,
-                                ServiceManager.EnvFor(php, ConfigWriter.FolderPhpIni(php, _e.Settings.PhpIniKeFolderPhp)));
+                                PhpLokal.EnvFor(php, PhpLokal.FolderPhpIni(php, _e.Settings.PhpIniKeFolderPhp)));
             AppState.Info(res.All + Petunjuk(res.All), Lang.T("Modul yang benar-benar dimuat"));
         }
     }

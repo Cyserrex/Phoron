@@ -16,7 +16,9 @@ namespace Phoron.Tests
         /// C:\xampp DAN D:\xampp dengan versi yang BERBEDA. Dulu hanya nama folder
         /// yang disimpan, jadi memilih PHP 5.6.38 x86 dari C:\xampp diam-diam
         /// menjalankan 5.6.40 dari D:\xampp - dan kedua MariaDB XAMPP berbagi
-        /// satu folder data.
+        /// satu folder data. Folder data MySQL kini diputuskan daemon (diuji di
+        /// daemon/); yang dijaga di sini adalah kunci paket, folder php.ini yang
+        /// dibaca UI, dan pilihan paket di Engine.
         /// </summary>
         static void UjiPaketKembar()
         {
@@ -49,77 +51,27 @@ namespace Phoron.Tests
                new[] { a1.Kunci, a2.Kunci, a3.Kunci }.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3,
                a1.Kunci + " / " + a2.Kunci + " / " + a3.Kunci);
 
-            // --- Folder php.ini tidak lagi dipakai bersama.
+            // --- Folder php.ini tidak lagi dipakai bersama. UI harus menunjuk
+            //     folder yang sama dengan yang ditulis daemon.
             Ok("php.ini kembar di folder berbeda",
-               ConfigWriter.FolderPhpIni(d, false) != ConfigWriter.FolderPhpIni(c, false),
-               ConfigWriter.FolderPhpIni(d, false));
+               PhpLokal.FolderPhpIni(d, false) != PhpLokal.FolderPhpIni(c, false),
+               PhpLokal.FolderPhpIni(d, false));
             Ok("php.ini paket yang selama ini dipakai tidak berpindah",
-               ConfigWriter.FolderPhpIni(d, false) == Path.Combine(Paths.Etc, "php", "php"), "");
+               PhpLokal.FolderPhpIni(d, false) == Path.Combine(Paths.Etc, "php", "php"), "");
 
-            UjiFolderDataKembar();
-            UjiFindKembar();
-        }
-
-        /// <summary>
-        /// Folder data MySQL tidak pernah dipakai bersama - termasuk folder lama
-        /// yang sudah terlanjur ada, dan saat urutan folder bin berubah.
-        /// </summary>
-        static void UjiFolderDataKembar()
-        {
-            Bagian("Folder data MySQL untuk paket kembar");
-
-            Func<string, string, BinPackage> buat = (root, versi) => new BinPackage
-            {
-                Kind = BinKind.MySql, Id = "mysql", Path = Path.Combine(root, "mysql"),
-                SourceRoot = root, Version = versi,
-            };
-            var dLama = Path.Combine(Paths.Data, "mysql");
-            try { if (Directory.Exists(dLama)) Directory.Delete(dLama, true); } catch { }
-
-            var d = buat(@"D:\xampp", "10.1.38");
-            var c = buat(@"C:\xampp", "10.1.36");
-            BinScanner.TandaiKembar(new List<BinPackage> { d, c });
-
-            Ok("Dua MariaDB kembar mendapat folder data berbeda",
-               ConfigWriter.MySqlDataDir(d) != ConfigWriter.MySqlDataDir(c),
-               ConfigWriter.MySqlDataDir(d) + " / " + ConfigWriter.MySqlDataDir(c));
-
-            // Folder lama sudah ada, tanpa penanda - milik paket yang selama ini
-            // dipakai (yang pertama), persis seperti keadaan di mesin pengembang.
-            Directory.CreateDirectory(dLama);
-            Ok("Folder lama tanpa penanda tetap milik paket yang dulu memakainya",
-               ConfigWriter.MySqlDataDir(d) == dLama, ConfigWriter.MySqlDataDir(d));
-            Ok("... dan TIDAK dipakai kembarannya", ConfigWriter.MySqlDataDir(c) != dLama, ConfigWriter.MySqlDataDir(c));
-
-            ConfigWriter.CatatPemilikData(dLama, d);
-            Ok("Pemilik folder data tercatat", ConfigWriter.PemilikData(dLama) == d.Path, ConfigWriter.PemilikData(dLama));
-            ConfigWriter.CatatPemilikData(dLama, c);
-            Ok("Catatan pemilik tidak ditimpa paket lain", ConfigWriter.PemilikData(dLama) == d.Path, ConfigWriter.PemilikData(dLama));
-
-            // Urutan folder bin berubah: kini C:\xampp yang "pertama" dan kuncinya
-            // "mysql". Folder lama tercatat milik D:\xampp - C:\xampp TIDAK boleh
-            // mengambilnya, dan D:\xampp tetap menemukannya.
-            var d2 = buat(@"D:\xampp", "10.1.38");
-            var c2 = buat(@"C:\xampp", "10.1.36");
-            BinScanner.TandaiKembar(new List<BinPackage> { c2, d2 });
-            Ok("Urutan bin berubah: pemilik tetap menemukan folder datanya",
-               ConfigWriter.MySqlDataDir(d2) == dLama, ConfigWriter.MySqlDataDir(d2));
-            Ok("Urutan bin berubah: kembarannya tidak mengambil folder yang bukan miliknya",
-               ConfigWriter.MySqlDataDir(c2) != dLama, ConfigWriter.MySqlDataDir(c2));
-
-            try { Directory.Delete(dLama, true); } catch { }
+            using (var mesin = new EngineUji())
+                UjiFindKembar(mesin.E);
         }
 
         /// <summary>
         /// Find dan penyimpanan pada kembaran SUNGGUHAN di mesin ini - XAMPP C:
         /// dan D:, bin Phoron dan bin Laragon. Dilewati bila tidak ada.
         /// </summary>
-        static void UjiFindKembar()
+        static void UjiFindKembar(Engine e)
         {
             Bagian("Memilih salah satu dari paket kembar");
 
             var roots = new List<string>(Settings.DefaultBinRoots()) { @"C:\laragon\bin", @"C:\xampp", @"D:\xampp" };
-            var e = new Engine();
             e.Settings.BinRoots = roots.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             e.Reload();
 

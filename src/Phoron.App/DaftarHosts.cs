@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Reflection;
 using System.Windows;
 using Phoron.Core;
 using Phoron.Core.Jarak;
@@ -10,8 +9,8 @@ using Phoron.Core.Jarak;
 namespace Phoron.App
 {
     /// <summary>
-    /// Menjalankan phorond.exe --sinkron-hosts (mode lama: Phoron.exe) berhak
-    /// Administrator, menunggu selesai, lalu melaporkan hasilnya.
+    /// Menjalankan phorond.exe --sinkron-hosts berhak Administrator, menunggu
+    /// selesai, lalu melaporkan hasilnya.
     ///
     /// Yang naik hak akses cuma proses pembantu berumur sepersekian detik, BUKAN
     /// seluruh aplikasi. Jadi Apache dan MySQL yang sedang jalan tidak perlu
@@ -57,7 +56,7 @@ namespace Phoron.App
             // Daemon yang sudah ber-Administrator menulisnya sendiri: tanpa UAC
             // kedua, dan tanpa proses lain yang ikut menulis hosts.
             var mesin = AppState.Engine;
-            if (mesin != null && mesin.ModeJarak && mesin.AdminDaemon)
+            if (mesin != null && mesin.AdminDaemon)
             {
                 var h = mesin.DaftarkanHostsJarak();
                 if (h.Ok) LaporSelesai(nama.Count);
@@ -68,17 +67,13 @@ namespace Phoron.App
             int kode;
             try
             {
-                // Mode daemon: pembantunya phorond.exe --sinkron-hosts, padanan
-                // Rust yang menulis blok hosts yang sama - satu penulis hosts,
-                // dan tidak bergantung pada HostsTool C# yang akan dipensiunkan.
-                // Akarnya ikut dikirim: pembantu tidak lewat pipe, jadi tidak
-                // tahu akar mana yang dipakai daemon.
-                bool daemon = mesin != null && mesin.ModeJarak;
-                var psi = new ProcessStartInfo(daemon ? ModeDaemon.JalurDaemon : Assembly.GetEntryAssembly().Location)
+                // Pembantunya phorond.exe --sinkron-hosts, yang menulis blok
+                // hosts yang sama dengan daemon - satu penulis hosts. Akarnya
+                // ikut dikirim: pembantu tidak lewat pipe, jadi tidak tahu akar
+                // mana yang dipakai daemon.
+                var psi = new ProcessStartInfo(ModeDaemon.JalurDaemon)
                 {
-                    Arguments = daemon
-                        ? Program.ArgumenSinkronHosts + " \"" + Paths.Root.TrimEnd('\\') + "\""
-                        : Program.ArgumenSinkronHosts,
+                    Arguments = Program.ArgumenSinkronHosts + " \"" + Paths.Root.TrimEnd('\\') + "\"",
                     UseShellExecute = true,
                     Verb = "runas",
                 };

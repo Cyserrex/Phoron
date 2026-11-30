@@ -4,9 +4,9 @@ using System.Collections.Generic;
 namespace Phoron.Core
 {
     /// <summary>
-    /// Bagian pengendali layanan yang dipakai UI. ServiceManager (layanan di
-    /// proses ini) dan Jarak.LayananJarak (layanan di phorond) sama-sama
-    /// memenuhinya, jadi halaman tidak perlu tahu di mana Apache berjalan.
+    /// Bagian pengendali layanan yang dipakai UI, dipenuhi Jarak.LayananJarak
+    /// (layanan di phorond). Halaman hanya mengenal antarmuka ini, tidak
+    /// perlu tahu bagaimana keadaannya sampai dari daemon.
     /// </summary>
     public interface ILayanan
     {

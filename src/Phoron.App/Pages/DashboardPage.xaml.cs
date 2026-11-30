@@ -176,7 +176,7 @@ namespace Phoron.App.Pages
 
         public void RefreshState()
         {
-            // Penjaga utas: dalam mode daemon kabar datang dari utas pembaca
+            // Penjaga utas: kabar daemon datang dari utas pembaca
             // pipe, dan satu jalur saja yang lupa pindah ke utas layar sudah
             // cukup membuat Phoron mati saat dibuka. Dipindahkan di sini, di
             // titik masuk, bukan di tiap pemanggil.
@@ -856,7 +856,7 @@ namespace Phoron.App.Pages
             var httpd = Path.Combine(apache.Path, "bin", "httpd.exe");
             var conf = Path.Combine(Paths.EtcApache, "httpd.conf");
             var res = Shell.Run(httpd, "-f \"" + conf + "\" -d \"" + apache.Path + "\" -t",
-                                apache.Path, 30000, ServiceManager.EnvFor(_e.Php, ConfigWriter.FolderPhpIni(_e.Php, _e.Settings.PhpIniKeFolderPhp)));
+                                apache.Path, 30000, PhpLokal.EnvFor(_e.Php, PhpLokal.FolderPhpIni(_e.Php, _e.Settings.PhpIniKeFolderPhp)));
             AppState.Info(string.IsNullOrWhiteSpace(res.All) ? Lang.T("Konfigurasi OK.") : res.All,
                           Lang.T(res.Ok ? "Konfigurasi OK" : "Konfigurasi bermasalah"));
         }
@@ -870,7 +870,7 @@ namespace Phoron.App.Pages
                 && !AppState.Ask(Lang.T("Sertifikat sudah ada dan CA-nya sudah tepercaya. Buat ulang sertifikat situs? CA yang sama dipakai lagi, jadi tidak perlu dipercayai ulang.")))
                 return;
 
-            // Lewat Engine: dalam mode daemon sertifikatnya dibuat daemon.
+            // Lewat Engine: sertifikatnya dibuat daemon.
             var h = _e.BuatSertifikat();
             if (!h.Ok) { AppState.Warn(h.Galat); return; }
             _e.Apply();

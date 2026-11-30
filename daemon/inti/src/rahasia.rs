@@ -167,4 +167,82 @@ mod uji {
         assert_eq!(tutup_untuk_simpan("abc", &lama, "abc"), lama);
         assert_eq!(tutup_untuk_simpan("", &lama, "abc"), "");
     }
+
+    /// Padanan "Sandi tetap selamat" di UjiGagalDiam C#.
+    #[test]
+    fn sandi_gagal_dibuka_tidak_tertimpa_kosong() {
+        // Sandi dari mesin/akun lain: buka() memberi "", jadi terbuka_saat_muat
+        // kosong. Menyimpan setelan lain tidak boleh menghapusnya - satu kali
+        // DPAPI gagal dulu menghapus sandi selamanya.
+        assert_eq!(tutup_untuk_simpan("", "dari-mesin-lain==", ""), "dari-mesin-lain==");
+        // Belum pernah ada sandi tetap kosong.
+        assert_eq!(tutup_untuk_simpan("", "", ""), "");
+        // Base64 sah tapi bukan milik kita: tetap kosong saat dibuka, tetap
+        // utuh saat disimpan ulang.
+        assert_eq!(buka("aGFsbyBkdW5pYQ=="), "");
+        assert_eq!(tutup_untuk_simpan("", "aGFsbyBkdW5pYQ==", ""), "aGFsbyBkdW5pYQ==");
+    }
+
+    #[test]
+    fn sandi_diganti_disandi_ulang() {
+        let lama = tutup("rahasia");
+        let baru = tutup_untuk_simpan("sandi-baru", &lama, "rahasia");
+        assert!(!baru.is_empty());
+        assert_ne!(baru, lama);
+        assert!(!baru.contains("sandi-baru"), "sandi tersimpan terbuka");
+        assert_eq!(buka(&baru), "sandi-baru");
+        // Sandi pertama kali diisi (belum ada bentuk tersandi lama).
+        let pertama = tutup_untuk_simpan("pertama", "", "");
+        assert_eq!(buka(&pertama), "pertama");
+        // Sandi dari mesin lain diganti pengguna: yang baru yang disimpan.
+        let ganti = tutup_untuk_simpan("baru-di-sini", "dari-mesin-lain==", "");
+        assert_eq!(buka(&ganti), "baru-di-sini");
+        // Aksara di luar ASCII selamat bolak-balik.
+        assert_eq!(buka(&tutup("sandi-\u{f1}-\u{65e5}\u{672c}-\u{1f512}")), "sandi-\u{f1}-\u{65e5}\u{672c}-\u{1f512}");
+    }
+
+    /// Lewat phoron.ini sungguhan (padanan UjiSetelanBasisData + bagian sandi
+    /// UjiGagalDiam): yang dikhawatirkan justru apa yang TERTULIS di cakram.
+    #[test]
+    fn sandi_di_phoron_ini_selamat() {
+        use crate::settings::Settings;
+        let (_g, d) = crate::paths::sandbox_uji("rahasia-ini");
+        let berkas = d.join("phoron.ini");
+        let sandi_di_berkas = || -> String {
+            let isi = std::fs::read_to_string(&berkas).unwrap();
+            isi.lines()
+                .find_map(|b| b.trim().strip_prefix("sandi=").map(|x| x.trim().to_string()))
+                .unwrap_or_default()
+        };
+
+        // Sandi tersandi milik mesin lain: dimuat kosong, disimpan utuh.
+        std::fs::write(&berkas, "[umum]\r\n[basisdata]\r\npengguna=root\r\nsandi=aGFsbyBkdW5pYQ==\r\n").unwrap();
+        let mut s = Settings::load();
+        assert_eq!(s.db_sandi, "");
+        s.tema = "gelap".into();
+        s.save().unwrap();
+        assert_eq!(sandi_di_berkas(), "aGFsbyBkdW5pYQ==", "sandi yang gagal dibuka tertimpa kosong");
+
+        // Diganti: tersandi, tidak terbaca di berkas, kembali utuh.
+        s.db_sandi = "sandi-rahasia-999".into();
+        s.save().unwrap();
+        let t = sandi_di_berkas();
+        assert!(!t.is_empty() && t != "aGFsbyBkdW5pYQ==");
+        assert!(!std::fs::read_to_string(&berkas).unwrap().contains("sandi-rahasia-999"));
+        assert_eq!(Settings::load().db_sandi, "sandi-rahasia-999");
+
+        // Tidak diubah: bentuk tersandinya dipakai lagi (berkas tidak berubah
+        // tanpa alasan walau DPAPI memberi teks berbeda tiap kali).
+        let mut s2 = Settings::load();
+        s2.tema = "terang".into();
+        s2.save().unwrap();
+        assert_eq!(sandi_di_berkas(), t);
+
+        // Sengaja dikosongkan: benar-benar kosong.
+        s2.db_sandi.clear();
+        s2.save().unwrap();
+        assert_eq!(sandi_di_berkas(), "");
+        assert_eq!(Settings::load().db_sandi, "");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

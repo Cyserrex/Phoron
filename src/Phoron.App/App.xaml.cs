@@ -58,10 +58,9 @@ namespace Phoron.App
         /// <summary>
         /// Galat di utas layar. Phoron TETAP JALAN secara baku.
         ///
-        /// Alasannya: Phoron memegang Apache dan MySQL yang sedang hidup, dan
-        /// ProcessJob mengikat keduanya pada proses ini - jadi mati karena satu
-        /// galat kecil di sebuah halaman berarti ikut mematikan tumpukan kerja
-        /// orang. Justru itulah yang sebisa mungkin dihindari.
+        /// Apache dan MySQL milik phorond, jadi UI yang mati tidak ikut
+        /// mematikannya - tapi jendela yang lenyap di tengah pekerjaan, tanpa
+        /// sempat menyimpan isian yang sedang diketik, tetap merugikan orang.
         /// </summary>
         static bool TanganiLayar(Exception ex)
         {
@@ -99,8 +98,8 @@ namespace Phoron.App
 
         /// <summary>
         /// Galat di utas lain. CLR tetap mengakhiri proses apa pun yang kita
-        /// lakukan, jadi yang bisa diperbuat hanya mencatat dan berusaha
-        /// menghentikan layanan dengan rapi.
+        /// lakukan, jadi yang bisa diperbuat hanya mencatat dan memberi tahu.
+        /// Layanan milik phorond dan tetap hidup.
         /// </summary>
         static void TanganiFatal(Exception ex)
         {
@@ -112,7 +111,6 @@ namespace Phoron.App
                           + Dua() + PesanLayar(ex)
                           + (jalur != null ? Dua() + Lang.T("Rincian: {0}", jalur) : ""),
                           MessageBoxButton.OK);
-                HentikanLayanan();
             }
             catch { }
             finally { Interlocked.Exchange(ref _didalam, 0); }
@@ -134,28 +132,16 @@ namespace Phoron.App
             return ++_sudahDimaafkan > MaafMaks;
         }
 
+        /// <summary>
+        /// Tutup UI saja. Layanan milik phorond, dan justru itulah intinya -
+        /// UI yang galat tidak ikut mematikan Apache dan MySQL.
+        /// </summary>
         static void TutupDenganRapi()
         {
-            HentikanLayanan();
             // Bukan Application.Shutdown(): yang rusak bisa jadi justru
             // dispatcher-nya, dan permintaan tutup yang sopan tidak akan pernah
             // sampai.
             try { Environment.Exit(3); } catch { }
-        }
-
-        static void HentikanLayanan()
-        {
-            try
-            {
-                var e = AppState.Engine;
-                if (e == null) return;
-                // Mode daemon: layanan milik phorond, dan justru itulah intinya -
-                // UI yang galat tidak ikut mematikan Apache dan MySQL.
-                if (e.ModeJarak) return;
-                try { e.Services.StopAll(); } catch { }
-                try { e.Node.StopAll(); } catch { }
-            }
-            catch { }
         }
 
         // ------------------------------------------------------------- Bantuan

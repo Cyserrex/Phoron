@@ -11,7 +11,7 @@ using Phoron.Core.Jarak;
 namespace Phoron.Core
 {
     /// <summary>
-    /// Engine dalam mode jarak: UI sebagai klien phorond.
+    /// Engine sebagai klien phorond - satu-satunya bentuknya sejak 1.43.
     ///
     /// Pembagiannya mengikuti protokol v2. UI tetap MEMBACA berkas sendiri
     /// (setelan, profil, paket, situs, apps.ini) karena isinya sama persis
@@ -26,9 +26,6 @@ namespace Phoron.Core
         NodeJarak _nodeJarak;
         volatile bool _perluRestartWebJarak, _perluRestartDbJarak;
 
-        /// <summary>UI ini klien phorond; layanan tidak berjalan di proses ini.</summary>
-        public bool ModeJarak { get { return _klien != null; } }
-
         public KlienDaemon Klien { get { return _klien; } }
 
         /// <summary>Hak Administrator milik DAEMON (yang menulis hosts dan sertifikat).</summary>
@@ -36,11 +33,10 @@ namespace Phoron.Core
 
         /// <summary>
         /// Hak Administrator milik proses yang benar-benar menulis hosts dan
-        /// sertifikat: daemon dalam mode jarak, proses ini dalam mode lama.
-        /// Halaman memakai ini, bukan HostsFile.IsAdmin(): dalam mode daemon
-        /// hak UI tidak menentukan apa pun.
+        /// sertifikat, yaitu daemon. Halaman memakai ini, bukan
+        /// HostsFile.IsAdmin(): hak proses UI tidak menentukan apa pun.
         /// </summary>
-        public bool HakAdmin { get { return ModeJarak ? AdminDaemon : HostsFile.IsAdmin(); } }
+        public bool HakAdmin { get { return AdminDaemon; } }
 
         /// <summary>Keluhan muat dari daemon (Keadaan.masalah_muat), sudah diterjemahkan.</summary>
         public List<string> MasalahDaemon { get { return _masalahDaemon; } }
@@ -141,17 +137,17 @@ namespace Phoron.Core
         /// Paket dari daemon (perintah <c>paket</c>), atau null bila daemon
         /// tidak bisa menjawabnya: daemon 1.42.0-1.42.2 belum mengenalnya
         /// (belum_ada), pipe putus, atau hasilnya tidak terbaca. Null berarti
-        /// pemanggil memindai sendiri seperti dulu.
+        /// pemanggil memindai sendiri lewat BinScanner.
         ///
         /// Kenapa tidak memindai sendiri saja: folder yang namanya tidak memuat
         /// versi (XAMPP) harus diselidiki dengan menjalankan php/httpd/mysqld,
-        /// dan singgahan BinProbe hanya hidup selama proses ini. UI mode daemon
+        /// dan singgahan BinProbe hanya hidup selama proses ini. UI
         /// lahir baru tiap jendela dibuka, jadi itu terulang setiap kali - sekitar
         /// dua detik dengan dua XAMPP. Singgahan daemon hidup terus.
         /// </summary>
         List<BinPackage> PaketDariDaemon()
         {
-            if (_klien == null || !_klien.Aktif) return null;
+            if (!_klien.Aktif) return null;
             try
             {
                 // Kirim, bukan KirimAsync().Wait(): dipanggil dari utas pembaca
@@ -256,20 +252,20 @@ namespace Phoron.Core
         }
 
         /// <summary>
-        /// LastBuild versi jarak: yang dibaca UI hanya peringatannya dan folder
-        /// php.ini. Jalur config lain milik daemon.
+        /// LastBuild: yang dibaca UI hanya peringatannya dan folder php.ini.
+        /// Jalur config lain milik daemon.
         /// </summary>
-        ConfigWriter.Result HasilTerapan(IEnumerable<string> peringatan)
+        HasilTerapkan HasilTerapan(IEnumerable<string> peringatan)
         {
-            var r = new ConfigWriter.Result();
+            var r = new HasilTerapkan();
             try
             {
                 var php = Php;
-                if (php != null) r.PhpIniDir = ConfigWriter.FolderPhpIni(php, Settings.PhpIniKeFolderPhp);
+                if (php != null) r.PhpIniDir = PhpLokal.FolderPhpIni(php, Settings.PhpIniKeFolderPhp);
             }
             catch { }
-            // Keluhan muat ikut tampil seperti Apply() mode lama: keluhan UI
-            // sendiri (berkas yang ia baca) digabung dengan keluhan daemon.
+            // Keluhan muat ikut tampil di panel peringatan: keluhan UI sendiri
+            // (berkas yang ia baca) digabung dengan keluhan daemon.
             // Keduanya membaca berkas yang sama, jadi kalimat yang sama cukup
             // muncul sekali.
             string[] lokal;
@@ -480,8 +476,8 @@ namespace Phoron.Core
         /// <summary>
         /// Kirim satu aksi, tunggu, dan kembalikan peringatannya (sudah
         /// diterjemahkan). Galat tidak dilempar: ia dicatat dan ikut sebagai
-        /// peringatan, sama seperti layanan yang gagal di mode lama berakhir
-        /// sebagai keadaan Gagal, bukan pengecualian di tangan tombol.
+        /// peringatan, sama seperti layanan yang gagal berakhir sebagai
+        /// keadaan Gagal, bukan pengecualian di tangan tombol.
         /// </summary>
         /// <param name="penyebab">Daemon menyiarkan perlu_muat_ulang sesudah perintah ini (gema).</param>
         async Task<List<string>> AksiJarakAsync(string perintah, object data, TimeSpan batas, bool penyebab = false)
@@ -696,7 +692,7 @@ namespace Phoron.Core
         }
 
         /// <summary>
-        /// Settings.Save mode jarak: kirim HANYA medan yang berubah sejak potret
+        /// Settings.Save milik Engine: kirim HANYA medan yang berubah sejak potret
         /// lewat ubah_setelan, tanpa menunggu jawabannya - utas layar tidak
         /// boleh tertahan oleh pipe. Tidak pernah melempar. False bila jelas
         /// tidak terkirim (pipe putus); perubahan lokal tetap berlaku dan
@@ -807,7 +803,6 @@ namespace Phoron.Core
         /// </summary>
         public async Task<string> MulaiUlangAdminAsync()
         {
-            if (!ModeJarak) return Lang.T("Daemon Phoron belum berjalan sebagai Administrator.");
             int sambungAwal = Volatile.Read(ref _jumlahSambung);
             // Lama: dialog UAC menunggu orangnya menjawab.
             _klien.HarapkanMulaiUlang(BatasJawabUac + BatasSambungAdmin);
@@ -857,9 +852,9 @@ namespace Phoron.Core
         // ------------------------------------------ hosts dan sertifikat
 
         /// <summary>
-        /// Hasil aksi hosts/sertifikat. Dalam mode daemon penulisnya DAEMON:
-        /// dialah yang dinaikkan ke Administrator, jadi kalau jendela menulis
-        /// sendiri, tombolnya tetap gagal sesudah "Jalankan sebagai Administrator".
+        /// Hasil aksi hosts/sertifikat. Penulisnya DAEMON: dialah yang dinaikkan
+        /// ke Administrator, jadi kalau jendela menulis sendiri, tombolnya tetap
+        /// gagal sesudah "Jalankan sebagai Administrator".
         /// </summary>
         public sealed class HasilAksi
         {
@@ -871,25 +866,16 @@ namespace Phoron.Core
             public bool Ok { get { return Galat == null; } }
         }
 
-        HasilAksi AksiSistem(string perintah, object data, Action lokal)
+        HasilAksi AksiSistem(string perintah, object data)
         {
-            if (ModeJarak)
+            string galat;
+            var j = AksiJarak(perintah, data, BatasSedang, out galat);
+            return new HasilAksi
             {
-                string galat;
-                var j = AksiJarak(perintah, data, BatasSedang, out galat);
-                return new HasilAksi
-                {
-                    Galat = galat,
-                    PerluAdmin = j != null && j.JenisGalat == "perlu_admin",
-                    Hasil = j != null ? j.Hasil : null,
-                };
-            }
-            try { lokal(); return new HasilAksi(); }
-            catch (UnauthorizedAccessException)
-            {
-                return new HasilAksi { Galat = Lang.T("Menyunting berkas hosts butuh hak Administrator."), PerluAdmin = true };
-            }
-            catch (Exception ex) { return new HasilAksi { Galat = ex.Message }; }
+                Galat = galat,
+                PerluAdmin = j != null && j.JenisGalat == "perlu_admin",
+                Hasil = j != null ? j.Hasil : null,
+            };
         }
 
         /// <summary>
@@ -898,46 +884,29 @@ namespace Phoron.Core
         /// </summary>
         public HasilAksi PulihkanHosts(HostsFile.Cadangan c)
         {
-            return AksiSistem("pulihkan_hosts", new Dictionary<string, object> { { "nama", c.Nama } },
-                              () => HostsFile.Pulihkan(c.Path));
+            return AksiSistem("pulihkan_hosts", new Dictionary<string, object> { { "nama", c.Nama } });
         }
 
         public HasilAksi BersihkanHosts()
         {
-            return AksiSistem("bersihkan_hosts", null, HostsFile.Clear);
+            return AksiSistem("bersihkan_hosts", null);
         }
 
-        /// <summary>Daftarkan nama situs semua profil lewat daemon (hanya mode daemon).</summary>
+        /// <summary>Daftarkan nama situs semua profil lewat daemon.</summary>
         public HasilAksi DaftarkanHostsJarak()
         {
-            if (!ModeJarak) return new HasilAksi { Galat = Lang.T("Daemon Phoron tidak berjalan.") };
-            return AksiSistem("daftarkan_hosts", null, null);
+            return AksiSistem("daftarkan_hosts", null);
         }
 
         /// <summary>Buat (ulang) sertifikat situs. Config ditulis ulang oleh pemanggil lewat Apply.</summary>
         public HasilAksi BuatSertifikat()
         {
-            if (ModeJarak) return AksiSistem("buat_sertifikat", null, null);
-            var apache = Apache;
-            if (apache == null) return new HasilAksi { Galat = Lang.T("Butuh paket Apache (openssl.exe ada di dalamnya).") };
-            RefreshSites();
-            var err = SslTool.Generate(apache, Active != null ? Active.SiteSuffix : "test",
-                                       Profiles.Select(x => x.SiteSuffix),
-                                       (Sites ?? new List<Site>()).Select(s => s.HostName));
-            if (err != null) return new HasilAksi { Galat = err };
-            Say("Sertifikat SSL dibuat di etc\\ssl.");
-            return new HasilAksi();
+            return AksiSistem("buat_sertifikat", null);
         }
 
         public HasilAksi PercayaiSertifikat()
         {
-            HasilAksi h;
-            if (ModeJarak) h = AksiSistem("percayai_sertifikat", null, null);
-            else
-            {
-                var t = SslTool.Trust();
-                h = new HasilAksi { Galat = t, PerluAdmin = t != null && SslTool.Exists && !HostsFile.IsAdmin() };
-            }
+            var h = AksiSistem("percayai_sertifikat", null);
             // Gudang Trusted Root berubah di proses lain: jawaban singgahan
             // "belum dipercaya" di proses ini sudah basi.
             SslTool.LupakanKepercayaan();

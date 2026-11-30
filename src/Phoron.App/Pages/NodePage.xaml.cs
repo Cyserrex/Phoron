@@ -162,7 +162,7 @@ namespace Phoron.App.Pages
                 TextAlignment = TextAlignment.Left,
             };
 
-            // Riwayatnya disimpan NodeRunner, jadi baris yang datang selagi
+            // Riwayatnya disimpan Engine.Node, jadi baris yang datang selagi
             // halaman ini tertutup tetap ada saat dibuka lagi.
             {
                 foreach (var baris in _e.Node.Riwayat(folder))

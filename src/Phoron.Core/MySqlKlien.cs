@@ -17,7 +17,8 @@ namespace Phoron.Core
     /// ikut jadi tanggungan keamanan dan ikut membengkakkan installer. Klien
     /// resminya sudah ada di cakram, sudah pasti cocok dengan versi servernya -
     /// termasuk MariaDB, yang protokolnya sudah tidak sepenuhnya sama dengan
-    /// MySQL 8 - dan sudah dipakai LiveTest untuk membuktikan server menjawab.
+    /// MySQL 8 - dan sudah dipakai uji nyata daemon (daemon/inti/src/services/uji.rs)
+    /// untuk membuktikan server menjawab.
     ///
     /// BENTUK KELUARAN YANG DIPAKAI adalah mode --batch: satu baris judul kolom,
     /// lalu satu baris per baris data, dipisah TAB. Ini bukan tebakan atas

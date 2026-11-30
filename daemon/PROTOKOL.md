@@ -10,7 +10,7 @@ untuk sisi C#.
   SYSTEM, dan Administrators (tanpa Everyone/anonymous), label integritas
   Medium. Jadi UI tanpa hak admin tetap bisa menyambung ke daemon yang
   ber-Administrator. Mutex `Phoron.Daemon` sama; sinyal
-  `Phoron.KeluarSekarang` berlabel Low (seperti UI WPF lama).
+  `Phoron.KeluarSekarang` berlabel Low (seperti UI WPF sebelum 1.42).
 - Satu pesan = satu baris JSON UTF-8 diakhiri `\n`. Baris > 4 MiB ditolak.
 - Satu daemon melayani banyak klien sekaligus (UI, menu baki tidak perlu pipe).
 - Pesan pertama klien WAJIB `halo`. Daemon menjawab `protokol_beda` bila
@@ -49,7 +49,7 @@ kunci `data`.
 | `halo` | `{versi_ui, protokol: 2}` | `{versi_daemon, protokol, akar}`; UI menolak bila `akar` bukan folder akarnya sendiri (kosong = daemon 1.42.0, diterima) |
 | `keadaan` | - | `Keadaan` |
 | `muat_ulang` | - | - (membaca ulang profil dan apps.ini, memindai ulang paket dan situs; phoron.ini TIDAK dibaca ulang - setelan di memori daemon sumber kebenaran) |
-| `paket` | - | `[BinPackage, ...]` hasil pindaian terakhir daemon (medan snake_case seperti `model.rs`; `kunci` kosong = sama dengan `id`). UI mode daemon memakainya alih-alih memindai bin sendiri: memindai berarti menjalankan php/httpd/mysqld untuk folder tanpa versi di namanya (XAMPP), dan singgahan versinya hanya hidup selama proses. Untuk daftar segar sesudah isi bin berubah, kirim `muat_ulang` dulu pada sambungan yang sama. Aditif sejak 1.42.3: daemon lama menjawab `belum_ada` dan UI memindai sendiri |
+| `paket` | - | `[BinPackage, ...]` hasil pindaian terakhir daemon (medan snake_case seperti `model.rs`; `kunci` kosong = sama dengan `id`). UI memakainya alih-alih memindai bin sendiri: memindai berarti menjalankan php/httpd/mysqld untuk folder tanpa versi di namanya (XAMPP), dan singgahan versinya hanya hidup selama proses. Untuk daftar segar sesudah isi bin berubah, kirim `muat_ulang` dulu pada sambungan yang sama. Aditif sejak 1.42.3: daemon lama menjawab `belum_ada` dan UI memindai sendiri |
 | `simpan_setelan` | `{setelan: Settings}` | - (`active_profile` dan `situs_terakhir` di dalamnya diabaikan) |
 | `ubah_setelan` | `{perubahan: {medan: nilai, ...}}` hanya medan yang diubah | - (dipakai UI; mencegah menimpa perubahan dari menu baki). Menyebut `active_profile` = `gagal` "Profil aktif diganti lewat Ganti profil, bukan lewat setelan."; `situs_terakhir` juga ditolak (pakai `catat_situs_dibuka`) |
 | `mulai_ulang_admin` | - | - (daemon baru ber-Administrator; layanan hidup dinyalakan lagi; lihat Siklus hidup). UAC dibatalkan = `gagal` "Hak Administrator tidak diberikan." |
@@ -132,8 +132,8 @@ Bedakan jawaban dan kabar dari ada tidaknya kunci `id`.
 
 - `phorond.exe` memegang ikon baki dan layanan; hidup sepanjang hari. Mutex
   `Phoron.Daemon`; event bernama `Phoron.KeluarSekarang` (AUTO-reset, sama
-  seperti UI WPF lama; dipakai pemasang) membuatnya keluar dengan rapi.
-- Dalam mode daemon UI TIDAK menunggu `Phoron.KeluarSekarang` (event
+  seperti UI WPF sebelum 1.42; dipakai pemasang) membuatnya keluar dengan rapi.
+- UI TIDAK menunggu `Phoron.KeluarSekarang` (event
   auto-reset hanya membangunkan satu penunggu). Daemon yang menunggunya; UI
   ikut keluar karena menerima kabar `pamit`.
 - Jalur keluar tunggal (perintah `keluar`, menu Keluar, sinyal pemasang,
@@ -155,12 +155,16 @@ Bedakan jawaban dan kabar dari ada tidaknya kunci `id`.
   UI melihat sambungan putus biasa dan menyambung ulang. Daemon baru menunggu
   proses lama berakhir (maks 30 detik) sebelum mengambil mutex, lalu
   menyalakan lagi daftar itu sesudah pipenya siap.
-- `phorond.exe --sinkron-hosts [<akar>]`: pembantu ber-Administrator, padanan
-  `Phoron.exe --sinkron-hosts`. Menulis blok hosts semua situs lalu keluar
+- `phorond.exe --sinkron-hosts [<akar>]`: pembantu ber-Administrator (dulu
+  `Phoron.exe --sinkron-hosts`; sejak 1.43 Phoron.exe tidak lagi menulis
+  hosts sendiri, `DaftarHosts` menjalankan phorond). Menulis blok hosts semua situs lalu keluar
   dengan kode 0 (berhasil), 2 (tidak berhak), 3 (galat). Tanpa mutex, baki,
   maupun pipe.
 - `Phoron.exe` (WPF) hanya hidup saat jendela terbuka. Saat mulai: sambung ke
   pipe; bila tidak ada daemon, jalankan `phorond.exe` dari folder yang sama dan
-  tunggu pipe-nya (maks 10 detik). Menutup jendela = UI keluar; daemon tetap.
+  tunggu pipe-nya (maks 10 detik). Bila `phorond.exe` sendiri tidak ada, UI
+  menampilkan pesan pasang ulang lalu keluar: sejak 1.43 tidak ada lagi mode
+  lama yang menjalankan layanan di dalam Phoron.exe. Menutup jendela = UI
+  keluar; daemon tetap.
 - Menu baki "Buka Phoron" menjalankan `Phoron.exe` (atau memajukan jendelanya).
 - Autostart Windows menunjuk `phorond.exe --baki`.

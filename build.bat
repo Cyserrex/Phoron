@@ -3,10 +3,10 @@ rem Pembangun Phoron. Tanpa argumen = build Release ke dist\.
 rem   build.bat          - build Release, salin Phoron.exe ke dist\
 rem   build.bat debug    - build Debug
 rem   build.bat test     - build lalu jalankan harness uji
-rem   build.bat live     - uji ujung-ke-ujung (menyalakan Apache sungguhan)
 rem   build.bat ui       - uji asap antarmuka lewat UI Automation (tutup Phoron lain dulu)
 rem   build.bat run      - build Debug lalu jalankan aplikasinya
 rem   build.bat clean    - buang bin/obj/dist
+rem Uji yang menyalakan Apache/MySQL sungguhan milik daemon Rust: cargo test di daemon\.
 setlocal
 set ROOT=%~dp0
 set ROOT=%ROOT:~0,-1%
@@ -26,7 +26,6 @@ if /i not "%1"=="clean" (
 
 if /i "%1"=="clean" goto :clean
 if /i "%1"=="test" goto :test
-if /i "%1"=="live" goto :live
 if /i "%1"=="ui" goto :ui
 if /i "%1"=="run" goto :run
 if /i "%1"=="debug" goto :debug
@@ -39,9 +38,9 @@ rem Berkas .config (174 byte) menyatakan runtime yang dibutuhkan. Tanpa itu, di
 rem komputer yang hanya punya .NET Framework 4.0-4.7 aplikasinya tetap mulai
 rem lalu gagal di tengah dengan galat yang tidak menjelaskan apa pun.
 copy /y "src\Phoron.App\bin\Release\net48\Phoron.exe.config" "dist\Phoron.exe.config" >nul || goto :err
-rem Daemon Rust: memegang ikon baki dan layanan. Kehadiran phorond.exe di
-rem samping Phoron.exe itulah yang menyalakan mode daemon di UI; tanpa berkas
-rem ini Phoron berjalan dengan Core C# di dalam prosesnya seperti dulu.
+rem Daemon Rust: memegang ikon baki dan layanan. Phoron.exe hanya kliennya dan
+rem menolak berjalan tanpa phorond.exe di sampingnya (Core C# dalam-proses
+rem sudah dipensiunkan), jadi keduanya selalu dikirim bersama.
 echo == Build phorond (Rust) ==
 pushd daemon
 cargo build --release -p phorond || (popd & goto :err)
@@ -65,11 +64,6 @@ rem sendiri tidak bisa dibangun. Itu pernah terjadi.
 dotnet build "src\Phoron.App\Phoron.App.csproj" -c Debug --nologo || goto :err
 dotnet build "src\Phoron.Tests\Phoron.Tests.csproj" -c Debug --nologo || goto :err
 "src\Phoron.Tests\bin\Debug\net48\Phoron.Tests.exe" || goto :err
-goto :done
-
-:live
-dotnet build "src\Phoron.Tests\Phoron.Tests.csproj" -c Debug --nologo || goto :err
-"src\Phoron.Tests\bin\Debug\net48\Phoron.Tests.exe" live || goto :err
 goto :done
 
 :ui

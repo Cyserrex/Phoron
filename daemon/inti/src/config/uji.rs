@@ -851,3 +851,103 @@ fn folder_data_kembar_saat_urutan_bin_berubah() {
     assert_ne!(mysql_data_dir(&v2[0]), lama, "kembaran mengambil folder yang bukan miliknya");
     let _ = fs::remove_dir_all(&d);
 }
+
+/// Padanan UjiFolderDataPindah C#, cabang pemilik yang MASIH ADA di cakram
+/// (`pemilik_pindah` == false): folder itu milik instalasi MySQL lain yang
+/// tidak dipindai, jadi tidak diambil alih dan catatan pemiliknya tidak
+/// ditimpa. Pemilik yang sudah tidak ada = paket yang sama, hanya pindah.
+#[test]
+fn folder_data_milik_mysql_lain_yang_masih_ada_tidak_diambil_alih() {
+    let (_g, d) = paths::sandbox_uji("cfg-mysql-masih-ada");
+    let id = "mysql-uji-pindah-5.7.38-winx64";
+    let polos = jalur(&d.join("data").join(id));
+    let buat = |root: &Path| {
+        fs::create_dir_all(root.join(id).join("bin")).unwrap();
+        let mut v = vec![BinPackage::baru(BinKind::MySql, id, &jalur(&root.join(id)), "5.7.38")];
+        v[0].source_root = jalur(root);
+        crate::bin::tandai_kembar(&mut v);
+        v.remove(0)
+    };
+    let tanda = |pemilik: &str| {
+        fs::create_dir_all(Path::new(&polos).join("mysql")).unwrap();
+        fs::write(Path::new(&polos).join(BERKAS_PEMILIK), pemilik).unwrap();
+    };
+    let sekarang = buat(&d.join(r"pindahan\bin"));
+    assert!(!sekarang.kembar);
+
+    // Pemilik tercatat di jalur yang sudah tidak ada: paket yang sama, pindah.
+    tanda(&format!(r"X:\tidak-ada-lagi\bin\{id}"));
+    assert_eq!(mysql_data_dir(&sekarang), polos);
+    // Jalur yang sama dengan ejaan lain.
+    tanda(&(fwd(&sekarang.path).to_uppercase() + "/"));
+    assert_eq!(mysql_data_dir(&sekarang), polos);
+
+    // Pemilik tercatat MASIH ADA di cakram: bukan milik paket ini.
+    let lain = d.join("luar").join(id);
+    fs::create_dir_all(lain.join("bin")).unwrap();
+    tanda(&jalur(&lain));
+    let bertanda = jalur(&d.join("data").join(format!("{id}@{}", tanda_asal(&sekarang.source_root))));
+    assert_ne!(mysql_data_dir(&sekarang), polos, "folder milik MySQL lain diambil alih");
+    assert_eq!(mysql_data_dir(&sekarang), bertanda);
+    catat_pemilik_data(&polos, Some(&sekarang));
+    assert_eq!(pemilik_data(&polos), Some(jalur(&lain)), "catatan pemilik yang masih ada ditimpa");
+
+    // Pemilik masih ada dan itu folder paket ini dalam bentuk nama pendek 8.3.
+    let nyata = d.join(r"luar\bin-panjang-sekali").join(id);
+    fs::create_dir_all(nyata.join("bin")).unwrap();
+    match nama_pendek(&jalur(&nyata)) {
+        Some(pendek) if !pendek.eq_ignore_ascii_case(&jalur(&nyata)) => {
+            tanda(&pendek);
+            let p = buat(nyata.parent().unwrap());
+            assert_eq!(mysql_data_dir(&p), polos, "{pendek}");
+        }
+        _ => eprintln!("dilewati: nama pendek 8.3 tidak aktif di volume ini"),
+    }
+
+    // Penanda diperbarui ke jalur baru paket yang pindah.
+    tanda(&format!(r"X:\tidak-ada-lagi\bin\{id}"));
+    catat_pemilik_data(&polos, Some(&sekarang));
+    assert_eq!(pemilik_data(&polos), Some(sekarang.path.clone()));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Padanan UjiLayananTidakDipakai + UjiKonfigurasiIkutWebServer C#: profil
+/// bernginx yang versi Nginx-nya dikosongkan, dengan apache_id terisi dan
+/// paket Apache DAN Nginx tersedia, tidak memakai web sama sekali - tidak ada
+/// config Apache/Nginx/vhost yang ditulis dan tidak ada keluhan. Yang dilihat
+/// web server YANG DIPILIH, bukan sembarang id yang terisi.
+#[test]
+fn profil_bernginx_tanpa_versi_dengan_apache_terisi() {
+    let (_g, d) = paths::sandbox_uji("cfg-nginx-kosong");
+    let ap = apache_palsu(&d.join("bin"), "2.4.57", CONF);
+    let ng_dir = d.join(r"bin\nginx-1.27.1");
+    berkas(&ng_dir.join(r"conf\fastcgi_params"), "fastcgi_param QUERY_STRING $query_string;\n");
+    berkas(&ng_dir.join("nginx.exe"), "");
+    let ng = BinPackage::baru(BinKind::Nginx, "nginx-1.27.1", &jalur(&ng_dir), "1.27.1");
+    let s = [situs_uji(&d, "toko")];
+
+    let mut p = profil(&d);
+    p.apache_id = ap.id.clone();
+    p.web_server = "nginx".into();
+    p.nginx_id = String::new();
+    assert!(!p.pakai_web(), "nginx dipilih tapi kosong berarti tidak memakai web");
+    assert_eq!(p.web_id(), "");
+
+    let r = build(&p, None, Some(&ap), None, Some(&ng), &s, &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.httpd_conf.is_none() && r.nginx_conf.is_none());
+    assert!(r.peringatan.is_empty(), "{:?}", r.peringatan.iter().map(teks).collect::<Vec<_>>());
+    assert!(!paths::etc_apache().join("httpd.conf").exists(), "config Apache ditulis untuk profil bernginx");
+    assert!(!paths::etc_nginx().join("nginx.conf").exists(), "config Nginx ditulis tanpa versi Nginx");
+    assert!(!paths::sites_enabled().join("auto.toko.test.conf").exists(), "vhost ditulis tanpa web server");
+
+    // Versinya diisi: kini memakai web, dan id yang dibaca milik Nginx.
+    p.nginx_id = ng.id.clone();
+    assert!(p.pakai_web());
+    assert_eq!(p.web_id(), "nginx-1.27.1");
+    // Nginx diminta tapi paketnya tidak ada: keluhannya menyebut Nginx, bukan Apache.
+    let r = build(&p, None, Some(&ap), None, None, &s, &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.httpd_conf.is_none());
+    let k: Vec<String> = r.peringatan.iter().map(teks).collect();
+    assert!(k.iter().any(|x| x.contains("Nginx")) && !k.iter().any(|x| x.contains("Apache")), "{k:?}");
+    let _ = fs::remove_dir_all(&d);
+}

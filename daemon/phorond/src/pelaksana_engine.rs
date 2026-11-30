@@ -256,4 +256,149 @@ mod uji {
         assert_eq!(terjemah("xx", "Hentikan"), "Hentikan");
         assert_eq!(terjemah("en", "kunci tak dikenal"), "kunci tak dikenal");
     }
+
+    /// Akar Phoron dan berkas hosts adalah keadaan seluruh proses; uji di
+    /// crate ini yang menggantinya harus bergiliran.
+    static KUNCI_AKAR: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Folder uji di %TEMP% yang dihapus saat uji selesai, juga bila gagal.
+    struct Sandbox {
+        d: std::path::PathBuf,
+        _kunci: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Sandbox {
+        fn drop(&mut self) {
+            phoron_inti::paths::set_hosts_file(None);
+            let _ = std::fs::remove_dir_all(&self.d);
+        }
+    }
+
+    fn sandbox(nama: &str) -> Sandbox {
+        let kunci = KUNCI_AKAR.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("phorond-{}-{}", nama, std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        phoron_inti::paths::set_root(&d);
+        // Berkas hosts sistem tidak boleh tersentuh, walau kelola_hosts mati.
+        std::fs::write(d.join("hosts"), "127.0.0.1 localhost\r\n").unwrap();
+        phoron_inti::paths::set_hosts_file(Some(d.join("hosts")));
+        Sandbox { d, _kunci: kunci }
+    }
+
+    fn jalur(p: &std::path::Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
+
+    fn isi_situs_terakhir(m: &[ItemMenu]) -> Vec<(String, String)> {
+        m.iter()
+            .find_map(|b| match b {
+                ItemMenu::Sub { teks, isi } if teks == "Situs PHP terakhir" => Some(isi.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|b| match b {
+                ItemMenu::Buka { teks, target } => Some((teks, target)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Padanan bagian alamat UjiVirtualHostMati C#: alamat yang ditawarkan
+    /// menu baki harus yang BENAR-BENAR bekerja. Dengan Virtual Host: nama
+    /// .test. Tanpanya: jalur di bawah http://localhost untuk situs di akar
+    /// utama, dan TIDAK ADA alamat untuk situs di folder proyek kedua - akar
+    /// yang dilayani web server cuma yang pertama, dan alamat yang "jalan" tapi
+    /// menampilkan proyek lain lebih menyesatkan daripada tidak ada alamat.
+    #[test]
+    fn url_situs_ikut_virtual_host() {
+        let sb = sandbox("url-situs");
+        let d = sb.d.clone();
+        // "proyek-lain" sengaja berawalan sama dengan "proyek": perbandingan
+        // harus pada batas folder, bukan awalan teks.
+        let utama = d.join("proyek");
+        let kedua = d.join("proyek-lain");
+        std::fs::create_dir_all(utama.join("toko")).unwrap();
+        std::fs::create_dir_all(kedua.join("gudang")).unwrap();
+        std::fs::write(
+            d.join("phoron.ini"),
+            format!("[umum]\r\nbin_roots={}\r\nauto_vhost=1\r\nkelola_hosts=0\r\n", jalur(&d.join("bin-kosong"))),
+        )
+        .unwrap();
+        let mut p = phoron_inti::model::Profile {
+            name: "Uji".into(),
+            project_roots: vec![jalur(&utama), jalur(&kedua)],
+            site_suffix: "test".into(),
+            ..phoron_inti::model::Profile::default()
+        };
+        phoron_inti::profile_store::save(&mut p).unwrap();
+
+        let pe = PelaksanaEngine::baru(Penyiar::baru());
+        let e = &pe.engine;
+        let situs = |folder: &str| e.sites().into_iter().find(|s| s.folder == folder).unwrap();
+        let url = |folder: &str| {
+            let s = situs(folder);
+            pe.url_situs(&s.path, &s.host_name)
+        };
+        assert_eq!(e.sites().len(), 2, "{:?}", e.sites());
+        assert_eq!(situs("toko").host_name, "toko.test");
+
+        // --- Virtual Host menyala (port 80 tidak ditulis) ---
+        assert_eq!(url("toko").as_deref(), Some("http://toko.test/"));
+        assert_eq!(url("gudang").as_deref(), Some("http://gudang.test/"), "akar kedua terjangkau lewat vhost");
+
+        // Menu baki memakai alamat yang sama.
+        e.catat_situs_dibuka(&situs("gudang").path);
+        e.catat_situs_dibuka(&situs("toko").path);
+        assert_eq!(
+            isi_situs_terakhir(&pe.menu_baki()),
+            [
+                ("toko".to_string(), "http://toko.test/".to_string()),
+                ("gudang".to_string(), "http://gudang.test/".to_string())
+            ]
+        );
+
+        // --- Virtual Host dimatikan ---
+        let mut st = e.settings();
+        st.auto_vhost = false;
+        e.simpan_setelan(st).unwrap();
+        assert_eq!(url("toko").as_deref(), Some("http://localhost/toko/"));
+        assert_eq!(url("gudang"), None, "situs di folder proyek kedua tidak terjangkau tanpa vhost");
+        // Akar utama sendiri, ejaan lain, dan garis miring di ujung.
+        assert_eq!(pe.url_situs(&jalur(&utama), "").as_deref(), Some("http://localhost/"));
+        assert_eq!(
+            pe.url_situs(&(jalur(&utama).to_uppercase() + "\\toko\\"), "").as_deref(),
+            Some("http://localhost/toko/")
+        );
+        assert_eq!(
+            pe.url_situs(&(jalur(&utama) + "\\toko\\api"), "").as_deref(),
+            Some("http://localhost/toko/api/"),
+            "folder bersarang memakai garis miring maju"
+        );
+        assert_eq!(pe.url_situs("", "x.test"), None);
+        // Yang tidak terjangkau tidak ditawarkan di menu baki.
+        assert_eq!(
+            isi_situs_terakhir(&pe.menu_baki()),
+            [("toko".to_string(), "http://localhost/toko/".to_string())]
+        );
+
+        // Port selain 80 ikut di kedua bentuk alamat.
+        let mut p = e.active().unwrap();
+        p.http_port = 8081;
+        phoron_inti::profile_store::save(&mut p).unwrap();
+        e.muat_ulang();
+        assert_eq!(url("toko").as_deref(), Some("http://localhost:8081/toko/"));
+        assert_eq!(pe.root_url(), "http://localhost:8081/");
+
+        // --- dinyalakan lagi: pulih seutuhnya ---
+        let mut st = e.settings();
+        st.auto_vhost = true;
+        e.simpan_setelan(st).unwrap();
+        assert_eq!(url("toko").as_deref(), Some("http://toko.test:8081/"));
+        assert_eq!(url("gudang").as_deref(), Some("http://gudang.test:8081/"));
+        // Engine dilepas sebelum folder sandbox dihapus (urutan drop terbalik
+        // dari deklarasi sudah menjamin ini; ditulis eksplisit supaya jelas).
+        drop(pe);
+    }
 }

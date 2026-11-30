@@ -110,7 +110,7 @@ namespace Phoron.Core
             foreach (var kv in p.PhpPerSitus)
                 if (!string.IsNullOrWhiteSpace(kv.Value)) ini.Set("php_situs", kv.Key, kv.Value);
             ini.Save(path, "Profil Phoron - boleh disunting tangan.\nNama folder versi harus persis seperti di folder bin.");
-            // Mode daemon: daemon diberi tahu supaya tidak menerapkan profil lama.
+            // Daemon diberi tahu supaya tidak menerapkan profil lama.
             Jarak.BerkasPengguna.Tandai();
         }
 
@@ -181,7 +181,7 @@ namespace Phoron.Core
                     // ekstensi menghasilkan PHP yang mati di pemanggilan fungsi
                     // pertama (mb_strlen, mysqli_connect), dengan galat yang
                     // sering hanya berwujud halaman putih.
-                    PhpExtensions = ConfigWriter.EkstensiDisarankan(php),
+                    PhpExtensions = PhpLokal.EkstensiDisarankan(php),
                 };
                 p.FileName = UniqueFileName(p.Name);
                 Save(p);

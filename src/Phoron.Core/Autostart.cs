@@ -19,9 +19,9 @@ namespace Phoron.Core
         public const string NamaNilai = "Phoron";
 
         /// <summary>
-        /// Argumen yang dipakai saat dijalankan Windows. Aplikasi mulai langsung
-        /// mengecil ke baki sistem - jendela yang menyembul di setiap kali boot
-        /// adalah alasan orang mematikan fitur semacam ini.
+        /// Argumen entri autostart model lama ("Phoron.exe" --tray, sampai 1.41).
+        /// Masih dikenali Program: entri semacam itu cukup membangunkan daemon
+        /// lalu diganti lewat <see cref="MigrasiEntriLama()"/>.
         /// </summary>
         public const string ArgumenTray = "--tray";
 
@@ -29,12 +29,12 @@ namespace Phoron.Core
         public const string ArgumenBakiDaemon = "--baki";
 
         /// <summary>
-        /// Exe yang seharusnya dijalankan Windows. Mode daemon: phorond.exe -
-        /// pemilik ikon baki dan layanan; UI baru dibuka saat diminta.
+        /// Exe yang seharusnya dijalankan Windows: phorond.exe - pemilik ikon
+        /// baki dan layanan; UI baru dibuka saat diminta.
         /// </summary>
         public static string ExeTujuan
         {
-            get { return Jarak.ModeDaemon.Aktif ? Jarak.ModeDaemon.JalurDaemon : ExePath; }
+            get { return Jarak.ModeDaemon.JalurDaemon; }
         }
 
         public static string ExePath
@@ -55,7 +55,7 @@ namespace Phoron.Core
 
         static string NilaiSeharusnya()
         {
-            return "\"" + ExeTujuan + "\" " + (Jarak.ModeDaemon.Aktif ? ArgumenBakiDaemon : ArgumenTray);
+            return "\"" + ExeTujuan + "\" " + ArgumenBakiDaemon;
         }
 
         /// <summary>Terdaftar untuk exe INI. Entri milik salinan Phoron di folder lain dianggap bukan milik kita.</summary>
@@ -131,7 +131,7 @@ namespace Phoron.Core
         public static bool MigrasiEntriLama(string nilai, string exeUi, Func<string, bool> tulis)
         {
             if (string.IsNullOrWhiteSpace(nilai)) return false;
-            if (!Jarak.ModeDaemon.Aktif || !Jarak.ModeDaemon.DaemonAda) return false;
+            if (!Jarak.ModeDaemon.DaemonAda) return false;
             if (MenunjukKe(nilai, Jarak.ModeDaemon.JalurDaemon)) return false;   // sudah benar
             if (!MenunjukKe(nilai, exeUi)) return false;                         // milik salinan lain
             return tulis(nilai);

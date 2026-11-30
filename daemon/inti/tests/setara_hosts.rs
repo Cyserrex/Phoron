@@ -3,8 +3,8 @@
 //!
 //! Acuannya berkas emas di `tests/emas/hosts`: keluaran Core C# yang
 //! dibekukan (lihat `tests/emas/README.md`), sehingga uji ini berjalan tanpa
-//! C#, juga di CI. Membuat ulang emasnya: `daemon\uji_setara_modul.ps1 hosts`
-//! (selama Core C# masih ada).
+//! C#, juga di CI. Emasnya BEKU sejak Core C# dihapus (1.43); mengubahnya
+//! dengan sengaja: `tests/emas/README.md`, "Memperbarui emas".
 //!
 //! Berkas hosts sistem tidak pernah disentuh: tiap kasus memakai salinan di
 //! folder kerja. CA buatan C# (sertifikat publiknya saja yang dibekukan)

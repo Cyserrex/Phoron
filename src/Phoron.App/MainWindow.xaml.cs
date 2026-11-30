@@ -212,7 +212,7 @@ namespace Phoron.App
 
         public void RefreshStatus()
         {
-            // Penjaga utas: dalam mode daemon kabar datang dari utas pembaca
+            // Penjaga utas: kabar daemon datang dari utas pembaca
             // pipe, dan satu jalur saja yang lupa pindah ke utas layar sudah
             // cukup membuat Phoron mati saat dibuka. Dipindahkan di sini, di
             // titik masuk, bukan di tiap pemanggil.
@@ -250,8 +250,6 @@ namespace Phoron.App
             bool busy = web == ServiceState.Menyalakan || web == ServiceState.Mematikan
                      || db == ServiceState.Menyalakan || db == ServiceState.Mematikan;
             BtnPower.IsEnabled = !busy;
-
-            if (Pengendali.Ini != null) Pengendali.Ini.SegarkanBaki();
 
             var dash = Host.Content as DashboardPage;
             if (dash != null) dash.RefreshState();
@@ -307,9 +305,8 @@ namespace Phoron.App
 
         void OnClosing(object sender, CancelEventArgs e)
         {
-            // Jendela TIDAK lagi disembunyikan saat ditutup - ia dibuang, dan
-            // Pengendali yang memutuskan apakah itu berarti "ke baki" atau
-            // keluar (lihat Pengendali.JendelaTertutup).
+            // Jendela TIDAK disembunyikan saat ditutup - ia dibuang, dan UI
+            // keluar; layanan tetap di daemon (lihat Pengendali.JendelaTertutup).
             //
             // Halaman dilepas di sini, selagi jendelanya masih utuh, supaya
             // Unloaded-nya pasti menyala: halaman Beranda, Basis data, dan Node

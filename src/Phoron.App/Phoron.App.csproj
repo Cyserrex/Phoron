@@ -36,8 +36,9 @@
     <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
 
-  <!-- NotifyIcon (baki sistem) dan FolderBrowserDialog: WPF tidak punya
-       padanannya, dan keduanya ada di BCL jadi tidak menambah berkas kiriman. -->
+  <!-- FolderBrowserDialog dan ikon exe (System.Drawing.Icon): WPF tidak punya
+       padanannya, dan keduanya ada di BCL jadi tidak menambah berkas kiriman.
+       Ikon baki sejak 1.43 milik phorond. -->
   <ItemGroup>
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />

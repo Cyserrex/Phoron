@@ -51,9 +51,9 @@ namespace Phoron.Core
         /// Tanpa ini setiap permintaan halaman mengurai ulang seluruh kerangka
         /// kerja dari nol, berulang-ulang, tanpa satu pun berkas berubah.
         ///
-        /// Yang membuatnya tetap aman untuk ngoding ada di ConfigWriter:
-        /// validate_timestamps=1 dan revalidate_freq=0. Alasannya ditulis di
-        /// sana, dan bukan hiasan.
+        /// Yang membuatnya tetap aman untuk ngoding ada di penulis konfigurasi
+        /// daemon (daemon/inti/src/config.rs): validate_timestamps=1 dan
+        /// revalidate_freq=0. Alasannya ditulis di sana, dan bukan hiasan.
         /// </summary>
         public bool Opcache = true;
         /// <summary>
@@ -242,22 +242,23 @@ namespace Phoron.Core
         public static string KeluhanTerakhir = "";
 
         /// <summary>
-        /// Simpan setelan. Mode lama: tulis phoron.ini (melempar bila gagal),
-        /// selalu true. Mode daemon: hanya medan yang berubah dikirim ke daemon
-        /// tanpa menunggu jawabannya, TIDAK pernah melempar; false bila jelas
-        /// tidak terkirim (sudah dicatat di log, perubahan lokal tetap berlaku).
+        /// Simpan setelan. Milik Engine: hanya medan yang berubah dikirim ke
+        /// daemon tanpa menunggu jawabannya, TIDAK pernah melempar; false bila
+        /// jelas tidak terkirim (sudah dicatat di log, perubahan lokal tetap
+        /// berlaku). Setelan lepas tanpa Engine (uji, pembacaan sekali pakai):
+        /// tulis phoron.ini sendiri (melempar bila gagal), selalu true.
         /// </summary>
         public bool Save()
         {
-            // Mode daemon: phoron.ini hanya ditulis daemon, supaya dua proses
-            // tidak saling menimpa setelan.
+            // Setelan milik Engine: phoron.ini hanya ditulis daemon, supaya dua
+            // proses tidak saling menimpa setelan.
             var jarak = PenyimpanJarak;
             if (jarak != null) return jarak(this);
             lock (_kunciSimpan) { SimpanInti(); }
             return true;
         }
 
-        /// <summary>Diisi Engine mode daemon; null = tulis phoron.ini sendiri seperti biasa.</summary>
+        /// <summary>Diisi Engine; null = setelan lepas yang menulis phoron.ini sendiri.</summary>
         internal Func<Settings, bool> PenyimpanJarak;
 
         /// <summary>

@@ -11,11 +11,12 @@ using Phoron.Core;
 namespace Phoron.Tests
 {
     /// <summary>
-    /// Harness uji tanpa kerangka kerja pihak ketiga. Uji yang penting di sini
-    /// bukan uji unit murni: yang benar-benar ingin dipastikan adalah httpd.exe
-    /// SUNGGUHAN menerima konfigurasi yang dihasilkan Phoron, dan php.exe
-    /// SUNGGUHAN memuat php.ini yang ditulis Phoron. Menirunya dengan mock hanya
-    /// akan menguji tiruan itu sendiri.
+    /// Harness uji tanpa kerangka kerja pihak ketiga, untuk UI dan bagian Core
+    /// yang dipakainya. Penulis konfigurasi dan pengendali layanan sudah milik
+    /// phorond, jadi uji yang menghakiminya dengan httpd.exe, php.exe, dan
+    /// mysqld SUNGGUHAN kini ada di daemon/ (cargo test). Di sini yang diuji
+    /// adalah apa yang dibaca dan ditampilkan UI, dan bagaimana ia berbicara
+    /// dengan daemon (lihat UjiKlienDaemon dan DaemonPalsu).
     /// </summary>
     public static partial class Program
     {
@@ -24,36 +25,15 @@ namespace Phoron.Tests
 
         public static int Main(string[] args)
         {
-            if (args.Length > 0 && args[0].Equals("live", StringComparison.OrdinalIgnoreCase))
-                return LiveTest.Jalankan();
             if (args.Length > 0 && args[0].Equals("ui", StringComparison.OrdinalIgnoreCase))
                 return UjiAsapUi.Jalankan();
-            if (args.Length > 1 && args[0].Equals("setara", StringComparison.OrdinalIgnoreCase))
-                return UjiSetara.Jalankan(args[1]);
-            // Bahan uji setara per fitur daemon Rust: kelas UjiSetara_<nama>
-            // dengan metode statis Jalankan(string folder). Lewat refleksi supaya
-            // fitur baru cukup menambah berkasnya sendiri, tanpa menyunting di sini.
-            if (args.Length > 2 && args[0].Equals("setara-modul", StringComparison.OrdinalIgnoreCase))
-            {
-                var t = typeof(Program).Assembly.GetType("Phoron.Tests.UjiSetara_" + args[1]);
-                if (t == null) { Console.WriteLine("tidak ada kelas UjiSetara_" + args[1]); return 2; }
-                return (int)t.GetMethod("Jalankan").Invoke(null, new object[] { args[2] });
-            }
 
-            // Dipanggil oleh UjiObjekAntarProses: harness ini menjalankan dirinya
-            // sendiri dengan hak Low, dan anak itu melapor lewat kode keluar.
             // Dipanggil oleh UjiEksporImpor: salinan harness ini bernama mysqldump.exe / mysql.exe.
             if (args.Length > 0 && args[0] == "--no-defaults")
                 return DumpTiruan(args);
 
-            // Dipanggil oleh UjiKolamBangkit: salinan harness ini bernama php-cgi.exe.
-            if (args.Length > 1 && args[0] == "-b")
-                return PhpCgiTiruan(args);
-
-            // Dipanggil oleh UjiMysqlLambatSiap: salinan harness ini bernama mysqld.exe.
-            if (args.Length > 0 && args[0].StartsWith("--defaults-file=", StringComparison.Ordinal))
-                return MysqldTiruan(args);
-
+            // Dipanggil oleh UjiObjekAntarProses: harness ini menjalankan dirinya
+            // sendiri dengan hak Low, dan anak itu melapor lewat kode keluar.
             if (args.Length > 0 && args[0] == ArgumenBukaEvent)
                 return CobaBukaEvent(args);
 
@@ -79,16 +59,7 @@ namespace Phoron.Tests
                 UjiVirtualHostMati();
                 UjiSitus();
                 UjiBanyakFolderProyek();
-                UjiPhpIni();
                 UjiDaftarEkstensiTersedia();
-                UjiWarisanPhpIni();
-                UjiPhpIniKeFolderPhp();
-                UjiBeranda();
-                UjiHalamanSambutan();
-                UjiKonfigurasiApache();
-                UjiLogVendor();
-                UjiHosts();
-                UjiHostsAman();
                 UjiPortCheck();
                 UjiNodeApps();
                 UjiUrutanNode();
@@ -102,33 +73,22 @@ namespace Phoron.Tests
                 UjiTataLetakBin();
                 UjiOracle();
                 UjiRuntimeVc();
-                UjiKonfigurasiNginx();
                 UjiLogWarna();
                 UjiKeluaranNode();
                 UjiRiwayatLog();
-                UjiPutaranLog();
-                UjiBalapLayanan();
                 UjiUmpanAtom();
                 UjiSalinanKedua();
                 UjiObjekAntarProses();
-                UjiOpcache();
-                UjiXdebug();
                 UjiPanelLog();
-                UjiFastCgi();
-                UjiHostsTanpaUbah();
-                UjiLayananBertabrakan();
                 UjiPhpPerSitus();
                 UjiPaketKembar();
+                UjiHalamanAman();
                 UjiDropdown();
-                UjiFolderDataPindah();
-                UjiMysqlLambatSiap();
-                UjiKolamBangkit();
                 UjiEksporImpor();
                 UjiUnduhanUtuh();
                 UjiCatatanDitutup();
                 UjiBantuan();
                 UjiHsts();
-                UjiSertifikat();
                 UjiJendelaDibuang();
                 UjiSqlBerbaris();
                 UjiSqlUrai();
@@ -144,7 +104,6 @@ namespace Phoron.Tests
                 UjiLanggananHalamanBasisData();
                 UjiLabelTidakBentrok();
                 UjiGagalDiam(sandbox);
-                UjiBlokHosts(sandbox);
                 UjiTerjemahanKode();
                 UjiBatchTiga();
                 UjiBerandaD(sandbox);
@@ -243,12 +202,6 @@ namespace Phoron.Tests
             Ok("Isi besar tertulis utuh",
                new FileInfo(p).Length == besar.Length && File.ReadAllText(p) == besar,
                new FileInfo(p).Length.ToString());
-
-            var baris = new[] { "satu", "dua", "tiga" };
-            var pBaris = Path.Combine(dir, "baris.txt");
-            AtomicFile.WriteAllLines(pBaris, baris);
-            Ok("WriteAllLines menghasilkan baris yang sama dengan cara lama",
-               File.ReadAllLines(pBaris).SequenceEqual(baris));
 
             // Karantina: berkas cacat DIPINDAH, bukan dihapus - isinya harus
             // masih bisa dilihat pengguna sesudahnya.
@@ -356,15 +309,14 @@ namespace Phoron.Tests
             var program = File.ReadAllText(Path.Combine(dirApp, "Program.cs"));
             var iKait = program.IndexOf("App.PasangPenangkapGalat()", StringComparison.Ordinal);
             var iRakit = program.IndexOf("EmbeddedAssemblies.Install()", StringComparison.Ordinal);
-            var iEngine = program.IndexOf("new Phoron.Core.Engine()", StringComparison.Ordinal);
+            var iEngine = program.IndexOf("new Phoron.Core.Engine(klien", StringComparison.Ordinal);
 
             Ok("Kait galat dipasang di Program.Main", iKait >= 0);
             Ok("Kait galat dipasang sebelum apa pun yang bisa gagal",
                iKait >= 0 && iRakit > iKait && iEngine > iKait,
                "kait=" + iKait + " rakit=" + iRakit + " engine=" + iEngine);
             Ok("Engine dibuat di dalam try saat start", iEngine >= 0
-               && program.IndexOf("try { engine = new Phoron.Core.Engine(); }",
-                                  StringComparison.Ordinal) >= 0);
+               && Regex.IsMatch(program, @"try\s*\{\s*var d = app\.Dispatcher;\s*engine = new Phoron\.Core\.Engine\(klien, "));
 
             // Penginisialisasi medan jalan sebelum badan konstruktor mana pun,
             // jadi tidak ada satu tempat pun yang bisa menangkapnya. Inilah yang
@@ -374,91 +326,6 @@ namespace Phoron.Tests
                !jendela.Contains("readonly Engine _engine = new Engine()"));
             Ok("MainWindow menerima Engine dari luar",
                jendela.Contains("public MainWindow(Engine engine"));
-        }
-
-        static void UjiPutaranLog()
-        {
-            Bagian("Putaran berkas log");
-            var dir = Path.Combine(Paths.Tmp, "putaran");
-            Directory.CreateDirectory(dir);
-            var p = Path.Combine(dir, "phoron.log");
-            foreach (var f in Directory.GetFiles(dir)) File.Delete(f);
-
-            // Satu baris panjang supaya batasnya cepat terlampaui tanpa menulis
-            // ratusan ribu kali.
-            var gemuk = new string('x', 64 * 1024);
-            var perluBaris = (int)(LogFile.BatasBytes / gemuk.Length) + 2;
-            for (int i = 0; i < perluBaris; i++) LogFile.Tambah(p, gemuk);
-
-            Ok("Log berputar setelah melewati batas", File.Exists(p + ".1"));
-            Ok("Berkas aktif menyusut sesudah berputar",
-               new FileInfo(p).Length < LogFile.BatasBytes,
-               new FileInfo(p).Length.ToString());
-
-            // Baris yang tergeser harus PINDAH, bukan hilang.
-            LogFile.Tambah(p, "penanda sebelum putaran");
-            LogFile.Putar(p);
-            LogFile.Tambah(p, "penanda sesudah putaran");
-            Ok("Baris terbaru ada di berkas aktif",
-               File.ReadAllText(p).Contains("penanda sesudah putaran"));
-            Ok("Baris lama pindah ke .1, bukan hilang",
-               File.ReadAllText(p + ".1").Contains("penanda sebelum putaran"));
-
-            // Tiap putaran didahului penulisan, seperti di kenyataan: Putar
-            // hanya dipanggil dari Tambah, jadi log yang diam tidak pernah
-            // berputar. Memutar berkali-kali tanpa menulis justru menghabiskan
-            // seluruh generasi - benar, tapi bukan keadaan yang pernah terjadi.
-            for (int i = 0; i < 6; i++)
-            {
-                LogFile.Tambah(p, "isi generasi " + i);
-                LogFile.Putar(p);
-            }
-            var lama = Directory.GetFiles(dir, "phoron.log.*").Length;
-            Ok("Hanya tiga berkas lama disimpan", lama == LogFile.SimpanLama, lama.ToString());
-            Ok("Generasi terbaru ada di .1",
-               File.ReadAllText(p + ".1").Contains("isi generasi 5"));
-            Ok("Generasi terlama sudah dibuang",
-               !File.ReadAllText(p + ".3").Contains("isi generasi 0"));
-
-            // ---------------- inilah yang membuktikan kerusakannya ----------------
-            // Engine.Say dipanggil dari utas layar DAN dari utas kolam - pengawas
-            // Exited dan pembaca keluaran httpd/mysqld semuanya berujung ke sana.
-            // Dengan File.AppendAllText telanjang, dua penulis berbarengan membuat
-            // salah satunya melempar IOException, yang lalu ditelan try/catch
-            // kosong: barisnya lenyap tanpa bekas.
-            var pRamai = Path.Combine(dir, "ramai.log");
-            try { File.Delete(pRamai); } catch { }
-            const int utas = 8, perUtas = 200;
-            var daftarUtas = new List<System.Threading.Thread>();
-            for (int u = 0; u < utas; u++)
-            {
-                var nomor = u;
-                var t = new System.Threading.Thread(() =>
-                {
-                    for (int i = 0; i < perUtas; i++)
-                        LogFile.Tambah(pRamai, "utas " + nomor + " baris " + i);
-                });
-                daftarUtas.Add(t);
-            }
-            foreach (var t in daftarUtas) t.Start();
-            foreach (var t in daftarUtas) t.Join();
-
-            var baris = File.ReadAllLines(pRamai).Where(x => x.Length > 0).ToList();
-            Ok("Penulisan dari banyak utas tidak menghilangkan baris",
-               baris.Count == utas * perUtas,
-               baris.Count + " dari " + (utas * perUtas));
-            Ok("Tidak ada baris yang tercampur setengah-setengah",
-               baris.All(x => x.StartsWith("utas ") && x.Contains(" baris ")),
-               baris.FirstOrDefault(x => !x.StartsWith("utas ")) ?? "");
-
-            // Halaman Log membaca berkas yang sedang dipegang Apache/MySQL, jadi
-            // penulisnya tidak boleh mengunci eksklusif.
-            using (new FileStream(pRamai, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            {
-                LogFile.Tambah(pRamai, "ditulis sambil dibaca");
-            }
-            Ok("Berkas yang sedang dibaca tetap bisa ditulisi",
-               File.ReadAllText(pRamai).Contains("ditulis sambil dibaca"));
         }
 
         static void UjiIniRusak()
@@ -584,98 +451,6 @@ namespace Phoron.Tests
                 Settings.KeluhanTerakhir = "";
                 try { Directory.Delete(akar, true); } catch { }
             }
-        }
-
-        static void UjiBalapLayanan()
-        {
-            Bagian("Perlombaan rujukan layanan");
-            // Dua pihak berebut rujukan proses yang sama: StopWebAsync di utas
-            // layar, dan ProsesMati di utas kolam lewat Process.Exited. Dulu
-            // keduanya membandingkan lalu mengosongkan sebagai dua langkah
-            // terpisah, jadi keduanya bisa sama-sama menang - dan penghentian
-            // yang DISENGAJA pengguna ikut dilaporkan sebagai "berhenti sendiri"
-            // lalu statusnya berubah jadi Gagal.
-            //
-            // Process yang tidak pernah dijalankan sudah cukup: yang diuji
-            // rujukannya, bukan prosesnya.
-            var sm = new ServiceManager();
-            var proses = new System.Diagnostics.Process();
-            var lain = new System.Diagnostics.Process();
-
-            sm.PasangWeb(proses);
-            Ok("Melepas proses yang bukan miliknya tidak mengubah apa pun",
-               !sm.LepasWebJika(lain) && sm.LepasWebJika(proses));
-
-            sm.PasangWeb(proses);
-            Ok("Ambil-lepas mengembalikan prosesnya lalu mengosongkan",
-               ReferenceEquals(sm.AmbilLepasWeb(), proses) && sm.AmbilLepasWeb() == null);
-
-            const int putaran = 1000;
-            var menangGanda = 0;
-            var takAdaYangMenang = 0;
-            for (int i = 0; i < putaran; i++)
-            {
-                sm.PasangWeb(proses);
-                var hasil = new bool[2];
-                var pintu = new System.Threading.Barrier(2);
-                var utas = new System.Threading.Thread[2];
-                for (int u = 0; u < 2; u++)
-                {
-                    var nomor = u;
-                    utas[u] = new System.Threading.Thread(() =>
-                    {
-                        pintu.SignalAndWait();          // berangkat berbarengan
-                        hasil[nomor] = sm.LepasWebJika(proses);
-                    });
-                    utas[u].Start();
-                }
-                foreach (var t in utas) t.Join();
-
-                var menang = (hasil[0] ? 1 : 0) + (hasil[1] ? 1 : 0);
-                if (menang > 1) menangGanda++;
-                if (menang == 0) takAdaYangMenang++;
-            }
-            Ok("Hanya satu pihak yang bisa melepas rujukan yang sama",
-               menangGanda == 0, menangGanda + " dari " + putaran + " putaran menang ganda");
-            Ok("Selalu ada tepat satu yang menang",
-               takAdaYangMenang == 0, takAdaYangMenang + " putaran tanpa pemenang");
-
-            Bagian("Stop membatalkan start yang belum sempat antre");
-            // "Nyalakan semua" lalu "Matikan semua" selagi MySQL masih menyala:
-            // giliran web dipotret di awal aksi, Stop menaikkannya, dan start
-            // web yang datang sesudah MySQL harus batal tanpa menyentuh apa pun.
-            // Paket web null sengaja: start yang SUNGGUH berjalan berakhir Gagal
-            // ("Profil belum menunjuk web server"), jadi Berhenti = dibatalkan.
-            {
-                var svc = new ServiceManager();
-                int awal = svc.GiliranKini(ServiceKind.Web);
-                svc.StopWebAsync().Wait();
-                bool hasilBasi = svc.StartWebAsync(new Profile(), null, null, null, awal).Result;
-                Ok("Start dengan giliran basi batal dan keadaannya tetap Berhenti",
-                   !hasilBasi && svc.WebState == ServiceState.Berhenti, svc.WebState.ToString());
-
-                int kini = svc.GiliranKini(ServiceKind.Web);
-                svc.StartWebAsync(new Profile(), null, null, null, kini).Wait();
-                Ok("Start dengan giliran terkini tetap dijalankan",
-                   svc.WebState == ServiceState.Gagal, svc.WebState.ToString());
-
-                var db = new ServiceManager();
-                int awalDb = db.GiliranKini(ServiceKind.Db);
-                db.StopDbGracefullyAsync(null, null).Wait();
-                Ok("Start MySQL dengan giliran basi juga batal",
-                   !db.StartDbAsync(new Profile(), null, awalDb).Result && db.DbState == ServiceState.Berhenti,
-                   db.DbState.ToString());
-            }
-
-            // StopAll harus mengosongkan ketiganya, bukan sebagian.
-            sm.PasangWeb(proses);
-            sm.StopAll();
-            Ok("StopAll mengosongkan rujukan web", sm.AmbilLepasWeb() == null);
-            Ok("StopAll menyetel keadaan jadi berhenti",
-               sm.WebState == ServiceState.Berhenti && sm.DbState == ServiceState.Berhenti);
-
-            proses.Dispose();
-            lain.Dispose();
         }
 
         /// <summary>
@@ -920,6 +695,7 @@ namespace Phoron.Tests
         {
             Bagian("Versi yang tidak dipakai");
             var akarLama = Paths.Root;
+            EngineUji u = null;
             var akar = Path.Combine(Path.GetTempPath(),
                                     "phoron-pakai-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             try
@@ -955,7 +731,8 @@ namespace Phoron.Tests
                     "apache=httpd-2.4.57-win64-VS16" + Environment.NewLine +
                     "mysql=" + Environment.NewLine);
 
-                var e = new Engine();
+                u = new EngineUji();
+                var e = u.E;
                 e.Reload();
                 Ok("Folder bin tiruan terbaca",
                    e.Of(BinKind.MySql).Count() == 2, e.Of(BinKind.MySql).Count().ToString());
@@ -988,28 +765,12 @@ namespace Phoron.Tests
                 e.Active.MySqlId = "";
                 Ok("Dikosongkan lagi, MySQL kembali tidak dipakai", e.MySql == null);
 
-                // Menyalakan layanan yang memang tidak dipakai bukan kegagalan.
-                // Dulu jalur web berakhir dengan keadaan Gagal - titik MERAH di
-                // layar - untuk profil yang sengaja hanya menjalankan MySQL.
-                Ok("Menyalakan MySQL yang tidak dipakai tidak dianggap gagal",
-                   !e.StartDbAsync().Result
-                   && e.Services.DbState == ServiceState.Berhenti,
-                   e.Services.DbState.ToString());
-
                 e.Active.ApacheId = "";
                 Ok("Profil tanpa web server tidak memakai web", !e.Active.PakaiWeb);
-                Ok("Menyalakan web yang tidak dipakai tidak dianggap gagal",
-                   !e.StartWebAsync().Result
-                   && e.Services.WebState == ServiceState.Berhenti,
-                   e.Services.WebState.ToString());
-
-                // Dan keadaannya dikatakan apa adanya di riwayat, bukan didiamkan.
-                Ok("Alasannya dicatat di Aktivitas",
-                   e.Riwayat().Any(x => x.Teks.Contains("tidak memakai web server")),
-                   string.Join(" | ", e.Riwayat().Select(x => x.Teks).ToArray()));
             }
             finally
             {
+                if (u != null) u.Dispose();
                 Paths.Root = akarLama;
                 try { Directory.Delete(akar, true); } catch { }
             }
@@ -1089,74 +850,6 @@ namespace Phoron.Tests
                    PortCheck.Conflicts(tanpaWeb, false).Count == 0);
             }
             finally { try { pendengar.Stop(); } catch { } }
-
-            UjiKonfigurasiIkutWebServer();
-        }
-
-        /// <summary>
-        /// Konfigurasi yang ditulis harus mengikuti web server YANG DIPILIH
-        /// profil, bukan paket mana yang kebetulan tersedia.
-        ///
-        /// Bentuk lamanya - "nginx kalau ada, kalau tidak Apache" - membuat
-        /// profil bernginx yang versinya dikosongkan diam-diam menghasilkan
-        /// konfigurasi Apache, dan keluhannya selalu menyebut Apache walau yang
-        /// dipilih profil itu Nginx.
-        /// </summary>
-        static void UjiKonfigurasiIkutWebServer()
-        {
-            var akarLama = Paths.Root;
-            var akar = Path.Combine(Path.GetTempPath(),
-                                    "phoron-webcfg-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            try
-            {
-                Directory.CreateDirectory(akar);
-                Paths.Root = akar;
-
-                var apache = new BinPackage
-                {
-                    Kind = BinKind.Apache,
-                    Id = "httpd-2.4.57-win64-VS16",
-                    Version = "2.4.57",
-                    Path = Path.Combine(akar, "apache-palsu"),
-                };
-                var situs = new List<Site>();
-
-                // Profil bernginx, versi Nginx dikosongkan, Apache kebetulan ada.
-                var pNginx = new Profile
-                {
-                    Name = "Nginx tanpa versi",
-                    WebServer = "nginx",
-                    NginxId = "",
-                    ApacheId = apache.Id,
-                };
-                var rNginx = ConfigWriter.Build(pNginx, null, apache, null, null, situs);
-                Ok("Profil bernginx tidak menghasilkan konfigurasi Apache",
-                   rNginx.HttpdConf == null, rNginx.HttpdConf ?? "(null)");
-                Ok("Keluhannya tidak menyebut Apache untuk profil bernginx",
-                   !rNginx.Warnings.Any(w => w.Contains("Apache")),
-                   string.Join(" | ", rNginx.Warnings.ToArray()));
-
-                // Profil yang sengaja tanpa web server: tidak ada keluhan sama sekali.
-                var pTanpaWeb = new Profile { Name = "MySQL saja", WebServer = "apache", ApacheId = "" };
-                var rTanpa = ConfigWriter.Build(pTanpaWeb, null, apache, null, null, situs);
-                Ok("Profil tanpa web server tidak menghasilkan konfigurasi web",
-                   rTanpa.HttpdConf == null && rTanpa.NginxConf == null);
-                Ok("Profil tanpa web server tidak dikeluhkan",
-                   rTanpa.Warnings.Count == 0,
-                   string.Join(" | ", rTanpa.Warnings.ToArray()));
-
-                // Sisi sebaliknya: web server yang DIMINTA tapi tidak ada tetap dikeluhkan.
-                var pMinta = new Profile { Name = "Nginx hilang", WebServer = "nginx", NginxId = "nginx-9.9.9" };
-                var rMinta = ConfigWriter.Build(pMinta, null, null, null, null, situs);
-                Ok("Web server yang diminta tapi tidak ada tetap dikeluhkan",
-                   rMinta.Warnings.Any(w => w.Contains("Nginx")),
-                   string.Join(" | ", rMinta.Warnings.ToArray()));
-            }
-            finally
-            {
-                Paths.Root = akarLama;
-                try { Directory.Delete(akar, true); } catch { }
-            }
         }
 
         /// <summary>Port tinggi yang sedang bebas, untuk dipakai percobaan.</summary>
@@ -1232,21 +925,21 @@ namespace Phoron.Tests
         }
 
         /// <summary>
-        /// Mematikan Virtual Host harus benar-benar mematikannya.
+        /// Mematikan Virtual Host harus benar-benar terlihat di UI.
         ///
-        /// Gejala yang diuji, diambil dari mesin pengguna: Virtual Host sudah
-        /// dimatikan dan tidak ada satu pun vhost per situs tersisa, TAPI nama
-        /// .test masih terdaftar di berkas hosts. Namanya jadi tetap menunjuk
-        /// 127.0.0.1 dan dijawab vhost bawaan - satu alamat membalas galat 500,
-        /// yang lain membalas isi proyek yang sama sekali berbeda. Alamat yang
-        /// "jalan" tapi menampilkan hal yang salah lebih menyesatkan daripada
-        /// alamat yang jelas-jelas tidak ada.
+        /// Tanpa Virtual Host, nama .test tidak dilayani vhost mana pun - dan
+        /// kalau masih tertinggal di berkas hosts, ia dijawab vhost bawaan: satu
+        /// alamat membalas galat 500, yang lain isi proyek yang sama sekali
+        /// berbeda. Mengosongkan blok hosts urusan daemon (diuji di daemon/);
+        /// yang dijaga di sini adalah alamat yang DITAMPILKAN, catatan nama, dan
+        /// tawaran mendaftarkan nama.
         /// </summary>
         static void UjiVirtualHostMati()
         {
             Bagian("Virtual Host dimatikan");
             var akarLama = Paths.Root;
             var hostsLama = Paths.HostsFile;
+            EngineUji u = null;
             var akar = Path.Combine(Path.GetTempPath(),
                                     "phoron-vh-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             try
@@ -1282,7 +975,8 @@ namespace Phoron.Tests
                     "auto_vhost=1" + Environment.NewLine +
                     "kelola_hosts=1" + Environment.NewLine);
 
-                var e = new Engine();
+                u = new EngineUji();
+                var e = u.E;
                 e.Reload();
                 Ok("Keempat situs terbaca", e.Sites.Count == 4, e.Sites.Count.ToString());
                 Ok("Nama yang bentrok dicatat saat Virtual Host menyala",
@@ -1296,20 +990,24 @@ namespace Phoron.Tests
                 // --- Virtual Host menyala ---
                 Ok("Alamat memakai nama .test saat Virtual Host menyala",
                    e.SiteUrl(toko) == "http://toko.test/", e.SiteUrl(toko));
-                e.Apply();
-                Ok("Nama .test terdaftar di hosts saat Virtual Host menyala",
-                   HostsFile.AllNames().Contains("toko.test"));
+                Ok("Nama .test ditawarkan untuk didaftarkan saat Virtual Host menyala",
+                   HostsTool.SemuaNamaSitus().Contains("toko.test"),
+                   string.Join(", ", HostsTool.SemuaNamaSitus().ToArray()));
+                Ok("Nama yang belum ada di hosts terbaca belum terdaftar",
+                   HostsTool.BelumTerdaftar().Contains("toko.test"));
 
                 // --- Virtual Host dimatikan ---
+                // Settings.Save hanya mengirim ubah_setelan ke daemon; phoron.ini
+                // ditulis daemon, jadi di sini berkasnya ditulis sendiri - seperti
+                // yang akan dilakukan daemon - supaya HostsTool membacanya.
                 e.Settings.AutoVhost = false;
                 e.Settings.Save();
-                e.Apply();
-
-                Ok("Blok hosts dikosongkan saat Virtual Host dimatikan",
-                   !HostsFile.AllNames().Contains("toko.test"),
-                   string.Join(", ", HostsFile.AllNames().ToArray()));
-                Ok("Baris milik orang lain tetap selamat",
-                   File.ReadAllText(hosts).Contains("10.0.0.1 kantor.internal"));
+                File.WriteAllText(Paths.SettingsFile,
+                    "[umum]" + Environment.NewLine +
+                    "profil_aktif=uji" + Environment.NewLine +
+                    "auto_vhost=0" + Environment.NewLine +
+                    "kelola_hosts=1" + Environment.NewLine);
+                e.RefreshSites();
 
                 // Alamat yang ditampilkan harus yang BENAR-BENAR bekerja.
                 Ok("Alamat berubah jadi jalur localhost",
@@ -1334,9 +1032,7 @@ namespace Phoron.Tests
                 // --- dinyalakan lagi: harus pulih seutuhnya ---
                 e.Settings.AutoVhost = true;
                 e.Settings.Save();
-                e.Apply();
-                Ok("Dinyalakan lagi, nama .test kembali terdaftar",
-                   HostsFile.AllNames().Contains("toko.test"));
+                e.RefreshSites();
                 Ok("Dinyalakan lagi, alamatnya kembali memakai .test",
                    e.SiteUrl(toko) == "http://toko.test/", e.SiteUrl(toko));
                 Ok("Dinyalakan lagi, catatan nama host kembali muncul",
@@ -1344,6 +1040,7 @@ namespace Phoron.Tests
             }
             finally
             {
+                if (u != null) u.Dispose();
                 Paths.Root = akarLama;
                 Paths.HostsFile = hostsLama;
                 try { Directory.Delete(akar, true); } catch { }
@@ -1385,19 +1082,6 @@ namespace Phoron.Tests
             Ok("PHP terurut versi menurun",
                 php.Select(p => p.Parsed).SequenceEqual(php.Select(p => p.Parsed).OrderByDescending(v => v)));
 
-            var php5 = php.FirstOrDefault(p => p.Parsed.Major == 5);
-            var php7 = php.FirstOrDefault(p => p.Parsed.Major == 7);
-            var php8 = php.FirstOrDefault(p => p.Parsed.Major == 8);
-            if (php5 != null) Ok("Modul Apache PHP 5 = php5_module", BinScanner.ApacheModuleName(php5) == "php5_module");
-            if (php7 != null) Ok("Modul Apache PHP 7 = php7_module", BinScanner.ApacheModuleName(php7) == "php7_module");
-            if (php8 != null) Ok("Modul Apache PHP 8 = php_module", BinScanner.ApacheModuleName(php8) == "php_module");
-
-            if (php5 != null)
-                Ok("Ekstensi PHP 5 pakai nama berkas DLL",
-                    ConfigWriter.ExtensionValue(php5, "curl") == "php_curl.dll");
-            if (php8 != null)
-                Ok("Ekstensi PHP 8 pakai nama telanjang",
-                    ConfigWriter.ExtensionValue(php8, "curl") == "curl");
 
             var apache = pkgs.Where(p => p.Kind == BinKind.Apache).ToList();
             if (apache.Count > 0)
@@ -1564,47 +1248,6 @@ namespace Phoron.Tests
             Directory.Delete(kedua, true);
         }
 
-        static void UjiPhpIni()
-        {
-            Bagian("php.ini");
-            var php = Nyata().Where(p => p.Kind == BinKind.Php).ToList();
-            if (php.Count == 0) { Console.WriteLine("     dilewati: tidak ada PHP terpasang"); return; }
-
-            foreach (var v in php)
-            {
-                var profil = new Profile { Name = "Uji " + v.Version };
-                // Ekstensi dipilih dari yang benar-benar ada supaya uji ini menguji
-                // penulisan php.ini, bukan ketersediaan berkas DLL.
-                var tersedia = ConfigWriter.AvailableExtensions(v);
-                profil.PhpExtensions = tersedia.Where(x => x == "curl" || x == "mbstring" || x == "openssl").ToList();
-                profil.PhpIniOverrides["memory_limit"] = "333M";
-
-                var hasil = new ConfigWriter.Result();
-                var dir = ConfigWriter.WritePhpIni(profil, v, hasil);
-                var isi = File.ReadAllText(Path.Combine(dir, "php.ini"));
-
-                Ok(v.Version + ": extension_dir menunjuk folder ext yang benar",
-                    isi.Contains("extension_dir = \"" + Paths.Fwd(Path.Combine(v.Path, "ext")) + "\""));
-                Ok(v.Version + ": memory_limit dari profil dipakai", isi.Contains("333M"));
-
-                // php.exe sendiri yang jadi hakim: kalau ada direktif salah bentuk
-                // atau DLL tidak cocok, ia mencetak peringatan ke stderr.
-                var res = Shell.Run(v.MainExe, "-c \"" + dir + "\" -m", v.Path, 30000);
-                var modul = res.StdOut.Split('\n').Select(l => l.Trim().ToLowerInvariant()).ToList();
-                Ok(v.Version + ": php.exe menerima php.ini tanpa keluhan",
-                    !res.StdErr.ToLowerInvariant().Contains("unable to load"),
-                    res.StdErr.Trim());
-                foreach (var ext in profil.PhpExtensions)
-                    Ok(v.Version + ": ekstensi " + ext + " benar-benar dimuat",
-                        modul.Contains(ext), string.Join(",", modul.Take(6)));
-
-                var limit = Shell.Run(v.MainExe, "-c \"" + dir + "\" -r \"echo ini_get('memory_limit');\"",
-                                      v.Path, 30000);
-                Ok(v.Version + ": memory_limit terbaca PHP sebagai 333M",
-                    limit.StdOut.Trim() == "333M", limit.All);
-            }
-        }
-
         static void UjiDaftarEkstensiTersedia()
         {
             Bagian("Daftar ekstensi tersedia");
@@ -1620,7 +1263,7 @@ namespace Phoron.Tests
             File.WriteAllText(Path.Combine(ext, "catatan.txt"), "x");
             var php = new BinPackage { Kind = BinKind.Php, Id = "php-ext", Path = palsu, Version = "5.6.40" };
 
-            var daftar = ConfigWriter.AvailableExtensions(php);
+            var daftar = PhpLokal.AvailableExtensions(php);
             Ok("Hanya berkas .dll sungguhan yang terdaftar",
                 daftar.SequenceEqual(new[] { "mbstring", "oci8_12c" }),
                 string.Join(",", daftar));
@@ -1636,7 +1279,7 @@ namespace Phoron.Tests
             foreach (var e in new[] { "curl", "openssl", "gd2", "mysqli", "tidak_disarankan" })
                 File.WriteAllText(Path.Combine(ext, "php_" + e + ".dll"), "x");
 
-            var baku = ConfigWriter.EkstensiDisarankan(php);
+            var baku = PhpLokal.EkstensiDisarankan(php);
             Ok("PHP baru unduh dapat daftar baku, bukan kosong", baku.Count > 0,
                 string.Join(",", baku));
             Ok("Daftar baku memuat mbstring", baku.Contains("mbstring"), string.Join(",", baku));
@@ -1650,209 +1293,55 @@ namespace Phoron.Tests
 
             // php.ini yang SUDAH mengaktifkan sesuatu selalu menang atas daftar baku.
             File.WriteAllText(Path.Combine(palsu, "php.ini"), "extension=php_oci8_12c.dll\n");
-            var dariIni = ConfigWriter.EkstensiDisarankan(php);
+            var dariIni = PhpLokal.EkstensiDisarankan(php);
             Ok("php.ini yang sudah ada mengalahkan daftar baku",
                 dariIni.SequenceEqual(new[] { "oci8_12c" }), string.Join(",", dariIni));
 
             Directory.Delete(palsu, true);
+
+            UjiEkstensiPhpIniDasar();
         }
 
-        static void UjiWarisanPhpIni()
+        /// <summary>
+        /// Tombol "Ambil dari php.ini asli" di halaman Ekstensi: yang dibaca
+        /// adalah php.ini yang SELAMA INI dipakai folder PHP itu (Laragon yang
+        /// menyetelnya bertahun-tahun), bukan bawaan vendor - dan bukan php.ini
+        /// keluaran Phoron sendiri. Urutannya harus sama dengan milik daemon.
+        /// </summary>
+        static void UjiEkstensiPhpIniDasar()
         {
-            Bagian("php.ini yang sudah ada dijadikan dasar");
-            // Kasus nyata: folder PHP dipinjam dari Laragon, yang menyetel
-            // short_open_tag=On bertahun-tahun. Memulai dari php.ini-development
-            // bawaan vendor mengembalikannya ke Off diam-diam, dan CodeIgniter
-            // beralih ke jalur eval() lalu gagal mengurai view-nya.
+            Bagian("Ekstensi dari php.ini dasar");
             var palsu = Path.Combine(Paths.Root, "php-warisan");
             Directory.CreateDirectory(Path.Combine(palsu, "ext"));
-            File.WriteAllText(Path.Combine(palsu, "php.ini-development"),
-                "short_open_tag = Off\nmemory_limit = 128M\nmax_input_vars = 1000\n");
+            File.WriteAllText(Path.Combine(palsu, "php.ini-development"), ";extension=php_mbstring.dll\nextension=php_bawaan.dll\n");
             File.WriteAllText(Path.Combine(palsu, "php.ini"),
-                "short_open_tag = On\nmemory_limit = 128M\nmax_input_vars = 5000\n");
-            var php = new BinPackage { Kind = BinKind.Php, Id = "php-warisan", Path = palsu, Version = "5.6.40" };
-
-            var profil = new Profile { Name = "Uji warisan" };
-            var dir = ConfigWriter.WritePhpIni(profil, php, new ConfigWriter.Result());
-            var isi = File.ReadAllText(Path.Combine(dir, "php.ini"));
-
-            Ok("short_open_tag dari php.ini yang dipakai ikut terbawa",
-                Regex.IsMatch(isi, @"(?m)^short_open_tag\s*=\s*On"),
-                Baris(isi, "short_open_tag"));
-            Ok("Setelan lain dari php.ini itu juga ikut",
-                Regex.IsMatch(isi, @"(?m)^max_input_vars\s*=\s*5000"),
-                Baris(isi, "max_input_vars"));
-
-            // Ekstensi ikut diambil alih ketika profil belum punya daftar sendiri.
-            File.WriteAllText(Path.Combine(palsu, "php.ini"),
-                "short_open_tag = On\nmax_input_vars = 5000\n"
+                "short_open_tag = On\n"
                 + "extension=php_mbstring.dll\n"
                 + "extension=php_exif.dll   ; harus setelah mbstring\n"
                 + ";extension=php_tidak_dipakai.dll\n"
-                + "extension=php_oci8_12c.dll\n");
-            foreach (var e in new[] { "mbstring", "exif", "oci8_12c" })
-                File.WriteAllText(Path.Combine(palsu, "ext", "php_" + e + ".dll"), "x");
+                + "zend_extension=\"php_xdebug.dll\"\n"
+                + "extension=oci8_12c\n");
+            var php = new BinPackage { Kind = BinKind.Php, Id = "php-warisan", Path = palsu, Version = "5.6.40" };
 
-            var profilKosong = new Profile { Name = "Belum punya daftar" };
-            var r2 = new ConfigWriter.Result();
-            var isiAdopsi = File.ReadAllText(Path.Combine(
-                ConfigWriter.WritePhpIni(profilKosong, php, r2), "php.ini"));
-            Ok("Ekstensi aktif diambil alih dari php.ini dasar",
-                r2.AdoptedExtensions != null
-                && r2.AdoptedExtensions.SequenceEqual(new[] { "mbstring", "exif", "oci8_12c" }),
-                r2.AdoptedExtensions == null ? "null" : string.Join(",", r2.AdoptedExtensions));
-            Ok("Ekstensi yang dikomentari tidak ikut",
-                r2.AdoptedExtensions != null && !r2.AdoptedExtensions.Contains("tidak_dipakai"));
-            Ok("mbstring benar-benar ditulis ke php.ini hasil",
-                Regex.IsMatch(isiAdopsi, @"(?m)^extension\s*=\s*php_mbstring\.dll"),
-                Baris(isiAdopsi, "extension = php_mbstring"));
-            Ok("Urutan dipertahankan (exif setelah mbstring)",
-                isiAdopsi.IndexOf("php_mbstring.dll", StringComparison.Ordinal)
-                    < isiAdopsi.IndexOf("php_exif.dll", StringComparison.Ordinal));
+            var dasar = PhpLokal.EkstensiDariPhpIniDasar(php);
+            Ok("php.ini yang dipakai didahulukan atas bawaan vendor, urutannya dipertahankan",
+                dasar.SequenceEqual(new[] { "mbstring", "exif", "xdebug", "oci8_12c" }), string.Join(",", dasar));
+            Ok("Ekstensi yang dikomentari tidak ikut", !dasar.Contains("tidak_dipakai"));
 
-            // Profil yang SUDAH punya daftar tidak boleh diambil alih.
-            var profilPunya = new Profile { Name = "Sudah punya" };
-            profilPunya.PhpExtensions.Add("oci8_12c");
-            var r2b = new ConfigWriter.Result();
-            var isiPunya = File.ReadAllText(Path.Combine(
-                ConfigWriter.WritePhpIni(profilPunya, php, r2b), "php.ini"));
-            Ok("Profil yang sudah punya daftar tidak diambil alih", r2b.AdoptedExtensions == null);
-            Ok("Daftar profil yang dipakai, bukan daftar berkas dasar",
-                !Regex.IsMatch(isiPunya, @"(?m)^extension\s*=\s*php_mbstring\.dll"));
-
-            // Profil tetap berkuasa di atas berkas dasar.
-            profil.PhpIniOverrides["short_open_tag"] = "Off";
-            var isi2 = File.ReadAllText(Path.Combine(
-                ConfigWriter.WritePhpIni(profil, php, new ConfigWriter.Result()), "php.ini"));
-            Ok("Penimpaan profil mengalahkan php.ini dasar",
-                Regex.IsMatch(isi2, @"(?m)^short_open_tag\s*=\s*Off"),
-                Baris(isi2, "short_open_tag"));
-
-            // php.ini yang ternyata keluaran Phoron tidak boleh dipakai sebagai dasar.
-            File.WriteAllText(Path.Combine(palsu, "php.ini"), isi);
-            var isi3 = File.ReadAllText(Path.Combine(
-                ConfigWriter.WritePhpIni(new Profile { Name = "Uji" }, php, new ConfigWriter.Result()), "php.ini"));
-            Ok("Keluaran Phoron tidak dijadikan dasar (tidak menumpuk)",
-                isi3.Length < isi.Length + 200,
-                isi.Length + " lalu " + isi3.Length);
-
-            Directory.Delete(palsu, true);
-        }
-
-        /// <summary>Baris pertama yang memuat sebuah kunci - dipakai untuk pesan kegagalan.</summary>
-        static string Baris(string teks, string kunci)
-        {
-            foreach (var l in teks.Split('\n'))
-                if (l.TrimStart().StartsWith(kunci, StringComparison.OrdinalIgnoreCase)) return l.Trim();
-            return "(tidak ada baris " + kunci + ")";
-        }
-
-        static void UjiPhpIniKeFolderPhp()
-        {
-            Bagian("php.ini di dalam folder PHP");
-            // Folder PHP TIRUAN di dalam sandbox. Uji ini tidak boleh menyentuh
-            // folder PHP sungguhan: di mesin pengembang, folder itu milik Laragon.
-            var palsu = Path.Combine(Paths.Root, "php-palsu");
-            Directory.CreateDirectory(Path.Combine(palsu, "ext"));
-            File.WriteAllText(Path.Combine(palsu, "php.ini-development"),
-                "memory_limit = 128M\nextension=php_bawaan.dll\n");
+            // Keluaran Phoron sendiri bukan keadaan "sebelum Phoron": dilewati.
             File.WriteAllText(Path.Combine(palsu, "php.ini"),
-                "; punya pengelola lain\nmemory_limit = 999M\nextension=php_punya_orang.dll\n");
-            var php = new BinPackage { Kind = BinKind.Php, Id = "php-palsu", Path = palsu, Version = "8.3.0" };
+                "; Berkas ini dibuat otomatis oleh Phoron\nextension=php_buatan.dll\n");
+            dasar = PhpLokal.EkstensiDariPhpIniDasar(php);
+            Ok("php.ini keluaran Phoron tidak dijadikan dasar",
+                dasar.SequenceEqual(new[] { "bawaan" }), string.Join(",", dasar));
 
-            var profil = new Profile { Name = "Uji ini" };
-            profil.PhpIniOverrides["memory_limit"] = "256M";
-
-            var r1 = new ConfigWriter.Result();
-            var dir = ConfigWriter.WritePhpIni(profil, php, r1, true);
-            Ok("php.ini ditulis ke folder PHP", dir == palsu, dir);
-
-            var cadangan = Path.Combine(palsu, "php.ini.sebelum-phoron");
-            Ok("php.ini asli dicadangkan", File.Exists(cadangan));
-            Ok("Cadangan berisi berkas asli, bukan hasil Phoron",
-                File.ReadAllText(cadangan).Contains("punya pengelola lain"));
-
-            var isi1 = File.ReadAllText(Path.Combine(palsu, "php.ini"));
-            Ok("Nilai dari profil dipakai", isi1.Contains("256M"));
-            Ok("Ekstensi pengelola lain dimatikan",
-                !isi1.Contains("\nextension=php_punya_orang.dll"));
-
-            // Ditulis dua kali: berkas tidak boleh menumpuk karena memakai
-            // keluarannya sendiri sebagai dasar.
-            ConfigWriter.WritePhpIni(profil, php, new ConfigWriter.Result(), true);
-            var isi2 = File.ReadAllText(Path.Combine(palsu, "php.ini"));
-            Ok("Penulisan kedua tidak menggandakan isi", isi1.Length == isi2.Length,
-                isi1.Length + " lalu " + isi2.Length);
-            Ok("Cadangan tidak ditimpa hasil Phoron",
-                File.ReadAllText(cadangan).Contains("punya pengelola lain"));
-
-            // Folder PHP di luar bin milik Phoron harus memicu peringatan.
-            var r3 = new ConfigWriter.Result();
-            ConfigWriter.WritePhpIni(profil, php, r3, true);
-            Ok("Folder PHP pinjaman diperingatkan",
-                r3.Warnings.Any(w => w.Contains("TIDAK milik Phoron")),
-                string.Join(" | ", r3.Warnings));
-
-            // Baku (mati) tetap menulis ke etc\ dan tidak menyentuh folder PHP.
-            File.WriteAllText(Path.Combine(palsu, "php.ini"), "; disentuh pengelola lain\n");
-            var r4 = new ConfigWriter.Result();
-            var dir4 = ConfigWriter.WritePhpIni(profil, php, r4, false);
-            Ok("Baku menulis ke etc\\php", dir4 == Path.Combine(Paths.Etc, "php", php.Id), dir4);
-            Ok("Baku tidak menyentuh php.ini folder PHP",
-                File.ReadAllText(Path.Combine(palsu, "php.ini")) == "; disentuh pengelola lain\n");
+            // Salinan asli yang disimpan Phoron selalu paling dipercaya.
+            File.WriteAllText(Path.Combine(palsu, "php.ini.sebelum-phoron"), "extension=php_asli.dll\n");
+            dasar = PhpLokal.EkstensiDariPhpIniDasar(php);
+            Ok("php.ini.sebelum-phoron paling didahulukan", dasar.SequenceEqual(new[] { "asli" }), string.Join(",", dasar));
+            Ok("PHP null tidak meledak", PhpLokal.EkstensiDariPhpIniDasar(null).Count == 0);
 
             Directory.Delete(palsu, true);
-        }
-
-        static void UjiBeranda()
-        {
-            Bagian("Beranda Phoron");
-            var profil = new Profile { Name = "Uji beranda", HttpPort = 8080, MySqlPort = 3307 };
-            var situs = new List<Site>
-            {
-                new Site { Folder = "toko", Path = @"C:\proyek\toko", HostName = "toko.test" },
-                // Nama yang memuat petik dan garis miring terbalik: satu saja
-                // cukup merusak seluruh halaman kalau kutipnya tidak diamankan.
-                new Site { Folder = "d'Art" + @"\beta", Path = @"C:\proyek\d'Art", HostName = "d-art.test" },
-            };
-            var php = new BinPackage { Kind = BinKind.Php, Id = "php-uji", Version = "8.3.0" };
-            Beranda.Tulis(profil, situs, php, null, null);
-
-            var berkas = Path.Combine(Beranda.Folder, "index.php");
-            Ok("Beranda ditulis ke etc\\dashboard", File.Exists(berkas), berkas);
-            var isi = File.ReadAllText(berkas);
-            Ok("Nama profil ikut disuntikkan", isi.Contains("Uji beranda"));
-            Ok("Port situs mengikuti profil", isi.Contains("http://toko.test:8080/"));
-            Ok("Petik dalam nama diamankan", isi.Contains(@"d\'Art"), Baris(isi, "  array('nama'"));
-            Ok("Beranda TIDAK ditulis ke folder proyek",
-                !File.Exists(Path.Combine(SiteScanner.DocumentRoot(profil), "index.php"))
-                || !File.ReadAllText(Path.Combine(SiteScanner.DocumentRoot(profil), "index.php")).Contains("Uji beranda"));
-
-            var daftarPhp = Nyata().Where(x => x.Kind == BinKind.Php).ToList();
-            if (daftarPhp.Count == 0) { Console.WriteLine("     dilewati: tidak ada PHP terpasang"); return; }
-            foreach (var v in daftarPhp)
-            {
-                var res = Shell.Run(v.MainExe, "-n -l \"" + berkas + "\"", v.Path, 30000);
-                Ok(v.Version + ": beranda lolos php -l", res.Ok, res.All.Trim());
-            }
-        }
-
-        static void UjiHalamanSambutan()
-        {
-            Bagian("Halaman sambutan");
-            var php = Nyata().Where(p => p.Kind == BinKind.Php).ToList();
-            if (php.Count == 0) { Console.WriteLine("     dilewati: tidak ada PHP terpasang"); return; }
-
-            var file = Path.Combine(Paths.Tmp, "sambutan.php");
-            File.WriteAllText(file, Engine.HalamanSambutan(), new System.Text.UTF8Encoding(false));
-
-            // Halaman ini ikut dikirim ke pengguna, jadi harus sah di SEMUA versi
-            // PHP yang bisa dipilih - termasuk 5.6, yang tidak mengenal "??".
-            foreach (var v in php)
-            {
-                var res = Shell.Run(v.MainExe, "-n -l \"" + file + "\"", v.Path, 30000);
-                Ok(v.Version + ": halaman sambutan lolos php -l", res.Ok, res.All.Trim());
-            }
         }
 
         static void UjiUmpanAtom()
@@ -1915,11 +1404,19 @@ namespace Phoron.Tests
             var akarLama = Paths.Root;
             var akar = Path.Combine(Path.GetTempPath(),
                                     "phoron-riwayat-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            EngineUji u = null;
             try
             {
                 Directory.CreateDirectory(akar);
                 Paths.Root = akar;
-                var e = new Engine();
+                u = new EngineUji();
+                var e = u.E;
+                // Tersambung, Say dikirim ke daemon dan baru masuk riwayat saat
+                // kembali sebagai kabar log. Riwayat yang dipegang Engine sendiri
+                // diuji lewat jalur saat daemon tidak tersambung - jalur yang
+                // sama yang menampung kabar log.
+                u.Daemon.Dispose();
+                Ok("Daemon uji terputus", TungguSampai(() => !u.Klien.Aktif));
 
                 Ok("Riwayat mula-mula kosong", e.Riwayat().Count == 0);
 
@@ -1950,9 +1447,10 @@ namespace Phoron.Tests
                 Ok("Baris paling awal sudah tidak ada",
                    !penuh.Any(x => x.Teks == "baris pertama"));
 
-                // Say juga menulis ke berkas; keduanya tidak boleh saling ganggu.
-                Ok("phoron.log tetap ditulis",
-                   File.Exists(Path.Combine(Paths.Logs, "phoron.log")));
+                // phoron.log milik daemon: UI tidak ikut menulisnya, bahkan saat
+                // daemon tidak tersambung.
+                Ok("phoron.log tidak ditulis UI",
+                   !File.Exists(Path.Combine(Paths.Logs, "phoron.log")));
 
                 e.Say(null);
                 Ok("Teks null tidak membuat pencatat meledak",
@@ -1960,6 +1458,7 @@ namespace Phoron.Tests
             }
             finally
             {
+                if (u != null) u.Dispose();
                 Paths.Root = akarLama;
                 try { Directory.Delete(akar, true); } catch { }
             }
@@ -2010,312 +1509,6 @@ namespace Phoron.Tests
             Ok("Warnanya berbeda satu sama lain",
                LogWarna.Heks(JenisPesan.Galat) != LogWarna.Heks(JenisPesan.Peringatan)
                && LogWarna.Heks(JenisPesan.Peringatan) != LogWarna.Heks(JenisPesan.Berhasil));
-        }
-
-        static void UjiKonfigurasiNginx()
-        {
-            Bagian("nginx.conf (diuji nginx.exe sungguhan)");
-            // Selama ini hanya httpd.conf yang diuji dengan binernya sendiri, dan
-            // nginx.conf lolos begitu saja - padahal ia meng-include
-            // "fastcgi_params" sebagai nama telanjang, yang membuat nginx menolak
-            // start dengan "CreateFile() ... failed (2)". Uji inilah yang
-            // seharusnya menangkapnya sejak awal.
-            var nginx = Nyata().FirstOrDefault(p => p.Kind == BinKind.Nginx);
-            if (nginx == null) { Console.WriteLine("     dilewati: tidak ada Nginx terpasang"); return; }
-            var php = Nyata().FirstOrDefault(p => p.Kind == BinKind.Php);
-
-            Directory.CreateDirectory(Path.Combine(Paths.Www, "situs-nginx"));
-            File.WriteAllText(Path.Combine(Paths.Www, "situs-nginx", "index.php"), "<?php echo 1;");
-            // Nama panjang yang nyata: "bandarmasih-mobile-pm-service.test" 34
-            // karakter, sedangkan baku server_names_hash_bucket_size cuma 32.
-            // nginx menolak SELURUH konfigurasi, bukan cuma situs itu.
-            Directory.CreateDirectory(Path.Combine(Paths.Www, "bandarmasih-mobile-pm-service"));
-            File.WriteAllText(Path.Combine(Paths.Www, "bandarmasih-mobile-pm-service", "index.php"),
-                              "<?php echo 1;");
-
-            var profil = new Profile
-            {
-                Name = "Uji Nginx",
-                WebServer = "nginx",
-                NginxId = nginx.Id,
-                PhpId = php != null ? php.Id : "",
-                HttpPort = 8080,
-            };
-            var situs = SiteScanner.Scan(profil);
-            var hasil = ConfigWriter.Build(profil, php, null, null, nginx, situs);
-
-            Ok("nginx.conf terbentuk", hasil.NginxConf != null && File.Exists(hasil.NginxConf));
-            if (hasil.NginxConf == null) return;
-
-            var isi = File.ReadAllText(hasil.NginxConf);
-            Ok("fastcgi_params di-include dengan jalur penuh, bukan nama telanjang",
-               !Regex.IsMatch(isi, @"include\s+fastcgi_params\s*;"), "masih ada nama telanjang");
-            Ok("Situs bernama panjang ikut terdaftar",
-               isi.IndexOf("bandarmasih-mobile-pm-service", StringComparison.OrdinalIgnoreCase) >= 0);
-            Ok("Ukuran ember hash cukup untuk nama terpanjang",
-               ConfigWriter.EmberHash(new[] { "bandarmasih-mobile-pm-service.test" }) >= 64,
-               ConfigWriter.EmberHash(new[] { "bandarmasih-mobile-pm-service.test" }).ToString());
-            Ok("Nama sangat panjang menaikkan embernya lagi",
-               ConfigWriter.EmberHash(new[] { new string('a', 120) }) >= 128,
-               ConfigWriter.EmberHash(new[] { new string('a', 120) }).ToString());
-            Ok("Banyak situs menaikkan kapasitas tabel",
-               ConfigWriter.MaksHash(500) > ConfigWriter.MaksHash(10));
-
-            foreach (Match m in Regex.Matches(isi, "include\\s+\"([^\"]+)\""))
-                Ok("Berkas yang di-include ada: " + Path.GetFileName(m.Groups[1].Value),
-                   File.Exists(m.Groups[1].Value), m.Groups[1].Value);
-
-            // Hakim sesungguhnya: nginx sendiri. -t menguraikan seluruh berkas,
-            // termasuk setiap include, lalu menolak kalau ada yang tidak ada.
-            var res = Shell.Run(nginx.MainExe, "-t -c \"" + hasil.NginxConf + "\" -p \"" + nginx.Path + "\"",
-                                nginx.Path, 30000);
-            Ok("nginx.exe -t menerima konfigurasi",
-               res.All.IndexOf("test is successful", StringComparison.OrdinalIgnoreCase) >= 0,
-               res.All);
-
-            // Dua sakelar yang dulu hanya dihormati Apache. Dengan Nginx, log
-            // akses tetap ditulis walau "Catat log rinci" mati, dan beranda tidak
-            // pernah muncul di http://localhost/ walau sakelarnya menyala.
-            Ok("Beranda di akar: alamat akar persis diarahkan ke beranda",
-               isi.Contains("location = / { rewrite ^ " + Beranda.Alias + "/index.php last; }"),
-               "tidak ada location = /");
-            Ok("Beranda di akar: HANYA di server bawaan, bukan di situs proyek",
-               Regex.Matches(isi, @"location = / ").Count == 1,
-               Regex.Matches(isi, @"location = / ").Count + " kali");
-            Ok("Log rinci menyala: access_log ditulis",
-               isi.Contains("nginx-access.log") && !isi.Contains("access_log off"), "");
-
-            var hasil2 = ConfigWriter.Build(profil, php, null, null, nginx, situs,
-                                            false, false, false, true);
-            var isi2 = File.ReadAllText(hasil2.NginxConf);
-            Ok("Log rinci mati: access_log off", isi2.Contains("access_log off;"),
-               "log akses tetap ditulis walau sakelarnya mati");
-            Ok("Beranda di akar mati: tidak ada pengalihan", !isi2.Contains("location = /"), "");
-            var res2 = Shell.Run(nginx.MainExe, "-t -c \"" + hasil2.NginxConf + "\" -p \"" + nginx.Path + "\"",
-                                 nginx.Path, 30000);
-            Ok("nginx.exe -t menerima konfigurasi dengan kedua sakelar mati",
-               res2.All.IndexOf("test is successful", StringComparison.OrdinalIgnoreCase) >= 0, res2.All);
-        }
-
-        static void UjiKonfigurasiApache()
-        {
-            Bagian("httpd.conf (diuji httpd.exe sungguhan)");
-            var pkgs = Nyata();
-            var apaches = pkgs.Where(p => p.Kind == BinKind.Apache).ToList();
-            var phps = pkgs.Where(p => p.Kind == BinKind.Php).ToList();
-            if (apaches.Count == 0) { Console.WriteLine("     dilewati: tidak ada Apache terpasang"); return; }
-
-            Directory.CreateDirectory(Path.Combine(Paths.Www, "situs-uji"));
-            File.WriteAllText(Path.Combine(Paths.Www, "situs-uji", "index.php"), "<?php echo 1;");
-
-            foreach (var apache in apaches)
-            {
-                // Tiap Apache dipasangkan dengan PHP yang ARSITEKTURNYA sepadan
-                // dan toolsetnya sama - aturan yang sama persis dipakai
-                // ProfileStore.PickApache untuk pengguna. Mencocokkan toolset
-                // saja pernah memasangkan PHP x86 milik XAMPP dengan Apache x64,
-                // dan httpd menolaknya dengan "%1 is not a valid Win32
-                // application" yang tidak menyebut sebabnya.
-                var php = phps.FirstOrDefault(p => ProfileStore.ArsitekturSepadan(p.Arch, apache.Arch)
-                                               && string.Equals(p.Compiler, apache.Compiler,
-                                                                StringComparison.OrdinalIgnoreCase));
-                var profil = new Profile
-                {
-                    Name = "Uji " + apache.Id,
-                    ApacheId = apache.Id,
-                    PhpId = php != null ? php.Id : "",
-                    HttpPort = 8080,
-                    HttpsPort = 8443,
-                };
-                var situs = SiteScanner.Scan(profil);
-                var hasil = ConfigWriter.Build(profil, php, apache, null, null, situs);
-
-                Ok(apache.Id + ": httpd.conf terbentuk",
-                    hasil.HttpdConf != null && File.Exists(hasil.HttpdConf));
-                if (hasil.HttpdConf == null) continue;
-
-                var isi = File.ReadAllText(hasil.HttpdConf);
-                Ok(apache.Id + ": ServerRoot menunjuk paket yang dipilih",
-                    isi.Contains(Paths.Fwd(apache.Path)));
-                Ok(apache.Id + ": port profil dipakai, hanya di 127.0.0.1", isi.Contains("Listen 127.0.0.1:8080"));
-                Ok(apache.Id + ": tidak ada Include ke luar milik pengelola lain",
-                    !isi.Contains("C:/laragon/etc") && !isi.Contains("C:\\laragon\\etc"));
-
-                if (php != null)
-                {
-                    var modPhp = File.ReadAllText(Path.Combine(Paths.EtcApache, "mod_php.conf"));
-                    Ok(apache.Id + ": mod_php menunjuk DLL PHP " + php.Version,
-                        modPhp.Contains(BinScanner.ApacheModuleName(php)));
-                }
-
-                // Hakim sesungguhnya.
-                var res = Shell.Run(Path.Combine(apache.Path, "bin", "httpd.exe"),
-                    "-f \"" + hasil.HttpdConf + "\" -d \"" + apache.Path + "\" -t",
-                    apache.Path, 60000, ServiceManager.EnvFor(php));
-                Ok(apache.Id + ": httpd.exe -t menerima konfigurasi", res.Ok, res.All.Trim());
-
-                // Vhost otomatis harus benar-benar dikenali Apache, bukan sekadar
-                // ada berkasnya.
-                var vhosts = Shell.Run(Path.Combine(apache.Path, "bin", "httpd.exe"),
-                    "-f \"" + hasil.HttpdConf + "\" -d \"" + apache.Path + "\" -S",
-                    apache.Path, 60000, ServiceManager.EnvFor(php));
-                Ok(apache.Id + ": vhost situs-uji.test terdaftar",
-                    vhosts.All.Contains("situs-uji.test"), vhosts.All.Trim());
-            }
-
-            // Vhost milik folder yang sudah dihapus harus ikut hilang, kalau tidak
-            // Apache menolak start karena DocumentRoot-nya tidak ada lagi.
-            var sisa = Directory.GetFiles(Paths.SitesEnabled, "auto.*.conf");
-            Directory.Delete(Path.Combine(Paths.Www, "situs-uji"), true);
-            var apache2 = apaches[0];
-            var profil2 = new Profile { ApacheId = apache2.Id, HttpPort = 8080 };
-            ConfigWriter.Build(profil2, null, apache2, null, null, SiteScanner.Scan(profil2));
-            Ok("Vhost folder yang dihapus ikut dibersihkan",
-                !Directory.GetFiles(Paths.SitesEnabled, "auto.*.conf")
-                          .Any(f => f.Contains("situs-uji")),
-                "sebelumnya " + sisa.Length + " berkas");
-        }
-
-        static void UjiHosts()
-        {
-            Bagian("HostsFile");
-            // Berkas hosts sungguhan tidak disentuh; yang diuji adalah penyusunan
-            // bloknya, yang merupakan bagian paling gampang salah.
-            var contoh = new[]
-            {
-                "127.0.0.1 localhost",
-                "# komentar",
-                HostsFile.Begin,
-                "127.0.0.1\tlama.test",
-                HostsFile.End,
-                "10.0.0.1 kantor.internal",
-            };
-            var tanpaBlok = new List<string>(contoh);
-            int b = tanpaBlok.IndexOf(HostsFile.Begin);
-            int e = tanpaBlok.IndexOf(HostsFile.End);
-            tanpaBlok.RemoveRange(b, e - b + 1);
-            Ok("Blok Phoron bisa dipotong utuh", tanpaBlok.Count == 3);
-            Ok("Baris milik orang lain tidak ikut terpotong",
-                tanpaBlok.Contains("10.0.0.1 kantor.internal")
-                && tanpaBlok.Contains("127.0.0.1 localhost"));
-            Ok("Penanda blok tidak berubah bentuk",
-                HostsFile.Begin.StartsWith("#") && HostsFile.End.StartsWith("#"));
-        }
-
-        static void UjiHostsAman()
-        {
-            Bagian("Keselamatan berkas hosts");
-            // Berkas hosts sungguhan TIDAK disentuh: Paths.HostsFile dialihkan ke
-            // berkas sementara. Sebelum ada pengalihan itu, perilaku penulisan
-            // hosts tidak bisa diuji sama sekali - dan justru bagian itulah yang
-            // paling mahal kalau salah.
-            var akarLama = Paths.Root;
-            var hostsLama = Paths.HostsFile;
-            var akar = Path.Combine(Path.GetTempPath(),
-                                    "phoron-hosts-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            try
-            {
-                Directory.CreateDirectory(akar);
-                Paths.Root = akar;
-                var hosts = Path.Combine(akar, "hosts");
-                Paths.HostsFile = hosts;
-
-                var milikPengguna = new[]
-                {
-                    "127.0.0.1 localhost",
-                    "# catatan lama",
-                    "10.0.0.1 kantor.internal",
-                    "0.0.0.0 iklan.contoh",
-                };
-                File.WriteAllLines(hosts, milikPengguna);
-
-                HostsFile.Sync(new[] { "toko.test" });
-                var sesudah = File.ReadAllLines(hosts);
-                Ok("Blok Phoron ditulis", sesudah.Any(l => l.Contains("toko.test")));
-                Ok("Baris milik pengguna selamat semuanya",
-                   milikPengguna.All(m => sesudah.Contains(m)),
-                   string.Join(" | ", sesudah));
-
-                var asli = Path.Combine(HostsFile.FolderCadangan, HostsFile.NamaAsli);
-                Ok("Cadangan pertama bernama hosts-asli", File.Exists(asli));
-                Ok("Cadangan asli memuat keadaan sebelum Phoron menyentuhnya",
-                   File.Exists(asli) && File.ReadAllLines(asli).SequenceEqual(milikPengguna));
-
-                // Sinkron kedua MEMANG mencadangkan: keadaan awalnya sudah
-                // berbeda, sebab kini memuat blok Phoron. Itu keadaan baru yang
-                // pantas disimpan sebelum ditimpa.
-                //
-                // Nama kedua ditambahkan supaya memang ADA yang ditimpa. Sinkron
-                // dengan daftar yang sama persis tidak lagi menulis apa pun -
-                // lihat UjiHostsTanpaUbah - jadi tidak ada pula yang perlu
-                // dicadangkan.
-                var sesudahSatu = HostsFile.DaftarCadangan().Count;
-                HostsFile.Sync(new[] { "toko.test", "kedai.test" });
-                Ok("Keadaan yang berubah ikut tercadang",
-                   HostsFile.DaftarCadangan().Count == sesudahSatu + 1,
-                   sesudahSatu + " -> " + HostsFile.DaftarCadangan().Count);
-
-                // Yang harus dijamin: Apply() jalan tiap start dan tiap ganti
-                // profil, jadi sinkron yang tidak mengubah apa pun tidak boleh
-                // menumpuk berkas kembar.
-                var sebelum = HostsFile.DaftarCadangan().Count;
-                HostsFile.Sync(new[] { "toko.test", "kedai.test" });
-                HostsFile.Sync(new[] { "toko.test", "kedai.test" });
-                Ok("Sinkron berulang tanpa perubahan tidak menumpuk cadangan",
-                   HostsFile.DaftarCadangan().Count == sebelum,
-                   sebelum + " -> " + HostsFile.DaftarCadangan().Count);
-
-                // ---------------- inilah yang membuktikan kerusakannya ----------------
-                // Berkas hosts dikunci sehingga tidak bisa dibaca. Dulu
-                // pembacaannya memaafkan dan mengembalikan larik KOSONG; logika
-                // pemotongan blok jadi tidak berbuat apa-apa, dan berkasnya
-                // ditulis ulang hanya berisi blok Phoron. Seluruh baris milik
-                // pengguna lenyap, tanpa satu pun galat terangkat.
-                var isiSebelumDikunci = File.ReadAllText(hosts);
-                var melempar = false;
-                using (new FileStream(hosts, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                {
-                    try { HostsFile.Sync(new[] { "baru.test" }); }
-                    catch (Exception) { melempar = true; }
-                }
-                Ok("Gagal membaca hosts berarti gagal menulis", melempar);
-                Ok("Isi hosts tidak berubah sedikit pun saat pembacaannya gagal",
-                   File.ReadAllText(hosts) == isiSebelumDikunci);
-                Ok("Baris pengguna masih ada sesudah pembacaan yang gagal",
-                   milikPengguna.All(m => File.ReadAllLines(hosts).Contains(m)));
-
-                // Batas jumlah cadangan bertanggal.
-                for (int i = 0; i < 15; i++)
-                    AtomicFile.WriteAllLines(
-                        Path.Combine(HostsFile.FolderCadangan, "hosts-lama" + i + ".bak"),
-                        new[] { "cadangan lama " + i });
-                HostsFile.Sync(new[] { "lain.test" });   // isinya berubah, jadi memangkas
-                var bertanggal = HostsFile.DaftarCadangan().Count(c => !c.Asli);
-                Ok("Cadangan bertanggal dibatasi sepuluh",
-                   bertanggal == HostsFile.CadanganMaks, bertanggal.ToString());
-                Ok("Cadangan asli tidak ikut dipangkas", File.Exists(asli));
-
-                // Memulihkan.
-                var isiSekarang = File.ReadAllText(hosts);
-                HostsFile.Pulihkan(asli);
-                Ok("Pulihkan mengembalikan isi cadangan",
-                   File.ReadAllLines(hosts).SequenceEqual(milikPengguna),
-                   File.ReadAllText(hosts).Replace(Environment.NewLine, " | "));
-                Ok("Keadaan sebelum pemulihan ikut dicadangkan lebih dulu",
-                   HostsFile.DaftarCadangan().Any(c => !c.Asli && Sama(c.Path, isiSekarang)));
-            }
-            finally
-            {
-                Paths.Root = akarLama;
-                Paths.HostsFile = hostsLama;
-                try { Directory.Delete(akar, true); } catch { }
-            }
-        }
-
-        static bool Sama(string path, string isi)
-        {
-            try { return File.ReadAllText(path) == isi; }
-            catch { return false; }
         }
 
         static void UjiLabelVersi()
@@ -2453,10 +1646,6 @@ namespace Phoron.Tests
                 Ok("Tanpa client mana pun dinyatakan tidak layak", !kosong.Layak && !kosong.Ada);
                 Ok("Pesannya menyuruh memasang, bukan menyalahkan DLL ekstensi",
                    kosong.Pesan.IndexOf("Instant Client", StringComparison.OrdinalIgnoreCase) >= 0);
-
-                Ok("Nama ekstensi Oracle dikenali",
-                   Oracle.AdalahEkstensiOracle("oci8_11g") && Oracle.AdalahEkstensiOracle("pdo_oci")
-                   && !Oracle.AdalahEkstensiOracle("mysqli"));
             }
             finally { try { Directory.Delete(akar, true); } catch { } }
         }
@@ -2816,82 +2005,35 @@ namespace Phoron.Tests
         }
 
         /// <summary>
-        /// Deteksi header HSTS dari server pengembangan Node.
+        /// Peringatan HSTS dari server pengembangan Node.
         ///
-        /// Yang membuat gejalanya membingungkan: sebabnya di satu proyek Node
-        /// ber-HTTPS, akibatnya di situs PHP pada port 80 - dan baru terasa
-        /// sesudah server Node-nya dimatikan. Aturan mana yang berlaku dan mana
-        /// yang tidak diuji satu per satu di sini, sebab peringatan palsu pada
-        /// hal seperti ini lebih merusak daripada diam.
+        /// Pemeriksaannya milik phorond (dialah yang menjalankan proyek Node dan
+        /// membaca headernya; aturannya diuji di daemon/). Keluhannya datang ke
+        /// UI sebagai beberapa baris berkunci teks yang diterjemahkan Lang, lalu
+        /// diwarnai LogWarna - dan baris pembukanya harus terlihat sebagai
+        /// peringatan di keempat bahasa, sebab sebabnya di proyek Node sedangkan
+        /// akibatnya di situs PHP.
         /// </summary>
         static void UjiHsts()
         {
-            Bagian("Deteksi HSTS localhost");
+            Bagian("Peringatan HSTS localhost");
 
-            // HTTPS + nama localhost: inilah satu-satunya bentuk yang dicatat browser.
-            Ok("https://localhost:3000 dianggap berisiko", HstsPeriksa.Berlaku("https://localhost:3000"));
-            Ok("Subdomain .localhost ikut dianggap berisiko", HstsPeriksa.Berlaku("https://app.localhost:3000/"));
-
-            // Header HSTS lewat HTTP polos DIABAIKAN browser; memperingatkan di
-            // sini hanya akan membuat orang mengejar hantu.
-            Ok("http:// polos tidak dianggap berisiko", !HstsPeriksa.Berlaku("http://localhost:3000"));
-
-            // Browser tidak menyimpan HSTS untuk alamat IP telanjang.
-            Ok("IP telanjang tidak dianggap berisiko", !HstsPeriksa.Berlaku("https://127.0.0.1:3000"));
-            Ok("[::1] tidak dianggap berisiko", !HstsPeriksa.Berlaku("https://[::1]:3000"));
-
-            Ok("Host lain bukan urusan Phoron", !HstsPeriksa.Berlaku("https://contoh.test/"));
-            Ok("Alamat ngawur tidak meledak", !HstsPeriksa.Berlaku("bukan alamat"));
-
-            Ok("max-age dibaca jadi hari",
-               HstsPeriksa.HariDariMaxAge("max-age=63072000; includeSubDomains") == 730,
-               "dapat " + HstsPeriksa.HariDariMaxAge("max-age=63072000; includeSubDomains"));
-            Ok("max-age tanpa nilai tidak meledak", HstsPeriksa.HariDariMaxAge("max-age") == 0);
-            Ok("Header kosong = 0 hari", HstsPeriksa.HariDariMaxAge(null) == 0);
-
-            Ok("Tanpa header, tidak ada keluhan", HstsPeriksa.Keluhan("proyek", "https://localhost:3000", null) == null);
-
-            var keluhan = HstsPeriksa.Keluhan("izin_keluar_peg", "https://localhost:3000",
-                                              "max-age=63072000; includeSubDomains");
-            Ok("Keluhan menyebut nama proyeknya",
-               keluhan != null && keluhan.Contains("izin_keluar_peg"));
-            // Tanpa kalimat ini peringatannya tidak menjawab pertanyaan yang
-            // sebenarnya dipunyai pengguna: "kenapa PHP saya mati?"
-            Ok("Keluhan menyebut akibatnya pada port 80",
-               keluhan != null && keluhan.Contains("port 80"));
-
-            // Baris ini harus terlihat sebagai peringatan di keempat bahasa.
             var semula = Lang.Kode;
             try
             {
                 foreach (var kode in Lang.Semua)
                 {
                     Lang.Pakai(kode);
-                    var pesan = HstsPeriksa.Keluhan("proyek", "https://localhost:3000", "max-age=31536000");
+                    // Kunci teks yang sama dengan baris pertama keluhan daemon
+                    // (daemon/inti/src/hsts.rs).
+                    var pesan = new Phoron.Core.Jarak.Pesan("PERINGATAN HSTS: {0} mengirim header Strict-Transport-Security lewat HTTPS di localhost.", "proyek").Teks();
                     Ok("Peringatan HSTS berwarna peringatan (" + kode + ")",
                        LogWarna.Golongkan(pesan) == JenisPesan.Peringatan,
                        "digolongkan " + LogWarna.Golongkan(pesan));
                 }
             }
             finally { Lang.Pakai(semula); }
-
-            // Pemeriksaannya harus benar-benar TERPASANG. Logika yang benar tapi
-            // tidak pernah dipanggil adalah kegagalan yang paling sunyi.
-            var mesin = new Engine();
-            var medan = typeof(NodeRunner).GetField("UrlFound",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            Ok("Engine mendengarkan alamat yang diumumkan proyek Node",
-               medan != null && medan.GetValue(mesin.Node) != null);
-
-            // Peringatan harus sampai ke keluaran proyeknya juga, bukan cuma ke
-            // catatan Beranda: di situlah mata pengguna berada saat itu.
-            string folderTerlapor = null, barisTerlapor = null;
-            mesin.Node.Output += (f, b) => { folderTerlapor = f; barisTerlapor = b; };
-            mesin.Node.Sisipkan(@"C:\proyek", "halo");
-            Ok("Peringatan bisa disisipkan ke keluaran proyek",
-               folderTerlapor == @"C:\proyek" && barisTerlapor == "halo");
         }
-
         static string CariPhoronExe()
         {
             var app = CariFolderApp();

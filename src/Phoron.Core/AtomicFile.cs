@@ -26,10 +26,11 @@ namespace Phoron.Core
         /// <summary>
         /// Akhiran berkas sementara, memuat PID.
         ///
-        /// Phoron bisa punya dua proses sekaligus: yang utama, dan pembantu
-        /// ber-Administrator yang dipanggil dengan --sinkron-hosts. Keduanya
-        /// bisa menulis berkas hosts. Tanpa PID di nama, keduanya akan memakai
-        /// berkas sementara yang sama dan saling menimpa.
+        /// Phoron.exe dan phorond.exe sama-sama menulis berkas milik pengguna
+        /// (profiles\*.ini: UI saat disunting, daemon saat mengambil alih
+        /// ekstensi), dan daemon memakai akhiran yang sama (atomic_file.rs).
+        /// Tanpa PID di nama, keduanya akan memakai berkas sementara yang sama
+        /// dan saling menimpa.
         /// </summary>
         static readonly string AkhiranTmp = ".ptmp" + Process.GetCurrentProcess().Id;
 
@@ -38,15 +39,6 @@ namespace Phoron.Core
         public static void WriteAllText(string path, string content, Encoding enc = null)
         {
             WriteAllBytes(path, (enc ?? Utf8TanpaBom).GetBytes(content ?? ""));
-        }
-
-        /// <summary>Seperti File.WriteAllLines: tiap baris diakhiri pemisah baris.</summary>
-        public static void WriteAllLines(string path, IEnumerable<string> lines, Encoding enc = null)
-        {
-            var sb = new StringBuilder();
-            if (lines != null)
-                foreach (var l in lines) sb.Append(l).Append(Environment.NewLine);
-            WriteAllText(path, sb.ToString(), enc);
         }
 
         public static void WriteAllBytes(string path, byte[] bytes)

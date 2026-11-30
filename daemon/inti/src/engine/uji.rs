@@ -299,40 +299,75 @@ fn hosts_lewat_daemon() {
     assert_eq!(j["jenis"], "perlu_admin");
 }
 
-/// Teks halaman sambutan dari Engine.cs, diurai dari literal string C#-nya.
-fn sambutan_cs() -> String {
-    let cs = include_str!("../../../../src/Phoron.Core/Engine.cs");
-    let mulai = cs.find("public static string HalamanSambutan()").unwrap();
-    let mut s = String::new();
-    for baris in cs[mulai..].lines().skip(1) {
-        let t = baris.trim();
-        if t.starts_with("//") || t == "{" || t == "return" {
-            continue;
-        }
-        if t == "}" {
-            break;
-        }
-        let a = t.find('"').unwrap();
-        let b = t.rfind('"').unwrap();
-        let mut it = t[a + 1..b].chars();
-        while let Some(c) = it.next() {
-            if c == '\\' {
-                match it.next() {
-                    Some('n') => s.push('\n'),
-                    Some(x) => s.push(x),
-                    None => {}
-                }
-            } else {
-                s.push(c);
-            }
-        }
-    }
-    s
-}
+/// Halaman sambutan versi C# (Engine.HalamanSambutan), dibekukan di sini.
+///
+/// Dulu uji ini mengurai Engine.cs lewat include_str!, sehingga begitu Core C#
+/// dihapus crate ini bahkan tidak bisa dikompilasi. Salinan ini diambil dari
+/// Engine.cs sebelum dihapus: perubahan pada HALAMAN_SAMBUTAN harus disengaja
+/// (ubah juga salinan ini), bukan efek samping suntingan lain - halaman ini
+/// ditulis ke folder www orang dan wajib tetap jalan di PHP 5.6.
+const SAMBUTAN_CS: &str = r#"<?php
+$folders = array_filter(scandir(__DIR__), function ($f) {
+    return $f[0] !== '.' && is_dir(__DIR__ . DIRECTORY_SEPARATOR . $f);
+});
+?>
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phoron</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.6 system-ui, 'Segoe UI', sans-serif; margin: 0;
+         display: grid; place-items: center; min-height: 100vh;
+         background: #f6f6f8; color: #1a1a1c; }
+  @media (prefers-color-scheme: dark) { body { background: #17171a; color: #ececf0; } }
+  .kotak { width: min(620px, 90vw); padding: 32px; border-radius: 14px;
+           background: #fff; box-shadow: 0 2px 24px rgba(0,0,0,.08); }
+  @media (prefers-color-scheme: dark) { .kotak { background: #222226; box-shadow: none; } }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  .sub { opacity: .65; margin: 0 0 22px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0 0 22px; }
+  dt { opacity: .6; } dd { margin: 0; font-variant-numeric: tabular-nums; }
+  ul { margin: 0; padding-left: 20px; }
+  a { color: #2563eb; }
+</style>
+</head>
+<body>
+<div class="kotak">
+  <h1>Phoron</h1>
+  <p class="sub">Server lokal berjalan.</p>
+  <dl>
+    <dt>PHP</dt><dd><?= PHP_VERSION ?> (<?= php_sapi_name() ?>)</dd>
+    <dt>Server</dt><dd><?= isset($_SERVER['SERVER_SOFTWARE']) ? $_SERVER['SERVER_SOFTWARE'] : '-' ?></dd>
+    <dt>Document root</dt><dd><?= htmlspecialchars(__DIR__) ?></dd>
+  </dl>
+  <?php if ($folders): ?>
+    <p><strong>Proyek di folder ini</strong></p>
+    <ul>
+      <?php foreach ($folders as $f): ?>
+        <li><a href="/<?= rawurlencode($f) ?>/"><?= htmlspecialchars($f) ?></a></li>
+      <?php endforeach; ?>
+    </ul>
+  <?php else: ?>
+    <p>Belum ada proyek. Buat satu lewat halaman <em>Situs</em> di Phoron,
+       atau salin folder proyek ke sini.</p>
+  <?php endif; ?>
+</div>
+</body>
+</html>
+"#;
 
 #[test]
 fn sambutan_hanya_di_folder_kosong() {
-    assert_eq!(HALAMAN_SAMBUTAN, sambutan_cs(), "halaman sambutan berbeda dari versi C#");
+    // Salinan ini ikut CRLF bila git mengubah akhir baris berkas .rs; rustc
+    // menormalkan CRLF di sumber jadi LF, tapi dibandingkan tanpa \r supaya
+    // uji tidak bergantung pada itu.
+    assert_eq!(HALAMAN_SAMBUTAN, SAMBUTAN_CS.replace('\r', ""), "halaman sambutan berbeda dari versi C#");
+    // Penjaga PHP 5.6 (lihat komentar di Engine.cs): tanpa operator "??".
+    assert!(!HALAMAN_SAMBUTAN.contains("??"), "operator ?? tidak ada di PHP 5.6");
+    assert!(!HALAMAN_SAMBUTAN.contains('\r'), "halaman sambutan harus ber-LF seperti versi C#");
     let (_g, d) = sandbox("eng-sambutan");
     let www = d.join("www-uji");
     fs::create_dir_all(&www).unwrap();
@@ -397,6 +432,68 @@ fn catatan_situs_hanya_dengan_vhost() {
     s.auto_vhost = true;
     e.simpan_setelan(s).unwrap();
     assert_eq!(config::teks(&e.site_warnings()[0]), format!("Folder proyek tidak ada: {hilang}"));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Padanan UjiVirtualHostMati C#: Virtual Host nyala -> mati -> nyala lewat
+/// Engine. Tanpa Virtual Host blok hosts Phoron dikosongkan (nama yang
+/// tertinggal menunjuk 127.0.0.1 dan dijawab vhost bawaan - alamatnya tampak
+/// hidup padahal menampilkan proyek yang salah), baris orang lain selamat,
+/// tidak ada nama yang ditawarkan untuk didaftarkan, dan catatan pemindai
+/// tentang NAMA host hilang. Dinyalakan lagi: semuanya pulih.
+#[test]
+fn virtual_host_mati_nyala() {
+    let (_g, d) = sandbox("eng-vhmati");
+    fs::write(d.join("hosts"), "127.0.0.1 localhost\r\n10.0.0.1 kantor.internal\r\n").unwrap();
+    setelan(&d, "auto_vhost=1\r\nkelola_hosts=1\r\n");
+    // Dua folder proyek: yang kedua hanya terjangkau lewat Virtual Host. Dua
+    // folder "kembar" di akar berbeda memperebutkan kembar.test.
+    let utama = d.join("proyek");
+    let kedua = d.join("proyek-lain");
+    for f in [utama.join("toko"), kedua.join("gudang"), utama.join("kembar"), kedua.join("kembar")] {
+        fs::create_dir_all(f).unwrap();
+    }
+    let j = |p: &Path| p.to_string_lossy().into_owned();
+    simpan_profil(Profile {
+        name: "Uji".into(),
+        project_roots: vec![j(&utama), j(&kedua)],
+        site_suffix: "test".into(),
+        ..Profile::default()
+    });
+    let (e, _) = rekam();
+    let catatan = |e: &Engine| e.site_warnings().iter().map(config::teks).collect::<Vec<_>>();
+    let terdaftar = |n: &str| hosts::all_names().contains(n);
+    let ubah_vhost = |nyala: bool| {
+        let mut s = e.settings();
+        s.auto_vhost = nyala;
+        e.simpan_setelan(s).unwrap();
+        e.terapkan().unwrap();
+    };
+
+    assert_eq!(e.sites().len(), 4, "{:?}", e.sites());
+    assert!(catatan(&e).iter().any(|w| w.contains("kembar.test")), "{:?}", catatan(&e));
+    assert!(e.sites().iter().any(|s| s.folder == "toko") && e.sites().iter().any(|s| s.folder == "gudang"));
+
+    // --- Virtual Host menyala ---
+    e.terapkan().unwrap();
+    assert!(terdaftar("toko.test") && terdaftar("gudang.test"));
+
+    // --- Virtual Host dimatikan ---
+    ubah_vhost(false);
+    assert!(!terdaftar("toko.test") && !terdaftar("gudang.test"), "{:?}", hosts::all_names());
+    let isi = fs::read_to_string(d.join("hosts")).unwrap();
+    assert!(isi.contains("10.0.0.1 kantor.internal") && isi.contains("127.0.0.1 localhost"), "{isi}");
+    assert!(!isi.contains(hosts::BEGIN), "blok kosong ditinggal: {isi}");
+    assert!(hosts::semua_nama_situs().is_empty(), "{:?}", hosts::semua_nama_situs());
+    assert!(catatan(&e).is_empty(), "{:?}", catatan(&e));
+    assert!(!e.peringatan_terapkan().iter().any(|w| config::teks(w).contains("kembar.test")));
+
+    // --- dinyalakan lagi: harus pulih seutuhnya ---
+    ubah_vhost(true);
+    assert!(terdaftar("toko.test") && terdaftar("gudang.test"));
+    assert!(fs::read_to_string(d.join("hosts")).unwrap().contains("10.0.0.1 kantor.internal"));
+    assert!(catatan(&e).iter().any(|w| w.contains("kembar.test")));
+    assert!(!hosts::semua_nama_situs().is_empty());
     let _ = fs::remove_dir_all(&d);
 }
 
