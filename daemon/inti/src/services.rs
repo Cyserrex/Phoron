@@ -458,6 +458,17 @@ fn boleh_bangkit(kapan: &mut Vec<Instant>, kini: Instant) -> bool {
 
 const BANGKIT_MAKS_PER_MENIT: usize = 3;
 
+/// Kode keluar proses konsol yang dimatikan Windows saat log off/restart
+/// (DBG_TERMINATE_PROCESS). Terukur di phoron.log 16-11 s/d 01-12-2026: setiap
+/// kali laptop dimatikan, kolam PHP "berhenti sendiri (kode 1073807364)" lalu
+/// dinyalakan ulang - padahal sesinya sedang berakhir.
+const KODE_AKHIR_SESI: i32 = 0x4001_0004;
+
+/// Proses itu dimatikan Windows karena sesi berakhir, bukan mati sendiri.
+fn dimatikan_akhir_sesi(kode: i32) -> bool {
+    kode == KODE_AKHIR_SESI
+}
+
 impl Layanan {
     pub fn baru(penerima: impl Fn(Peristiwa) + Send + Sync + 'static) -> Layanan {
         Layanan::dengan_job(penerima, None)
@@ -954,7 +965,10 @@ impl Layanan {
             Siapa::Db => self.lapor_mati(ServiceKind::Db, p),
             Siapa::Php => {
                 // Web server sedang menyala atau mati: yang melapor start/stop.
-                if self.web_state() == ServiceState::Jalan {
+                // php-cgi yang dimatikan Windows karena sesi berakhir bukan
+                // crash; melahirkan penggantinya di sesi yang sedang dibongkar
+                // gagal dengan popup "php-cgi.exe 0xc0000142".
+                if self.web_state() == ServiceState::Jalan && !dimatikan_akhir_sesi(p.kode()) {
                     if let Some(r) = &p.resep {
                         self.bangkitkan(r.clone(), p.kode());
                     }
@@ -979,6 +993,9 @@ impl Layanan {
         };
         for p in w.iter().chain(f.iter()).chain(kolam.iter()) {
             p.bunuh();
+        }
+        if w.is_some() {
+            web::hapus_berkas_pid();
         }
         if let Some(d) = d {
             if self.matikan_mysql_rapi(&d, paket.as_ref(), port) {

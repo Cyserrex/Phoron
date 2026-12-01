@@ -123,6 +123,10 @@ namespace Phoron.App
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             klien = TungguDaemon(sambung);
             if (klien == null) return KeluarGalat;
+            // Log off/restart: daemon yang hilang saat itu tidak dijalankan
+            // lagi (proses baru gagal start di sesi yang sedang dibongkar).
+            var klienSesi = klien;
+            app.SessionEnding += (s, e) => klienSesi.SesiBerakhir();
             Phoron.Core.Autostart.MigrasiEntriLama();
             // Engine dibuat DI SINI, bukan sebagai penginisialisasi medan di
             // MainWindow. Penginisialisasi medan jalan sebelum badan konstruktor

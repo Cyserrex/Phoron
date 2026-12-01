@@ -62,6 +62,19 @@ pub(super) fn awalan_nginx() -> std::io::Result<std::path::PathBuf> {
     Ok(a)
 }
 
+/// Hapus berkas PID web server sesudah prosesnya dimatikan. Phoron selalu
+/// mematikan httpd/nginx dengan TerminateProcess, jadi keduanya tidak sempat
+/// menghapusnya sendiri; dulu tiap start Apache menulis "pid file ...
+/// overwritten -- Unclean shutdown of previous Apache run?" ke
+/// apache-error.log (tujuh kali sehari terukur 01-12-2026) dan menenggelamkan
+/// peringatan yang sungguhan. Berkas yang tidak ada didiamkan.
+pub(super) fn hapus_berkas_pid() {
+    let tmp = paths::tmp();
+    for nama in ["httpd.pid", "nginx.pid"] {
+        let _ = std::fs::remove_file(tmp.join(nama));
+    }
+}
+
 /// Nama kolam untuk pesan: "PHP 8.3.12 (api-bacameter, bbs)".
 fn nama_kolam(k: &config::Kolam) -> String {
     let situs: Vec<&str> = k.situs.iter().map(|s| s.folder.as_str()).collect();
@@ -328,6 +341,7 @@ impl Layanan {
         // membedakan "dimatikan pengguna" dari "mati sendiri".
         if let Some(p) = self.ambil_lepas_web() {
             p.bunuh();
+            hapus_berkas_pid();
         }
         self.stop_fastcgi();
         self.say(Pesan::baru("Web server dimatikan."));

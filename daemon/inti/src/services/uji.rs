@@ -260,6 +260,33 @@ fn env_php_cgi() {
 }
 
 #[test]
+fn kode_akhir_sesi_bukan_mati_sendiri() {
+    // 0x40010004 = dimatikan Windows saat log off/restart (nilai di phoron.log).
+    assert!(dimatikan_akhir_sesi(1073807364));
+    assert!(!dimatikan_akhir_sesi(0));
+    assert!(!dimatikan_akhir_sesi(1));
+    // Crash sungguhan (0xC0000005) tetap dinyalakan ulang.
+    assert!(!dimatikan_akhir_sesi(0xC000_0005u32 as i32));
+}
+
+#[test]
+fn berkas_pid_web_dihapus() {
+    let (_g, d) = paths::sandbox_uji("svc-pid");
+    let tmp = paths::tmp();
+    fs::create_dir_all(&tmp).unwrap();
+    fs::write(tmp.join("httpd.pid"), "123").unwrap();
+    fs::write(tmp.join("nginx.pid"), "9").unwrap();
+    fs::write(tmp.join("lain.txt"), "x").unwrap();
+    web::hapus_berkas_pid();
+    assert!(!tmp.join("httpd.pid").exists());
+    assert!(!tmp.join("nginx.pid").exists());
+    assert!(tmp.join("lain.txt").exists(), "berkas lain di tmp ikut terhapus");
+    // Sudah tidak ada: didiamkan.
+    web::hapus_berkas_pid();
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
 fn batas_bangkit_per_menit() {
     let t0 = Instant::now();
     let mut v = Vec::new();

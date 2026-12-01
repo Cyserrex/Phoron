@@ -409,6 +409,7 @@ namespace Phoron.Tests
             }
 
             UjiKlienDasar();
+            UjiKlienSesiBerakhir();
             UjiEngineJarak();
             UjiPaketDariDaemon();
         }
@@ -473,6 +474,31 @@ namespace Phoron.Tests
                 Thread.Sleep(600);
                 Ok("Sesudah pamit tidak disambung ulang", d.Hitung("halo") == 2, "halo " + d.Hitung("halo"));
             }
+        }
+
+        /// <summary>
+        /// Log off/restart: daemon yang putus tanpa pamit TIDAK disambung ulang
+        /// dan phorond tidak dijalankan lagi - proses baru di sesi yang sedang
+        /// dibongkar gagal start dengan popup 0xc0000142.
+        /// </summary>
+        static void UjiKlienSesiBerakhir()
+        {
+            using (var d = new DaemonPalsu())
+            using (var k = new KlienDaemon(d.Nama))
+            {
+                int terputus = 0;
+                k.Terputus += () => Interlocked.Increment(ref terputus);
+                k.Sambung();
+                Ok("Sesi berakhir: tersambung dulu", k.Aktif && d.Hitung("halo") == 1);
+                k.SesiBerakhir();
+                d.PutuskanSemua();
+                Ok("Sesi berakhir: putus terdeteksi", TungguSampai(() => terputus >= 1));
+                Thread.Sleep(800);
+                Ok("Sesi berakhir: tidak disambung ulang", d.Hitung("halo") == 1 && !k.Aktif, "halo " + d.Hitung("halo"));
+            }
+            var prog = BacaSumber("Phoron.App", "Program.cs");
+            Ok("Program memasang SesiBerakhir pada SessionEnding",
+               prog.Contains("app.SessionEnding +=") && prog.Contains(".SesiBerakhir()"));
         }
 
         /// <summary>

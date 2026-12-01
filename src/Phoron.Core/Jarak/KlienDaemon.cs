@@ -88,7 +88,19 @@ namespace Phoron.Core.Jarak
         volatile bool _pamit;
         /// <summary>Daemon menolak jabat tangan (protokol beda): menyambung ulang tidak ada gunanya.</summary>
         volatile bool _ditolak;
+        /// <summary>Sesi Windows sedang berakhir: jangan sambung ulang, jangan jalankan phorond.</summary>
+        volatile bool _sesiBerakhir;
         int _menyambungUlang;
+
+        /// <summary>
+        /// Dipanggil saat Windows log off/restart (Application.SessionEnding).
+        /// Daemon yang hilang saat itu - dimatikan Windows sebelum sempat
+        /// berpamitan - TIDAK dijalankan lagi: proses baru di sesi yang sedang
+        /// dibongkar gagal start (0xc0000142) dan memunculkan popup
+        /// "phorond.exe - Application Error". Tidak bisa dibatalkan; sesi yang
+        /// batal berakhir cukup ditangani dengan membuka Phoron lagi.
+        /// </summary>
+        public void SesiBerakhir() { _sesiBerakhir = true; }
         DateTime _terakhirMenjalankan = DateTime.MinValue;
         /// <summary>Tick UTC sampai kapan daemon diharapkan menjalankan ulang dirinya (mulai_ulang_admin).</summary>
         long _mulaiUlangSampai;
@@ -254,6 +266,7 @@ namespace Phoron.Core.Jarak
         /// <summary>Jalankan phorond.exe --baki. Paling sering sekali per 20 detik.</summary>
         bool JalankanDaemon()
         {
+            if (_sesiBerakhir) return false;
             if (string.IsNullOrEmpty(JalurDaemon) || !File.Exists(JalurDaemon)) return false;
             if ((DateTime.UtcNow - _terakhirMenjalankan).TotalSeconds < 20) return true;
             _terakhirMenjalankan = DateTime.UtcNow;
@@ -431,7 +444,7 @@ namespace Phoron.Core.Jarak
                     GagalkanSemua();
                     var h = Terputus;
                     if (h != null) { try { h(); } catch { } }
-                    if (!_dibuang && !_pamit && !_ditolak) MulaiSambungUlang();
+                    if (!_dibuang && !_pamit && !_ditolak && !_sesiBerakhir) MulaiSambungUlang();
                 }
             }
         }
@@ -472,7 +485,7 @@ namespace Phoron.Core.Jarak
                 try
                 {
                     int coba = 0;
-                    while (!_dibuang && !_pamit && !_ditolak && !Aktif)
+                    while (!_dibuang && !_pamit && !_ditolak && !_sesiBerakhir && !Aktif)
                     {
                         bool sibuk = false;
                         try
