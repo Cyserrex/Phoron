@@ -32,7 +32,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::OnceLock;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, Thread32First, Thread32Next, PROCESSENTRY32W,
     TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD, THREADENTRY32,
@@ -42,8 +42,8 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, OpenThread, ResumeThread, CREATE_SUSPENDED, PROCESS_QUERY_LIMITED_INFORMATION,
-    THREAD_SUSPEND_RESUME,
+    GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenThread, ResumeThread, TerminateProcess, CREATE_SUSPENDED,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
 };
 
 /// Satu Job Object berbendera KILL_ON_JOB_CLOSE. Ditutup (dan anggotanya
@@ -210,6 +210,101 @@ pub fn keturunan(pid: u32) -> Vec<u32> {
     hasil
 }
 
+/// Waktu lahir proses (satuan FILETIME), `None` bila tak terbaca.
+fn waktu_lahir(pid: u32) -> Option<u64> {
+    // SAFETY: handle dibuka, dibaca ke variabel lokal, lalu ditutup.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let nol = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut lahir, mut keluar, mut kernel, mut user) = (nol, nol, nol, nol);
+        let ok = GetProcessTimes(h, &mut lahir, &mut keluar, &mut kernel, &mut user);
+        CloseHandle(h);
+        (ok != 0).then(|| ((lahir.dwHighDateTime as u64) << 32) | lahir.dwLowDateTime as u64)
+    }
+}
+
+/// Pasangan (pid, pid induk) seluruh proses saat ini.
+fn potret_induk() -> Vec<(u32, u32)> {
+    let mut hasil = Vec::new();
+    // SAFETY: seperti `anak_dari`.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return hasil;
+        }
+        let mut pe =
+            PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut ada = Process32FirstW(snap, &mut pe) != 0;
+        while ada {
+            hasil.push((pe.th32ProcessID, pe.th32ParentProcessID));
+            ada = Process32NextW(snap, &mut pe) != 0;
+        }
+        CloseHandle(snap);
+    }
+    hasil
+}
+
+/// Keturunan `akar` dari satu potret, dijaga dari PID daur ulang: anak yang
+/// lahir SEBELUM induknya bukan anak sungguhan (induk aslinya sudah mati dan
+/// PID-nya dipakai ulang), jadi tidak ikut dibunuh. Waktu yang tak terbaca
+/// tidak menolak - sama dengan taskkill.
+fn keturunan_terjaga(akar: u32, potret: &[(u32, u32)], lahir: &dyn Fn(u32) -> Option<u64>) -> Vec<u32> {
+    let mut hasil = Vec::new();
+    let mut antre = vec![akar];
+    while let Some(induk) = antre.pop() {
+        let t_induk = lahir(induk);
+        for &(p, pp) in potret {
+            if pp != induk || p == induk || p == akar || hasil.contains(&p) {
+                continue;
+            }
+            if let (Some(ti), Some(ta)) = (t_induk, lahir(p)) {
+                if ta < ti {
+                    continue;
+                }
+            }
+            hasil.push(p);
+            antre.push(p);
+        }
+    }
+    hasil
+}
+
+/// Matikan paksa satu proses. Benar bila TerminateProcess berhasil.
+fn hentikan(pid: u32) -> bool {
+    // SAFETY: handle dibuka, dipakai, lalu ditutup.
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let ok = TerminateProcess(h, 1);
+        CloseHandle(h);
+        ok != 0
+    }
+}
+
+/// Padanan `taskkill /PID <pid> /T /F` TANPA melahirkan proses baru.
+///
+/// Kenapa bukan taskkill: saat Windows log off/restart, daemon menerima
+/// WM_ENDSESSION dan menghentikan layanan, tetapi proses konsol baru di sesi
+/// yang sedang dibongkar gagal start dengan 0xc0000142 - muncul popup
+/// "taskkill.exe - Application Error" dan shutdown tertahan. Dengan API
+/// langsung tidak ada yang perlu lahir.
+///
+/// Pohon dipotret dulu, akar dimatikan lebih dulu (httpd induk tidak sempat
+/// melahirkan pengganti anak yang mati), baru keturunannya.
+pub fn bunuh_pohon(pid: u32) {
+    let potret = potret_induk();
+    let keturunan = keturunan_terjaga(pid, &potret, &waktu_lahir);
+    hentikan(pid);
+    for p in keturunan {
+        hentikan(p);
+    }
+}
+
 /// Apakah proses ber-PID itu masih hidup.
 pub fn masih_hidup(pid: u32) -> bool {
     // SAFETY: handle dibuka, dibaca, lalu ditutup.
@@ -299,6 +394,53 @@ mod uji {
         c.raw_arg("/c exit /b 7").stdin(Stdio::null());
         let mut anak = spawn_ke(None, &mut c, CREATE_NO_WINDOW).unwrap();
         assert_eq!(anak.wait().unwrap().code(), Some(7));
+    }
+
+    #[test]
+    fn bunuh_pohon_mematikan_anak_dan_cucu() {
+        // Tanpa job: yang diuji bunuh_pohon, bukan jaring KILL_ON_JOB_CLOSE.
+        let mut anak = spawn_ke(None, &mut cmd_dengan_cucu(), CREATE_NO_WINDOW).unwrap();
+        assert!(tunggu(|| !keturunan(anak.id()).is_empty(), 5000));
+        let cucu = keturunan(anak.id());
+        bunuh_pohon(anak.id());
+        assert!(tunggu(|| !masih_hidup(anak.id()), 5000), "akar masih hidup");
+        assert!(tunggu(|| cucu.iter().all(|p| !masih_hidup(*p)), 5000), "cucu masih hidup");
+        let _ = anak.wait();
+    }
+
+    #[test]
+    fn bunuh_pohon_pid_mati_tidak_panik() {
+        let mut c = Command::new("cmd.exe");
+        c.raw_arg("/c exit /b 0").stdin(Stdio::null());
+        let mut anak = spawn_ke(None, &mut c, CREATE_NO_WINDOW).unwrap();
+        let pid = anak.id();
+        let _ = anak.wait();
+        bunuh_pohon(pid);
+    }
+
+    #[test]
+    fn keturunan_terjaga_menolak_anak_yang_lebih_tua_dari_induk() {
+        // 10 = akar (lahir 100); 11 anak sah (lahir 150); 12 lahir 50, induk
+        // tercatatnya 10 tapi lebih tua - PID 10 daur ulang; 13 cucu sah dari
+        // 11; 14 anak dari 12 tidak boleh ikut terbawa.
+        let potret = [(10, 1), (11, 10), (12, 10), (13, 11), (14, 12), (15, 2)];
+        let lahir = |p: u32| -> Option<u64> {
+            match p {
+                10 => Some(100),
+                11 => Some(150),
+                12 => Some(50),
+                13 => Some(200),
+                14 => Some(60),
+                _ => None,
+            }
+        };
+        let mut h = keturunan_terjaga(10, &potret, &lahir);
+        h.sort();
+        assert_eq!(h, vec![11, 13]);
+        // Waktu tak terbaca tidak menolak.
+        let mut h = keturunan_terjaga(10, &potret, &|_: u32| -> Option<u64> { None });
+        h.sort();
+        assert_eq!(h, vec![11, 12, 13, 14]);
     }
 
     #[test]

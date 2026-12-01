@@ -171,11 +171,12 @@ fn baca_semua(r: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<
 
 /// Matikan proses beserta anak-anaknya. httpd dan mysqld memunculkan proses
 /// anak; membunuh induknya saja meninggalkan anak yang tetap memegang port.
+///
+/// Lewat API langsung, bukan `taskkill.exe`: saat log off/restart proses
+/// konsol baru gagal start (0xc0000142) dan memunculkan popup galat
+/// (lihat `process_job::bunuh_pohon`).
 pub fn kill_tree(pid: u32) {
-    // Folder Windows, bukan akar Phoron: folder yang pasti ada, supaya
-    // mematikan proses tidak pernah gagal gara-gara folder kerjanya.
-    let sistem = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let _ = run("taskkill.exe", &format!("/PID {pid} /T /F"), Some(Path::new(&sistem)), 15_000, None, None);
+    crate::process_job::bunuh_pohon(pid);
 }
 
 #[cfg(test)]

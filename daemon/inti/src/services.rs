@@ -231,7 +231,7 @@ impl Proses {
 
     /// Matikan pohon prosesnya bila masih hidup.
     ///
-    /// taskkill /T memotret pohonnya dulu, baru membunuh. httpd yang baru
+    /// kill_tree memotret pohonnya dulu, baru membunuh. httpd yang baru
     /// lahir bisa melahirkan anak tepat di antara keduanya (terlihat pada stop
     /// di tengah start): anak itu yatim dan tetap memegang port. Karena itu
     /// keturunan yang masih hidup dicari lagi sesudahnya - induk yang sudah
