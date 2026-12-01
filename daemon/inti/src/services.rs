@@ -1019,25 +1019,32 @@ impl Layanan {
             let port_s = u.port.to_string();
             if u.process_name.eq_ignore_ascii_case("mysqld") {
                 self.say(Pesan::dengan("Meminta mysqld (PID {0}) berhenti dengan rapi...", &[&pid]));
-                if minta_mysql_berhenti(u.pid) {
+                // Urutan sama dengan stop biasa (`matikan_mysql_rapi`): event,
+                // SHUTDOWN lewat protokol, mysqladmin - dengan akun halaman
+                // Basis Data. Dulu cadangannya mysqladmin `-u root` TANPA
+                // sandi, yang selalu ditolak begitu root bersandi.
+                let diminta = minta_mysql_berhenti(u.pid) || {
+                    let s = crate::settings::Settings::load();
+                    let pengguna =
+                        if s.db_pengguna.trim().is_empty() { "root".to_string() } else { s.db_pengguna.clone() };
+                    match crate::mysql_klien::shutdown(u.port, &pengguna, &s.db_sandi) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            let baris = format!("{}  SHUTDOWN lewat protokol gagal: {e}", crate::waktu::lokal_detik());
+                            log_file::tambah(&mysql_error_log(), &baris);
+                            if let Some(m) = mysql {
+                                db::mysqladmin_shutdown(m, u.port, &pengguna, &s.db_sandi);
+                            }
+                            mysql.is_some()
+                        }
+                    }
+                };
+                if diminta {
                     for _ in 0..30 {
                         if port::is_free(u.port) {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(400));
-                    }
-                } else if let Some(m) = mysql {
-                    let admin = Path::new(&m.path).join("bin").join("mysqladmin.exe");
-                    if admin.is_file() {
-                        let _ = shell::run(
-                            &admin.to_string_lossy(),
-                            &format!("--protocol=tcp --port={} -u root shutdown", u.port),
-                            Some(Path::new(&m.path)),
-                            20_000,
-                            None,
-                            None,
-                        );
-                        std::thread::sleep(Duration::from_millis(1500));
                     }
                 }
             }

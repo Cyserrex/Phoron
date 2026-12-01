@@ -334,7 +334,7 @@ impl Layanan {
 }
 
 /// Cadangan sebelum paksa: mysqladmin shutdown (tidak menunggu mysqld keluar).
-fn mysqladmin_shutdown(m: &BinPackage, port: u16, pengguna: &str, sandi: &str) {
+pub(super) fn mysqladmin_shutdown(m: &BinPackage, port: u16, pengguna: &str, sandi: &str) {
     let admin = Path::new(&m.path).join("bin").join("mysqladmin.exe");
     if !admin.is_file() {
         return;
