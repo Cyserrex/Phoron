@@ -560,6 +560,14 @@ fn write_apache(
     let logs = paths::logs();
     sb.baris(&format!("DefaultRuntimeDir \"{}/\"", fwd_p(&tmp)));
     sb.baris(&format!("PidFile \"{}\"", fwd_p(&tmp.join("httpd.pid"))));
+    // AcceptEx (bawaan mpm_winnt) rapuh di bawah driver jaringan yang menyela
+    // soket - VPN, VirtualBox, Hyper-V, antivirus. Terukur di laptop pengguna
+    // (26-09 s/d 10-11-2026): "too many AcceptEx faults" (child Apache
+    // restart, request putus) dan "ran out of threads". Rekomendasi dokumentasi
+    // Apache untuk Windows, dan httpd.conf bawaan Laragon juga memasangnya;
+    // httpd.conf vendor Apache Lounge tidak.
+    sb.baris("AcceptFilter http none");
+    sb.baris("AcceptFilter https none");
     sb.baris(&format!("ErrorLog \"{}\"", fwd_p(&logs.join("apache-error.log"))));
     if opsi.log_akses {
         sb.baris(&format!("CustomLog \"{}\" common", fwd_p(&logs.join("apache-access.log"))));
