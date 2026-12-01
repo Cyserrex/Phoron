@@ -44,7 +44,28 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE};
-use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, WaitForSingleObject, INFINITE};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, CreateMutexW, SetProcessShutdownParameters, WaitForSingleObject, INFINITE,
+};
+
+/// Level shutdown tertinggi yang boleh dipakai aplikasi (rentang 0x100-0x3FF;
+/// makin tinggi makin dulu diberi tahu).
+pub(crate) const LEVEL_SHUTDOWN: u32 = 0x3FF;
+
+/// Minta Windows memberi tahu daemon PALING DULU saat log off/restart,
+/// sebelum httpd/php-cgi/mysqld miliknya (semuanya level bawaan 0x280).
+///
+/// Tanpa ini urutannya tidak dijamin, dan yang terukur (01-12-2026): Windows
+/// mematikan anak httpd lebih dulu (kode 0x40010004), httpd induk dan php-cgi
+/// induk (PHP_FCGI_CHILDREN) mencoba melahirkan pengganti di sesi yang sedang
+/// dibongkar -> popup "php-cgi.exe - Application Error 0xc0000142" dan
+/// "create child process failed" di apache-error.log. Dengan level tertinggi,
+/// WM_ENDSESSION sampai ke daemon dulu; `keluar_rapi` mematikan seluruh pohon
+/// web server (TerminateProcess) sebelum Windows menyentuh anak-anaknya.
+pub(crate) fn naikkan_level_shutdown() -> bool {
+    // SAFETY: tanpa pointer; hanya mengubah atribut proses ini.
+    unsafe { SetProcessShutdownParameters(LEVEL_SHUTDOWN, 0) != 0 }
+}
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Argumen {
@@ -195,6 +216,9 @@ fn jalankan(arg: Argumen) {
         }
         return;
     }
+    // Hanya daemon pemilik layanan; kegagalan didiamkan (urutan bawaan
+    // Windows tetap jalan, hanya tanpa jaminan).
+    let _ = naikkan_level_shutdown();
 
     let penyiar = Penyiar::baru();
     // Engine Rust sungguhan. Daemon uji (nama berakhiran) memakai pelaksana
@@ -266,6 +290,17 @@ mod uji {
             }
         );
         assert_eq!(a(&["--BAKI"]).baki, true);
+    }
+
+    #[test]
+    fn level_shutdown_tertinggi() {
+        use windows_sys::Win32::System::Threading::GetProcessShutdownParameters;
+        assert!(naikkan_level_shutdown());
+        let (mut level, mut bendera) = (0u32, 0u32);
+        // SAFETY: kedua pointer menunjuk variabel lokal.
+        assert!(unsafe { GetProcessShutdownParameters(&mut level, &mut bendera) } != 0);
+        assert_eq!(level, LEVEL_SHUTDOWN, "daemon harus diberi tahu sebelum anak-anaknya (0x280)");
+        assert!(level > 0x280);
     }
 
     #[test]
