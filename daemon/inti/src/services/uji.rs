@@ -862,6 +862,53 @@ fn uji_mysql_init_dan_rapi(dir: &str) {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[test]
+fn nyata_mysql_klien_bawaan() {
+    uji_klien_bawaan(MYSQL8);
+}
+
+#[test]
+fn nyata_mysql57_klien_bawaan() {
+    uji_klien_bawaan(MYSQL57);
+}
+
+/// Klien protokol bawaan (`mysql_klien`) terhadap mysqld sungguhan: masuk
+/// tanpa sandi (ALTER USER), sandi salah ditolak dan server tetap hidup, sandi
+/// benar -> SHUTDOWN rapi. Di MySQL 8 root ber-plugin caching_sha2_password
+/// dan ALTER USER mengosongkan cache-nya, jadi kedua percobaan bersandi
+/// menempuh full auth (kunci publik RSA + OAEP).
+fn uji_klien_bawaan(dir: &str) {
+    let Some(m) = paket(dir) else {
+        eprintln!("dilewati: {dir} tidak ada");
+        return;
+    };
+    let (_g, d) = paths::sandbox_uji(&format!("svc-mysql-klien-{}", m.version));
+    let jaga = Penjaga::baru(&[r"C:\laragon\bin", r"C:\xampp"]);
+    let p = Profile { name: "Uji MySQL".into(), mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
+    config::build(&p, None, None, Some(&m), None, &[], &opsi_uji(), Vec::new()).unwrap();
+    let port = p.mysql_port as u16;
+    let (l, r) = rekam();
+    assert!(l.start_db(&p, Some(&m)), "log: {:#?}", log(&r));
+    let pid = l.db_pid();
+
+    let sandi = "Sandi-uji_1";
+    crate::mysql_klien::jalankan(port, "root", "", &format!("ALTER USER 'root'@'localhost' IDENTIFIED BY '{sandi}'"))
+        .expect("masuk tanpa sandi + ALTER USER");
+    let salah = crate::mysql_klien::shutdown(port, "root", "keliru");
+    assert!(salah.as_ref().is_err_and(|e| e.contains("1045")), "sandi salah: {salah:?}");
+    assert!(process_job::masih_hidup(pid), "mysqld mati walau sandinya salah");
+
+    crate::mysql_klien::shutdown(port, "root", sandi).expect("SHUTDOWN dengan sandi benar");
+    assert!(tunggu(|| !process_job::masih_hidup(pid), 20_000), "mysqld tidak berhenti sesudah SHUTDOWN");
+    let isi_log = String::from_utf8_lossy(&fs::read(mysql_error_log()).unwrap()).into_owned();
+    assert!(isi_log.contains("Shutdown complete"), "mysqld tidak berhenti rapi");
+
+    l.stop_db(Some(&p), Some(&m));
+    assert!(tunggu(|| port::is_free(port), 5000));
+    jaga.pastikan_bersih();
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// Stop lalu Start cepat selagi `mysqld --initialize` masih berjalan: init
 /// dibatalkan (prosesnya mati, terikat Job), folder setengah jadinya
 /// disisihkan, dan start baru menyiapkan folder dari awal lalu Jalan. Dulu

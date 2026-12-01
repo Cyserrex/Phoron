@@ -18,6 +18,7 @@ pub mod hsts;
 pub mod ini;
 pub mod log_file;
 pub mod model;
+pub mod mysql_klien;
 pub mod node_apps;
 pub mod node_pakai;
 pub mod node_runner;

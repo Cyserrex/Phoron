@@ -530,8 +530,12 @@ create your first site. Phoron always writes `sites-enabled\000-default.conf`.
 
 **MySQL shutdown uses mysqld's own `MySQLShutdown<PID>` event** — the same path the
 MySQL Windows service uses. It needs no password, so it keeps working after you set
-a root password. `mysqladmin` is only a fallback for builds that don't create the
-event, and a forced kill happens only if mysqld hasn't stopped after twelve seconds.
+a root password. Builds that don't create the event (MySQL 8) get a `SHUTDOWN`
+statement from the daemon's own minimal MySQL protocol client, using the account on
+the Database page — no `mysqladmin.exe` is started, so it still works while Windows
+is logging off or restarting, when new console processes fail to start. `mysqladmin`
+remains the last fallback, and a forced kill happens only if mysqld hasn't stopped
+after twelve seconds.
 
 **Non-thread-safe PHP is served over FastCGI.** NTS builds have no Apache module, so
 Phoron runs `php-cgi.exe` with four workers and points Apache at it through

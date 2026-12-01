@@ -78,7 +78,8 @@ pub fn init_berhasil(res: &RunResult, data_dir: &str) -> bool {
 /// maupun anaknya. Ctrl+C ke konsolnya juga BUKAN jalan keluar (dicoba di
 /// CI): mysqld 8 keluar seketika tanpa shutdown - tanpa "Shutdown complete"
 /// di log - sama saja dibunuh, hanya tanpa peringatan. Untuk MySQL 8 satu-
-/// satunya jalan rapi adalah mysqladmin, jadi akunnya harus benar.
+/// satunya jalan rapi adalah perintah SHUTDOWN lewat TCP (`mysql_klien`,
+/// cadangannya mysqladmin), jadi akunnya harus benar.
 pub fn minta_mysql_berhenti(pid: u32) -> bool {
     setel_event_berhenti(pid)
 }
@@ -286,10 +287,15 @@ impl Layanan {
     ///    sandi, juga saat mysqld belum mendengar port. MySQL 8 tidak membuat
     ///    event ini, jadi mysqld 8 yang belum mendengar port (memulihkan
     ///    InnoDB) tidak punya jalan rapi sama sekali;
-    /// 2. mysqladmin lewat TCP dengan akun halaman Basis Data (root tanpa sandi
-    ///    bila tidak diisi) - sandinya lewat MYSQL_PWD, bukan argumen yang
-    ///    terlihat di daftar proses;
-    /// 3. paksa.
+    /// 2. `SHUTDOWN` lewat klien protokol bawaan (`mysql_klien`) dengan akun
+    ///    halaman Basis Data (root tanpa sandi bila tidak diisi). Tidak
+    ///    melahirkan proses, jadi tetap jalan saat Windows log off/restart -
+    ///    di saat itu mysqladmin gagal start (0xc0000142) dan MySQL 8 dulu
+    ///    selalu dibunuh paksa;
+    /// 3. mysqladmin lewat TCP dengan akun yang sama (plugin autentikasi yang
+    ///    tidak dikenal klien bawaan) - sandinya lewat MYSQL_PWD, bukan
+    ///    argumen yang terlihat di daftar proses;
+    /// 4. paksa.
     pub(super) fn matikan_mysql_rapi(&self, p: &Arc<Proses>, mysql: Option<&BinPackage>, port: u16) -> bool {
         if p.keluar() {
             return true;
@@ -298,25 +304,23 @@ impl Layanan {
             return true;
         }
         if port > 0 {
-            if let Some(m) = mysql {
-                let admin = Path::new(&m.path).join("bin").join("mysqladmin.exe");
-                if admin.is_file() {
-                    let s = crate::settings::Settings::load();
-                    let pengguna = if s.db_pengguna.trim().is_empty() { "root".to_string() } else { s.db_pengguna.clone() };
-                    let mut env = std::collections::HashMap::new();
-                    if !s.db_sandi.is_empty() {
-                        env.insert("MYSQL_PWD".to_string(), s.db_sandi.clone());
-                    }
-                    let _ = shell::run(
-                        &jalur(&admin),
-                        &format!("--protocol=tcp --port={port} -u \"{pengguna}\" shutdown"),
-                        Some(Path::new(&m.path)),
-                        15_000,
-                        Some(&env),
-                        None,
-                    );
+            let s = crate::settings::Settings::load();
+            let pengguna = if s.db_pengguna.trim().is_empty() { "root".to_string() } else { s.db_pengguna.clone() };
+            match crate::mysql_klien::shutdown(port, &pengguna, &s.db_sandi) {
+                // Permintaan diterima: mysqladmin tidak akan mempercepatnya.
+                Ok(()) => {
                     if p.tunggu_keluar(BATAS_RAPI) {
                         return true;
+                    }
+                }
+                Err(e) => {
+                    let baris = format!("{}  SHUTDOWN lewat protokol gagal: {e}", waktu::lokal_detik());
+                    log_file::tambah(&mysql_error_log(), &baris);
+                    if let Some(m) = mysql {
+                        mysqladmin_shutdown(m, port, &pengguna, &s.db_sandi);
+                        if p.tunggu_keluar(BATAS_RAPI) {
+                            return true;
+                        }
                     }
                 }
             }
@@ -327,7 +331,29 @@ impl Layanan {
         shell::kill_tree(p.pid);
         false
     }
+}
 
+/// Cadangan sebelum paksa: mysqladmin shutdown (tidak menunggu mysqld keluar).
+fn mysqladmin_shutdown(m: &BinPackage, port: u16, pengguna: &str, sandi: &str) {
+    let admin = Path::new(&m.path).join("bin").join("mysqladmin.exe");
+    if !admin.is_file() {
+        return;
+    }
+    let mut env = std::collections::HashMap::new();
+    if !sandi.is_empty() {
+        env.insert("MYSQL_PWD".to_string(), sandi.to_string());
+    }
+    let _ = shell::run(
+        &jalur(&admin),
+        &format!("--protocol=tcp --port={port} -u \"{pengguna}\" shutdown"),
+        Some(Path::new(&m.path)),
+        15_000,
+        Some(&env),
+        None,
+    );
+}
+
+impl Layanan {
     /// Siapkan folder data kosong. `Some(pesan)` = gagal (sudah dicatat).
     /// `None` juga untuk init yang dibatalkan stop (pemanggil memeriksa
     /// giliran sesudahnya); sisanya sudah dibereskan.

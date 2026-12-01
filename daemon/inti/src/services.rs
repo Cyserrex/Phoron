@@ -95,8 +95,10 @@
 //! - Siap = port didengar, ditunggu sampai `batas_siap_db` (baku 300 detik,
 //!   pesan sabar sesudah 20 detik): dulu mysqld dibunuh di tengah pemulihan
 //!   InnoDB dan tidak pernah nyala.
-//! - Stop = RAPI: event `MySQLShutdown<PID>` dulu (tanpa sandi), mysqladmin
-//!   sebagai cadangan, 12 detik, baru paksa. Rujukan dilepas SEBELUM meminta
+//! - Stop = RAPI: event `MySQLShutdown<PID>` dulu (tanpa sandi), lalu
+//!   `SHUTDOWN` lewat klien protokol bawaan (`mysql_klien`, tanpa melahirkan
+//!   proses - mysqladmin gagal start saat Windows log off/restart), mysqladmin
+//!   sebagai cadangan terakhir, 12 detik, baru paksa. Rujukan dilepas SEBELUM meminta
 //!   berhenti - dulu tiap penghentian rapi dilaporkan "MySQL berhenti sendiri
 //!   (kode 0)". Uji: `nyata_mysql_init_dan_rapi` ("Shutdown complete").
 //! - `stop_all` membunuh paksa hanya web server dan php-cgi; MySQL tetap
