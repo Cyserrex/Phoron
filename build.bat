@@ -14,14 +14,11 @@ cd /d "%ROOT%"
 
 rem Ikon TIDAK disimpan di repo - ia dirakit dari assets\phoron-logo.png. Pada
 rem klon bersih berkasnya belum ada, sedangkan ApplicationIcon di csproj
-rem membutuhkannya, jadi dirakit di sini sebelum apa pun dibangun.
-if /i not "%1"=="clean" (
-    if not exist "assets\phoron.ico" (
-        if exist "assets\phoron-logo.png" (
-            echo == Merakit ikon dari logo ==
-            powershell -NoProfile -ExecutionPolicy Bypass -File "assets\make_icon.ps1" || goto :err
-        )
-    )
+rem membutuhkannya, jadi dirakit di sini sebelum apa pun dibangun. Ikon juga
+rem dirakit ulang kalau logonya lebih baru: kalau hanya diperiksa ada/tidaknya,
+rem ikon lama yang tertinggal di disk terus dipakai setelah logo diganti.
+if /i not "%1"=="clean" if exist "assets\phoron-logo.png" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$i = 'assets\phoron.ico'; if ((Test-Path $i) -and (Get-Item $i).LastWriteTime -ge (Get-Item 'assets\phoron-logo.png').LastWriteTime) { exit 0 }; Write-Host '== Merakit ikon dari logo =='; & '.\assets\make_icon.ps1'; exit $(if ($?) { 0 } else { 1 })" || goto :err
 )
 
 if /i "%1"=="clean" goto :clean
