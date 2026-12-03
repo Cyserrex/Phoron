@@ -14,7 +14,7 @@
                          satu berkas gambar lagi berarti satu berkas lagi yang
                          bisa lupa disertakan installer. -->
                     <Image x:Name="Logo" Width="64" Height="64" VerticalAlignment="Top"
-                           Margin="0,0,18,0"/>
+                           Margin="0,0,18,0" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="Phoron" FontSize="24" FontWeight="SemiBold"/>
                         <TextBlock x:Name="TxtVersi" Opacity="0.8" Margin="0,2,0,0"/>

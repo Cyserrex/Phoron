@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -27,25 +28,49 @@ namespace Phoron.App.Pages
             PasangRincian();
         }
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHDefExtractIconW(string berkas, int indeks, uint flag,
+                                            out IntPtr besar, out IntPtr kecil, uint ukuran);
+
+        [DllImport("user32.dll")]
+        static extern bool DestroyIcon(IntPtr hIcon);
+
         void PasangLogo()
         {
+            IntPtr besar = IntPtr.Zero, kecil = IntPtr.Zero;
             try
             {
+                // Bingkai 256 px yang diminta, bukan Icon.ExtractAssociatedIcon:
+                // yang itu selalu memberi 32x32, dan kotak 64 px di layar 125-150%
+                // (80-96 piksel fisik) membuatnya diperbesar 2,5-3x hingga buram.
+                // Memperkecil 256 px dengan HighQuality (di XAML) tetap tajam.
                 // Autostart.ExePath membaca MainModule proses, bukan assembly
                 // masuk - jadi tetap menunjuk exe yang benar walau halaman ini
                 // dimuat dari proses lain (mis. saat diuji).
-                using (var ico = System.Drawing.Icon.ExtractAssociatedIcon(Autostart.ExePath))
+                const uint ukuran = 256 | (16u << 16);   // LOWORD besar, HIWORD kecil
+                if (SHDefExtractIconW(Autostart.ExePath, 0, 0, out besar, out kecil, ukuran) != 0
+                    || besar == IntPtr.Zero)
                 {
-                    if (ico == null) return;
-                    Logo.Source = Imaging.CreateBitmapSourceFromHIcon(
-                        ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    Logo.Visibility = Visibility.Collapsed;
+                    return;
                 }
+                var gambar = Imaging.CreateBitmapSourceFromHIcon(
+                    besar, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                gambar.Freeze();
+                Logo.Source = gambar;
             }
             catch
             {
                 // Ikon cuma hiasan. Gagal mengambilnya tidak boleh membuat
                 // seluruh halaman Tentang ikut gagal terbuka.
                 Logo.Visibility = Visibility.Collapsed;
+            }
+            finally
+            {
+                // CreateBitmapSourceFromHIcon menyalin pikselnya, jadi kedua
+                // handle aman dilepas di sini.
+                if (besar != IntPtr.Zero) DestroyIcon(besar);
+                if (kecil != IntPtr.Zero) DestroyIcon(kecil);
             }
         }
 
