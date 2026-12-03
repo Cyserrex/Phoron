@@ -28,10 +28,10 @@ namespace Phoron.Core
                 new[] { "Versi {0}", "Version {0}", "Versi {0}", "Versi {0}" },
 
                 // Halaman Tentang: makna logo
-                new[] { "Tentang logo: huruf P yang melesat ke depan, seperti Phoron yang membantu developer beralih dari konfigurasi ke coding dengan cepat.",
-                        "About the logo: a P leaping forward, just as Phoron helps developers move quickly from configuration to coding.",
-                        "Babagan logo: aksara P sing mlesat maju, kaya Phoron sing mbantu developer pindhah saka konfigurasi menyang coding kanthi cepet.",
-                        "Pasal logo: hurup P nang malasat ka muka, nangkaya Phoron nang mambantu developer bapindah matan konfigurasi ka coding lawan capat." },
+                new[] { "Tentang logo: huruf P yang melaju membingkai tanda kode, seperti Phoron yang menyiapkan lingkungan siap jalan di sekeliling kode supaya developer bisa langsung coding.",
+                        "About the logo: a forward-leaning P frames the code brackets, just as Phoron sets up a ready-to-run environment around your code so you can start coding right away.",
+                        "Babagan logo: aksara P sing mlaku maju mbingkai tandha kode, kaya Phoron sing nyiapake lingkungan siap mlaku ing sakubenging kode supaya developer bisa langsung coding.",
+                        "Pasal logo: hurup P nang malaju ka muka mambingkai tanda kode, nangkaya Phoron nang manyiapakan lingkungan siap bajalan di sakulilingan kode supaya developer kawa langsung coding." },
 
                 // Kelompok di halaman Pengaturan
                 new[] { "Mulai dan baki sistem", "Startup and system tray", "Miwiti lan baki sistem", "Mulai wan baki sistem" },

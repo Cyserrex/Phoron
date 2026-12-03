@@ -22,7 +22,7 @@
                         <TextBlock Text="{loc:T 'Lingkungan pengembangan web lokal: Apache, PHP, MySQL, dan Node dalam satu tempat, dengan kombinasi versi yang bisa disimpan sebagai profil lalu ditukar sekali klik.'}"
                                    TextWrapping="Wrap" Opacity="0.8" MaxWidth="560"
                                    Margin="0,8,0,0" HorizontalAlignment="Left"/>
-                        <TextBlock Text="{loc:T 'Tentang logo: huruf P yang melesat ke depan, seperti Phoron yang membantu developer beralih dari konfigurasi ke coding dengan cepat.'}"
+                        <TextBlock Text="{loc:T 'Tentang logo: huruf P yang melaju membingkai tanda kode, seperti Phoron yang menyiapkan lingkungan siap jalan di sekeliling kode supaya developer bisa langsung coding.'}"
                                    TextWrapping="Wrap" Opacity="0.65" FontSize="12" MaxWidth="560"
                                    Margin="0,8,0,0" HorizontalAlignment="Left"/>
                     </StackPanel>
