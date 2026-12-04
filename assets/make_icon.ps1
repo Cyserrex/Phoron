@@ -1,4 +1,5 @@
-# Membuat assets\phoron.ico dari assets\phoron-logo.png.
+# Membuat assets\phoron.ico dari assets\phoron-logo.png: logo putih di atas
+# pelat gradien biru->ungu (lihat bagian "Pelat gradien" di bawah).
 # Jalankan ulang setiap kali logonya diganti:  powershell -File assets\make_icon.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -34,25 +35,64 @@ for ($y = 0; $y -lt $src.Height; $y++) {
 }
 if ($maxX -lt 0) { throw "Logo kosong seluruhnya." }
 
-# --- Jadikan bujur sangkar --------------------------------------------------
-# Ikon Windows selalu bujur sangkar; kalau potongan tadi tidak, isinya akan
-# ditarik gepeng. Sisi terpanjang dipakai, sisanya diberi ruang seimbang.
+# --- Pelat gradien dengan logo putih ----------------------------------------
+# Logo apa adanya (biru-ungu di atas tembus pandang) nyaris hilang di taskbar
+# gelap: warnanya gelap, bentuknya melebar sehingga tidak mengisi kotak, dan
+# jendela di tengahnya ikut tembus. Ikon karena itu memakai PELAT bujur
+# sangkar bersudut bulat bergradien biru->ungu (warna logo), dengan siluet
+# logo berwarna putih di atasnya: kontras tinggi di taskbar gelap maupun
+# terang, dan ikon mengisi kotaknya seperti ikon aplikasi lain. Berkas logo
+# PNG sendiri tidak diubah - README dan materi lain tetap memakai aslinya.
 $w = $maxX - $minX + 1
 $h = $maxY - $minY + 1
-$side = [Math]::Max($w, $h)
-$offX = [int](($side - $w) / 2)
-$offY = [int](($side - $h) / 2)
+$side = 1024
+$margin = 24                       # jarak pelat ke tepi kanvas
+$plate = $side - 2 * $margin
+$radius = [int]($plate * 0.22)     # sudut bulat ala ikon aplikasi Windows 11
+$isi = [int]($plate * 0.74)        # sisi terpanjang logo di dalam pelat
 
 $square = New-Object System.Drawing.Bitmap($side, $side,
     [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $gs = [System.Drawing.Graphics]::FromImage($square)
 $gs.Clear([System.Drawing.Color]::Transparent)
-$gs.DrawImage($src, (New-Object System.Drawing.Rectangle($offX, $offY, $w, $h)),
-              (New-Object System.Drawing.Rectangle($minX, $minY, $w, $h)),
-              [System.Drawing.GraphicsUnit]::Pixel)
+$gs.SmoothingMode = 'AntiAlias'
+$gs.InterpolationMode = 'HighQualityBicubic'
+$gs.PixelOffsetMode = 'HighQuality'
+$gs.CompositingQuality = 'HighQuality'
+
+$jalur = New-Object System.Drawing.Drawing2D.GraphicsPath
+$d2 = 2 * $radius
+$jalur.AddArc($margin, $margin, $d2, $d2, 180, 90)
+$jalur.AddArc($margin + $plate - $d2, $margin, $d2, $d2, 270, 90)
+$jalur.AddArc($margin + $plate - $d2, $margin + $plate - $d2, $d2, $d2, 0, 90)
+$jalur.AddArc($margin, $margin + $plate - $d2, $d2, $d2, 90, 90)
+$jalur.CloseFigure()
+$kuas = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+    (New-Object System.Drawing.Point($margin, $margin)),
+    (New-Object System.Drawing.Point(($margin + $plate), ($margin + $plate))),
+    [System.Drawing.Color]::FromArgb(30, 90, 255),     # biru logo
+    [System.Drawing.Color]::FromArgb(150, 50, 240))    # ungu logo
+$gs.FillPath($kuas, $jalur)
+$kuas.Dispose(); $jalur.Dispose()
+
+# Siluet putih: RGB dipaksa 255, alfa dipertahankan. Alfa sedikit diregangkan
+# (x1,1 lalu -0,1) supaya bintik sisa penghapusan latar yang nyaris tembus
+# pandang jadi nol, alih-alih tampil sebagai noda putih di atas pelat.
+$cm = New-Object System.Drawing.Imaging.ColorMatrix
+$cm.Matrix00 = 0; $cm.Matrix11 = 0; $cm.Matrix22 = 0
+$cm.Matrix40 = 1; $cm.Matrix41 = 1; $cm.Matrix42 = 1
+$cm.Matrix33 = 1.1; $cm.Matrix43 = -0.1
+$putih = New-Object System.Drawing.Imaging.ImageAttributes
+$putih.SetColorMatrix($cm)
+$skala = $isi / [Math]::Max($w, $h)
+$lw = [int]($w * $skala); $lh = [int]($h * $skala)
+$gs.DrawImage($src, (New-Object System.Drawing.Rectangle(
+                  [int](($side - $lw) / 2), [int](($side - $lh) / 2), $lw, $lh)),
+              $minX, $minY, $w, $h, [System.Drawing.GraphicsUnit]::Pixel, $putih)
+$putih.Dispose()
 $gs.Dispose()
 $src.Dispose()
-Write-Output "Potongan: ${w}x${h} -> bujur sangkar ${side}px"
+Write-Output "Potongan: ${w}x${h} -> logo putih ${lw}x${lh} di atas pelat ${side}px"
 
 # --- Perkecil ke tiap ukuran ------------------------------------------------
 $sizes = @(16, 24, 32, 48, 64, 128, 256)
