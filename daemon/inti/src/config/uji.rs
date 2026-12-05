@@ -465,6 +465,8 @@ fn folder_data_mysql_tidak_dipakai_bersama() {
     let m = write_my_ini(&Profile { mysql_port: 3307, ..Profile::default() }, &u, false).unwrap();
     let t = isi(&m);
     assert!(t.contains("[mysqld]\r\nport=3307\r\n") && t.contains(&format!("datadir=\"{}\"", fwd_p(&lama))));
+    // Port klasik DAN X Plugin MySQL 8 (33060) sama-sama hanya lokal, selalu.
+    assert!(t.contains("\r\nbind-address=127.0.0.1\r\nloose-mysqlx_bind_address=127.0.0.1\r\nbasedir="));
     assert!(t.ends_with("sql_mode=\"NO_ENGINE_SUBSTITUTION\"\r\n"));
     assert!(!t.contains("flush_log_at_trx_commit") && !t.contains("sync_binlog"), "mode cepat bawaan mati");
 

@@ -110,6 +110,9 @@
 //!   basis data tampak hilang).
 //! - Ejaan jalur lain ("/", besar-kecil, garis miring di ujung, nama pendek
 //!   8.3) untuk folder yang sama bukan paket lain.
+//! - Selalu lokal: bind-address dan loose-mysqlx_bind_address (X Plugin
+//!   MySQL 8, port 33060, bawaannya mendengarkan di semua antarmuka) ke
+//!   127.0.0.1. "loose-" supaya MariaDB/MySQL 5.x tanpa X Plugin tetap jalan.
 //! - sql_mode dilonggarkan untuk proyek lama bertanggal '0000-00-00'.
 //! - "Mode cepat MySQL" (bawaan mati): flush log InnoDB per detik, binlog
 //!   tanpa fsync sendiri - INSERT autocommit ~5x (MySQL 8) s.d. ~10x
@@ -1296,6 +1299,10 @@ pub fn write_my_ini(profile: &Profile, mysql: &BinPackage, cepat: bool) -> io::R
     // dari HP cukup web server-nya, sedangkan MySQL pengembangan lazimnya
     // root tanpa sandi - terbuka ke seisi Wi-Fi bukan bawaan yang pantas.
     sb.baris("bind-address=127.0.0.1");
+    // bind-address hanya membatasi port klasik. MySQL 8 juga menyalakan X
+    // Plugin (port 33060) yang bawaannya mendengarkan di '*' / '::'. "loose-":
+    // MariaDB dan MySQL 5.x tanpa X Plugin hanya memberi peringatan.
+    sb.baris("loose-mysqlx_bind_address=127.0.0.1");
     sb.baris(&format!("basedir=\"{}\"", fwd(&mysql.path)));
     sb.baris(&format!("datadir=\"{}\"", fwd(&data_dir)));
     sb.baris(&format!("tmpdir=\"{}\"", fwd_p(&paths::tmp())));
