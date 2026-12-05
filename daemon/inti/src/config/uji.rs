@@ -462,10 +462,20 @@ fn folder_data_mysql_tidak_dipakai_bersama() {
     catat_pemilik_data(&jalur(&lama), Some(&u));
     assert_eq!(pemilik_data(&jalur(&lama)), Some(u.path.clone()));
 
-    let m = write_my_ini(&Profile { mysql_port: 3307, ..Profile::default() }, &u).unwrap();
+    let m = write_my_ini(&Profile { mysql_port: 3307, ..Profile::default() }, &u, false).unwrap();
     let t = isi(&m);
     assert!(t.contains("[mysqld]\r\nport=3307\r\n") && t.contains(&format!("datadir=\"{}\"", fwd_p(&lama))));
     assert!(t.ends_with("sql_mode=\"NO_ENGINE_SUBSTITUTION\"\r\n"));
+    assert!(!t.contains("flush_log_at_trx_commit") && !t.contains("sync_binlog"), "mode cepat bawaan mati");
+
+    // Mode cepat: dua baris berawalan loose- di akhir [mysqld], sisanya tetap.
+    let m = write_my_ini(&Profile { mysql_port: 3307, ..Profile::default() }, &u, true).unwrap();
+    let cepat = isi(&m);
+    assert!(cepat.starts_with(t.trim_end_matches("\r\n")));
+    assert!(cepat.ends_with(
+        "loose-innodb_flush_log_at_trx_commit=2\r\nloose-sync_binlog=0\r\n"
+    ));
+    assert!(!cepat.contains("performance_schema") && !cepat.contains("skip-name-resolve"));
     assert!(nama_pendek(&jalur(&d)).is_some());
     let _ = fs::remove_dir_all(&d);
 }

@@ -685,6 +685,7 @@ fn salin_setelan(ke: &mut Settings, dari: Settings) {
     ke.php_ini_ke_folder_php = dari.php_ini_ke_folder_php;
     ke.log_rinci = dari.log_rinci;
     ke.beranda_di_akar = dari.beranda_di_akar;
+    ke.mysql_cepat = dari.mysql_cepat;
     ke.tema = dari.tema;
     ke.jendela_lebar = dari.jendela_lebar;
     ke.jendela_tinggi = dari.jendela_tinggi;
@@ -981,6 +982,7 @@ impl Engine {
             beranda_di_akar: settings.beranda_di_akar,
             opcache: settings.opcache,
             akses_jaringan: settings.akses_jaringan,
+            mysql_cepat: settings.mysql_cepat,
         };
         let situs_vhost: &[Site] = if settings.auto_vhost { &sites } else { &[] };
         let mut hasil = config::build(

@@ -87,6 +87,13 @@ namespace Phoron.Core
         /// tetap bisa dibuka di /index.php.
         /// </summary>
         public bool BerandaDiAkar = true;
+        /// <summary>
+        /// Mode cepat MySQL: commit tidak menunggu fsync (my.ini mendapat
+        /// innodb_flush_log_at_trx_commit=2 dan sync_binlog=0). Baku mati:
+        /// transaksi ~1 detik terakhir bisa hilang bila Windows crash atau
+        /// listrik padam. Ditulis ke phoron.ini hanya saat menyala.
+        /// </summary>
+        public bool MysqlCepat;
         /// <summary>"sistem" (ikut Windows), "terang", atau "gelap".</summary>
         public string Tema = "sistem";
 
@@ -211,6 +218,7 @@ namespace Phoron.Core
             s.Editor = ini.Get("umum", "editor", "");
             s.DbPengguna = ini.Get("basisdata", "pengguna", "root");
             s.HeidiSql = ini.Get("basisdata", "heidisql", "");
+            s.MysqlCepat = ini.GetBool("basisdata", "mode_cepat", false);
             s._sandiTersandiSaatMuat = ini.Get("basisdata", "sandi", "");
             s.DbSandi = Rahasia.Buka(s._sandiTersandiSaatMuat);
             s._sandiTerbukaSaatMuat = s.DbSandi;
@@ -332,6 +340,9 @@ namespace Phoron.Core
             // Tersandi, tidak pernah sebagai teks biasa - lihat Rahasia.
             var sandiTersandi = Rahasia.TutupUntukSimpan(DbSandi, _sandiTersandiSaatMuat, _sandiTerbukaSaatMuat);
             ini.Set("basisdata", "sandi", sandiTersandi);
+            // Sama dengan settings.rs: hanya ditulis saat menyala.
+            if (MysqlCepat) ini.Set("basisdata", "mode_cepat", "1");
+            else ini.Remove("basisdata", "mode_cepat");
             _sandiTersandiSaatMuat = sandiTersandi;
             _sandiTerbukaSaatMuat = DbSandi ?? "";
             ini.Save(Paths.SettingsFile,

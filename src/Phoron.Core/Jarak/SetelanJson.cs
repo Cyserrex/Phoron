@@ -29,6 +29,7 @@ namespace Phoron.Core.Jarak
                 { "php_ini_ke_folder_php", s.PhpIniKeFolderPhp },
                 { "log_rinci", s.LogRinci },
                 { "beranda_di_akar", s.BerandaDiAkar },
+                { "mysql_cepat", s.MysqlCepat },
                 { "tema", s.Tema ?? "sistem" },
                 { "jendela_lebar", s.JendelaLebar },
                 { "jendela_tinggi", s.JendelaTinggi },

@@ -142,6 +142,11 @@
                     </StackPanel>
                     <TextBlock Style="{StaticResource SubJudul}" FontSize="11" Margin="0,8,0,0"
                                Text="{loc:T 'Sandi disimpan tersandi dengan kunci akun Windows ini, bukan sebagai teks biasa di phoron.ini.'}"/>
+
+                    <ui:ToggleSwitch x:Name="SwMysqlCepat" Checked="Sw_Ubah" Unchecked="Sw_Ubah" Margin="0,14,0,4"
+                                     Content="{loc:T 'Mode cepat MySQL'}"/>
+                    <TextBlock Style="{StaticResource SubJudul}" FontSize="12" Margin="52,0,0,0"
+                               Text="{loc:T 'Commit tidak menunggu disk, jadi impor dump dan migrasi jauh lebih cepat (terukur 5-10 kali). Harganya: transaksi sekitar satu detik terakhir bisa hilang bila Windows crash atau listrik padam; MySQL yang crash sendiri tidak kehilangan apa pun. Berlaku sesudah MySQL dinyalakan ulang.'}"/>
                 </StackPanel>
             </Border>
 

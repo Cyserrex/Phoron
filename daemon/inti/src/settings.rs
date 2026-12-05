@@ -52,6 +52,11 @@ pub struct Settings {
     pub php_ini_ke_folder_php: bool,
     pub log_rinci: bool,
     pub beranda_di_akar: bool,
+    /// "Mode cepat MySQL": commit tidak menunggu fsync (lihat
+    /// `config::write_my_ini`). Bawaan MATI - Phoron menjanjikan data yang
+    /// aman, dan mode ini menukar ~1 detik transaksi terakhir saat Windows
+    /// crash/listrik padam dengan INSERT yang terukur ~5x lebih cepat.
+    pub mysql_cepat: bool,
     pub tema: String,
     pub jendela_lebar: i32,
     pub jendela_tinggi: i32,
@@ -91,6 +96,7 @@ impl Default for Settings {
             php_ini_ke_folder_php: false,
             log_rinci: false,
             beranda_di_akar: true,
+            mysql_cepat: false,
             tema: "sistem".into(),
             jendela_lebar: 0,
             jendela_tinggi: 0,
@@ -183,6 +189,7 @@ impl Settings {
         s.editor = ini.get_or("umum", "editor", "").to_string();
         s.db_pengguna = ini.get_or("basisdata", "pengguna", "root").to_string();
         s.heidi_sql = ini.get_or("basisdata", "heidisql", "").to_string();
+        s.mysql_cepat = ini.get_bool("basisdata", "mode_cepat", false);
         s.sandi_tersandi_saat_muat = ini.get_or("basisdata", "sandi", "").to_string();
         s.db_sandi = rahasia::buka(&s.sandi_tersandi_saat_muat);
         s.sandi_terbuka_saat_muat = s.db_sandi.clone();
@@ -245,6 +252,14 @@ impl Settings {
             &self.sandi_terbuka_saat_muat,
         );
         ini.set("basisdata", "sandi", &tersandi);
+        // Ditulis hanya saat menyala. Kunci yang selalu ditulis "0" mengubah
+        // phoron.ini setiap pengguna yang tidak pernah menyentuhnya (dan
+        // berkas emas setara/setelan-*); tanpa kunci = bawaan mati.
+        if self.mysql_cepat {
+            ini.set("basisdata", "mode_cepat", "1");
+        } else {
+            ini.remove("basisdata", "mode_cepat");
+        }
         self.sandi_tersandi_saat_muat = tersandi;
         self.sandi_terbuka_saat_muat = self.db_sandi.clone();
         ini.save(&berkas, Some(KEPALA))
@@ -303,6 +318,27 @@ mod uji {
             .filter_map(|e| e.ok())
             .any(|e| e.file_name().to_string_lossy().starts_with("phoron.ini.rusak-"));
         assert!(salinan);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn mode_cepat_mysql_hanya_ditulis_saat_menyala() {
+        let (_g, d) = paths::sandbox_uji("setelan-mysql-cepat");
+        let berkas = d.join("phoron.ini");
+        let mut s = Settings::load();
+        assert!(!s.mysql_cepat, "bawaan mati");
+        s.save().unwrap();
+        assert!(!fs::read_to_string(&berkas).unwrap().contains("mode_cepat"));
+
+        s.mysql_cepat = true;
+        s.save().unwrap();
+        assert!(fs::read_to_string(&berkas).unwrap().contains("mode_cepat=1"));
+        assert!(Settings::load().mysql_cepat);
+
+        s.mysql_cepat = false;
+        s.save().unwrap();
+        assert!(!fs::read_to_string(&berkas).unwrap().contains("mode_cepat"));
+        assert!(!Settings::load().mysql_cepat);
         let _ = fs::remove_dir_all(&d);
     }
 

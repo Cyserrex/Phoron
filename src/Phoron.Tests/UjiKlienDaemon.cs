@@ -338,12 +338,19 @@ namespace Phoron.Tests
             var json = SetelanJson.KeJson(new Settings { Bahasa = "en", AutoVhost = true });
             var kunciRust = new[] { "bin_roots", "situs_terakhir", "active_profile", "auto_start_services",
                 "minimize_to_tray", "auto_vhost", "opcache", "akses_jaringan", "manage_hosts", "php_ini_ke_folder_php", "log_rinci",
-                "beranda_di_akar", "tema", "jendela_lebar", "jendela_tinggi", "bahasa", "cek_pembaruan",
+                "beranda_di_akar", "mysql_cepat", "tema", "jendela_lebar", "jendela_tinggi", "bahasa", "cek_pembaruan",
                 "cek_terakhir", "terminal", "editor", "db_pengguna", "heidi_sql", "db_sandi" };
             Ok("Semua medan Settings Rust dikirim, tidak lebih",
                kunciRust.All(json.ContainsKey) && json.Count == kunciRust.Length,
                string.Join(",", json.Keys));
             Ok("Nilai setelan terpetakan", (string)json["bahasa"] == "en" && (bool)json["auto_vhost"]);
+            Ok("Mode cepat MySQL bawaan mati dan ikut terkirim",
+               !(bool)json["mysql_cepat"] && (bool)SetelanJson.KeJson(new Settings { MysqlCepat = true })["mysql_cepat"]);
+            var halSetelan = BacaSumber("Phoron.App", @"Pages\SettingsPage.xaml.cs");
+            if (halSetelan != null)
+                Ok("Sakelar mode cepat MySQL disimpan dan menerapkan ulang config",
+                   halSetelan.Contains("s.MysqlCepat = SwMysqlCepat.IsChecked == true;")
+                   && halSetelan.Contains("s.MysqlCepat != mysqlCepatLama"));
 
             Ok("Riwayat node: ekor daemon yang sama dengan kabar awal digabung sekali",
                NodeJarak.Tumpang(new[] { "a", "b", "c" }, new[] { "b", "c", "d" }) == 2

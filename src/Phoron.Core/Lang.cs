@@ -596,6 +596,9 @@ namespace Phoron.Core
                   "Used by the Databases page to connect to MySQL. A default Phoron install has no password, so this can usually be left alone." },
                 { "Sandi disimpan tersandi dengan kunci akun Windows ini, bukan sebagai teks biasa di phoron.ini.",
                   "The password is stored encrypted with this Windows account’s key, not as plain text in phoron.ini." },
+                { "Mode cepat MySQL", "MySQL fast mode" },
+                { "Commit tidak menunggu disk, jadi impor dump dan migrasi jauh lebih cepat (terukur 5-10 kali). Harganya: transaksi sekitar satu detik terakhir bisa hilang bila Windows crash atau listrik padam; MySQL yang crash sendiri tidak kehilangan apa pun. Berlaku sesudah MySQL dinyalakan ulang.",
+                  "Commits don’t wait for the disk, so importing dumps and running migrations is much faster (measured 5-10 times). The trade-off: roughly the last second of transactions can be lost if Windows crashes or the power fails; a crash of MySQL itself loses nothing. Takes effect after MySQL restarts." },
 
                 // Bilah "perlu dinyalakan ulang" di halaman Profil.
                 { "Nyalakan ulang",
@@ -1275,6 +1278,10 @@ namespace Phoron.Core
                   "Dienggo kaca Basis data kanggo nyambung menyang MySQL. Pmasangan baku Phoron ora nganggo sandhi, dadi umume cukup dijarke wae." },
                 { "Sandi disimpan tersandi dengan kunci akun Windows ini, bukan sebagai teks biasa di phoron.ini.",
                   "Sandhine disimpen kanthi disandi nganggo kunci akun Windows iki, dudu teks biasa ing phoron.ini." },
+                { "Mode cepat MySQL",
+                  "Mode cepet MySQL" },
+                { "Commit tidak menunggu disk, jadi impor dump dan migrasi jauh lebih cepat (terukur 5-10 kali). Harganya: transaksi sekitar satu detik terakhir bisa hilang bila Windows crash atau listrik padam; MySQL yang crash sendiri tidak kehilangan apa pun. Berlaku sesudah MySQL dinyalakan ulang.",
+                  "Commit ora ngenteni disk, dadi ngimpor dump lan migrasi luwih cepet banget (diukur 5-10 kali). Regane: transaksi kira-kira sedetik pungkasan bisa ilang yen Windows crash utawa listrik mati; MySQL sing crash dhewe ora kelangan apa-apa. Ditrapake sawise MySQL diuripake maneh." },
 
                 // Bilah "perlu dinyalakan ulang" di halaman Profil.
                 { "Nyalakan ulang",
@@ -2045,6 +2052,10 @@ namespace Phoron.Core
                   "Dipakai laman Basis data gasan manyambung ka MySQL. Pamasangan baku Phoron kada mamakai sandi, jadi biasanya cukup ditinggalakan haja." },
                 { "Sandi disimpan tersandi dengan kunci akun Windows ini, bukan sebagai teks biasa di phoron.ini.",
                   "Sandinya disimpan tasandi lawan kunci akun Windows ini, kada sabagai teks biasa di phoron.ini." },
+                { "Mode cepat MySQL",
+                  "Mode capat MySQL" },
+                { "Commit tidak menunggu disk, jadi impor dump dan migrasi jauh lebih cepat (terukur 5-10 kali). Harganya: transaksi sekitar satu detik terakhir bisa hilang bila Windows crash atau listrik padam; MySQL yang crash sendiri tidak kehilangan apa pun. Berlaku sesudah MySQL dinyalakan ulang.",
+                  "Commit kada mahadangi disk, jadi maimpor dump wan migrasi labih capat banar (diukur 5-10 kali). Haraganya: transaksi kira-kira sadetik pahabisan kawa hilang amun Windows crash atawa listrik padam; MySQL nang crash saurangan kada kahilangan napa-napa. Balaku imbah MySQL dihidupakan ulang." },
 
                 // Bilah "perlu dinyalakan ulang" di halaman Profil.
                 { "Nyalakan ulang",

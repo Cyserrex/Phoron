@@ -52,6 +52,7 @@ namespace Phoron.App.Pages
             if (CmbTerminal.SelectedItem == null) CmbTerminal.SelectedIndex = 0;
             TxtDbPengguna.Text = string.IsNullOrEmpty(s.DbPengguna) ? "root" : s.DbPengguna;
             TxtDbSandi.Password = s.DbSandi ?? "";
+            SwMysqlCepat.IsChecked = s.MysqlCepat;
 
             bool admin = _e.HakAdmin;
             TxtAdmin.Text = admin
@@ -151,6 +152,7 @@ namespace Phoron.App.Pages
             var phpIniLama = s.PhpIniKeFolderPhp;
             var opcacheLama = s.Opcache;
             var jaringanLama = s.AksesJaringan;
+            var mysqlCepatLama = s.MysqlCepat;
             var rootsLama = string.Join(";", s.BinRoots);
 
             s.AutoStartServices = SwAutoStart.IsChecked == true;
@@ -168,6 +170,7 @@ namespace Phoron.App.Pages
             var pengguna = (TxtDbPengguna.Text ?? "").Trim();
             s.DbPengguna = pengguna.Length > 0 ? pengguna : "root";
             s.DbSandi = TxtDbSandi.Password ?? "";
+            s.MysqlCepat = SwMysqlCepat.IsChecked == true;
             s.Save();
 
             // Pemindaian ulang dan penulisan konfigurasi hanya dijalankan kalau
@@ -183,7 +186,7 @@ namespace Phoron.App.Pages
             if (rootsBerubah || s.AutoVhost != vhostLama || s.ManageHosts != hostsLama
                 || s.LogRinci != logLama || s.PhpIniKeFolderPhp != phpIniLama
                 || s.BerandaDiAkar != berandaLama || s.Opcache != opcacheLama
-                || s.AksesJaringan != jaringanLama)
+                || s.AksesJaringan != jaringanLama || s.MysqlCepat != mysqlCepatLama)
             {
                 // Peringatannya cukup masuk log; kotak pesan modal tiap kali
                 // sakelar disentuh justru mengganggu.

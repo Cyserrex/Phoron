@@ -220,7 +220,7 @@ fn profil_web(d: &Path, web_server: &str, web: &BinPackage, php: &BinPackage) ->
 }
 
 fn opsi_uji() -> Opsi {
-    Opsi { php_ini_ke_folder_php: false, log_akses: false, beranda_di_akar: false, opcache: true, akses_jaringan: false }
+    Opsi { php_ini_ke_folder_php: false, log_akses: false, beranda_di_akar: false, opcache: true, akses_jaringan: false, mysql_cepat: false }
 }
 
 // ------------------------------------------------------------ uji unit
@@ -331,7 +331,7 @@ fn init_gagal_dipindah() {
     fs::copy(Path::new(&sistem).join(r"System32\findstr.exe"), bin.join("mysql_install_db.exe")).unwrap();
     let m = BinPackage::baru(BinKind::MySql, "mariadb-palsu", &jalur(&d.join(r"bin\mariadb-palsu")), "10.4.0");
     let p = Profile { mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
-    config::write_my_ini(&p, &m).unwrap();
+    config::write_my_ini(&p, &m, false).unwrap();
     let data_dir = config::mysql_data_dir(&m);
 
     let (l, r) = rekam();
@@ -724,7 +724,7 @@ fn init_terputus_tidak_dianggap_siap() {
     fs::copy(Path::new(&sistem).join(r"System32\findstr.exe"), bin.join("mysql_install_db.exe")).unwrap();
     let m = BinPackage::baru(BinKind::MySql, "mariadb-palsu", &jalur(&d.join(r"bin\mariadb-palsu")), "10.4.0");
     let p = Profile { mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
-    config::write_my_ini(&p, &m).unwrap();
+    config::write_my_ini(&p, &m, false).unwrap();
     let data_dir = config::mysql_data_dir(&m);
     // Sisa init yang terputus: folder mysql\ sudah ada, penanda masih ada.
     fs::create_dir_all(Path::new(&data_dir).join("mysql")).unwrap();

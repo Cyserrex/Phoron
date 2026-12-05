@@ -111,6 +111,11 @@
 //! - Ejaan jalur lain ("/", besar-kecil, garis miring di ujung, nama pendek
 //!   8.3) untuk folder yang sama bukan paket lain.
 //! - sql_mode dilonggarkan untuk proyek lama bertanggal '0000-00-00'.
+//! - "Mode cepat MySQL" (bawaan mati): flush log InnoDB per detik, binlog
+//!   tanpa fsync sendiri - INSERT autocommit ~5x (MySQL 8) s.d. ~10x
+//!   (MariaDB 10.1) lebih cepat. Hanya opsi yang terukur manfaatnya;
+//!   skip-name-resolve sengaja TIDAK, karena akun 'x'@'localhost' tidak lagi
+//!   cocok dengan sambungan TCP dari 127.0.0.1.
 //!
 //! Nginx
 //! - fastcgi_params dengan jalur penuh; bila paket tidak membawanya, Phoron
@@ -159,11 +164,20 @@ pub struct Opsi {
     /// "Bisa diakses dari jaringan": Apache/Nginx mendengarkan di semua
     /// antarmuka. Mati = hanya 127.0.0.1 (tanpa dialog Windows Firewall).
     pub akses_jaringan: bool,
+    /// "Mode cepat MySQL": lihat [`write_my_ini`].
+    pub mysql_cepat: bool,
 }
 
 impl Default for Opsi {
     fn default() -> Self {
-        Opsi { php_ini_ke_folder_php: false, log_akses: true, beranda_di_akar: true, opcache: true, akses_jaringan: false }
+        Opsi {
+            php_ini_ke_folder_php: false,
+            log_akses: true,
+            beranda_di_akar: true,
+            opcache: true,
+            akses_jaringan: false,
+            mysql_cepat: false,
+        }
     }
 }
 
@@ -474,7 +488,7 @@ pub fn build(
         }
     }
     if let Some(m) = mysql {
-        r.my_ini = Some(write_my_ini(profile, m)?);
+        r.my_ini = Some(write_my_ini(profile, m, opsi.mysql_cepat)?);
     }
     let versi = |s: &Site| -> String {
         for k in &r.kolam {
@@ -1267,7 +1281,7 @@ pub fn available_extensions(php: Option<&BinPackage>) -> Vec<String> {
 
 // ------------------------------------------------------------------- MySQL
 
-pub fn write_my_ini(profile: &Profile, mysql: &BinPackage) -> io::Result<PathBuf> {
+pub fn write_my_ini(profile: &Profile, mysql: &BinPackage, cepat: bool) -> io::Result<PathBuf> {
     let data_dir = mysql_data_dir(mysql);
     let path = paths::etc_mysql().join("my.ini");
     let mut sb = Teks::default();
@@ -1292,6 +1306,18 @@ pub fn write_my_ini(profile: &Profile, mysql: &BinPackage) -> io::Result<PathBuf
     sb.baris("# sql_mode dilonggarkan: banyak proyek PHP lama menulis kolom");
     sb.baris("# tanggal '0000-00-00' yang ditolak mode ketat bawaan MySQL 5.7+.");
     sb.baris("sql_mode=\"NO_ENGINE_SUBSTITUTION\"");
+    if cepat {
+        // Mode cepat: log InnoDB ditulis tiap commit tapi baru di-fsync sekali
+        // per detik, dan binlog (menyala bawaan di MySQL 8) tidak di-fsync
+        // sendiri. Terukur di Windows: 1500 INSERT autocommit 3,0-3,5 s ->
+        // 0,5-0,7 s (MySQL 8.0.30). Harganya: transaksi ~1 detik terakhir
+        // bisa hilang bila WINDOWS crash/listrik padam; mysqld yang crash saja
+        // tidak kehilangan apa pun. "loose-": MySQL/MariaDB yang tidak
+        // mengenal salah satunya hanya memberi peringatan, bukan menolak start.
+        sb.baris("# Mode cepat MySQL (Pengaturan > Basis data).");
+        sb.baris("loose-innodb_flush_log_at_trx_commit=2");
+        sb.baris("loose-sync_binlog=0");
+    }
     write_if_changed(&path, &sb.0)?;
     Ok(path)
 }
