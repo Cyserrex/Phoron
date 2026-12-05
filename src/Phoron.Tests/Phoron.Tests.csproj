@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>Phoron.Tests</AssemblyName>
     <RootNamespace>Phoron.Tests</RootNamespace>
-    <Version>1.43.13</Version>
+    <Version>1.43.14</Version>
   </PropertyGroup>
 
   <ItemGroup>
