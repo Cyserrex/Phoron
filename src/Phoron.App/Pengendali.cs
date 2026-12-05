@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
@@ -13,8 +14,11 @@ namespace Phoron.App
     /// keluar. Semuanya dulu menumpang di MainWindow.
     ///
     /// Sejak 1.43 UI hanya klien phorond: ikon baki, Apache, MySQL, dan proyek
-    /// Node milik daemon, dan UI hidup selama jendelanya terbuka. Menutup
-    /// jendela = UI keluar; layanannya tetap berjalan di daemon. Ikon baki,
+    /// Node milik daemon. Menutup jendela MENYEMBUNYIKANNYA selama
+    /// <see cref="BatasTersembunyi"/>, lalu UI keluar; layanannya tetap berjalan
+    /// di daemon. Selama tersembunyi halaman sudah dilepas dan working set
+    /// dipangkas, jadi RAM fisiknya kecil, sedangkan membuka lagi dari baki
+    /// tidak perlu menunggu .NET, WPF, dan JIT dari nol (~1 detik). Ikon baki,
     /// pendengar akhir sesi Windows, dan sinyal Phoron.KeluarSekarang yang dulu
     /// dipegang di sini kini milik daemon - kalau UI ikut menunggu sinyal itu,
     /// sinyal dari pemasang bisa jatuh ke UI dan daemon tidak pernah berhenti.
@@ -36,8 +40,28 @@ namespace Phoron.App
         WindowState _keadaan = WindowState.Normal;
         string _tab;
 
-        /// <summary>Ada jendela Phoron yang sedang terbuka.</summary>
+        /// <summary>Ada jendela Phoron, terlihat maupun tersembunyi.</summary>
         bool AdaJendela { get { return _jendela != null; } }
+
+        /// <summary>Ada jendela Phoron dan sedang terlihat.</summary>
+        bool JendelaTerlihat { get { return _jendela != null && _jendela.IsVisible; } }
+
+        /// <summary>
+        /// Lama jendela yang ditutup tetap hidup tersembunyi sebelum UI keluar.
+        /// Pola yang dilayani: tutup, lalu buka lagi tak lama kemudian. Yang
+        /// lama tidak dibuka kembali ke keadaan 1.43: tanpa proses UI sama sekali.
+        /// </summary>
+        public static readonly TimeSpan BatasTersembunyi = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// Jeda sebelum working set dipangkas: halaman yang dilepas dan
+        /// finalizer-nya sempat beres dulu, dan menutup-lalu-langsung-membuka
+        /// tidak membayar pemangkasan yang sia-sia.
+        /// </summary>
+        static readonly TimeSpan JedaPangkas = TimeSpan.FromSeconds(3);
+
+        DispatcherTimer _batasTersembunyi;
+        DispatcherTimer _pangkas;
 
         System.Threading.EventWaitHandle _sinyalTampil;
         System.Threading.RegisteredWaitHandle _daftarTampil;
@@ -74,6 +98,9 @@ namespace Phoron.App
             // Jalur keluar mana pun - termasuk Application.Shutdown() langsung -
             // tetap melepas sambungan ke daemon dan sinyal antarproses.
             Application.Current.Exit += (s, e) => { _keluar = true; Bereskan(); };
+            // Log off/restart: WPF menutup semua jendela. Penanda ini membuat
+            // Closing tidak mencoba menyembunyikan jendela di tengah jalan itu.
+            Application.Current.SessionEnding += (s, e) => { if (!e.Cancel) _keluar = true; };
 
             Tampilkan();
             SegarkanStatus();
@@ -164,6 +191,15 @@ namespace Phoron.App
                     _keadaan = w.WindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
                     _tab = w.TagAktif;
                     SimpanUkuran(_letak);
+                    // Bukan jalur keluar (tombol Keluar, daemon berpamitan, batas
+                    // waktu, akhir sesi): jendela disembunyikan, bukan dibuang.
+                    // Halamannya sudah dilepas MainWindow.OnClosing, jadi isian
+                    // yang sedang diketik tetap tersimpan lewat LostFocus.
+                    if (!_keluar)
+                    {
+                        e.Cancel = true;
+                        Sembunyikan(w);
+                    }
                 };
                 w.Closed += (s, e) => JendelaTertutup(w);
                 _jendela = w;
@@ -175,9 +211,81 @@ namespace Phoron.App
                 w.Show();
                 SegarkanStatus();
             }
+            else if (!_jendela.IsVisible)
+            {
+                // Jendela yang tersembunyi dipakai lagi: halamannya dibuat ulang
+                // (dilepas saat ditutup) dan statusnya disegarkan, karena
+                // selama tersembunyi panel status tidak digambar ulang.
+                HentikanTimerTersembunyi();
+                _jendela.PulihkanHalaman(_tab);
+                _jendela.Majukan();
+                SegarkanStatus();
+                return;
+            }
             else if (!string.IsNullOrEmpty(tab)) _jendela.GoTo(tab);
             _jendela.Majukan();
         }
+
+        /// <summary>
+        /// Sembunyikan jendela yang ditutup. UI keluar sendiri sesudah
+        /// <see cref="BatasTersembunyi"/> bila tidak dibuka lagi.
+        /// </summary>
+        void Sembunyikan(MainWindow w)
+        {
+            w.Hide();
+            HentikanTimerTersembunyi();
+            _batasTersembunyi = new DispatcherTimer { Interval = BatasTersembunyi };
+            _batasTersembunyi.Tick += (s, e) =>
+            {
+                if (JendelaTerlihat) { HentikanTimerTersembunyi(); return; }
+                // Kotak dialog yang masih terbuka (unduhan, pembaruan) menahan
+                // UI: keluar di tengahnya memutus pekerjaan yang sedang dilihat
+                // orang. Timer tetap berjalan dan memeriksa lagi nanti.
+                if (Application.Current.Windows.OfType<Window>().Any(x => x != _jendela && x.IsVisible)) return;
+                HentikanTimerTersembunyi();
+                KeluarUi();
+            };
+            _batasTersembunyi.Start();
+
+            _pangkas = new DispatcherTimer { Interval = JedaPangkas };
+            _pangkas.Tick += (s, e) =>
+            {
+                _pangkas.Stop();
+                if (!JendelaTerlihat && !_keluar) PangkasMemori();
+            };
+            _pangkas.Start();
+        }
+
+        void HentikanTimerTersembunyi()
+        {
+            if (_batasTersembunyi != null) { _batasTersembunyi.Stop(); _batasTersembunyi = null; }
+            if (_pangkas != null) { _pangkas.Stop(); _pangkas = null; }
+        }
+
+        /// <summary>
+        /// Kembalikan memori jendela yang tersembunyi ke Windows: sampah
+        /// halaman yang dilepas dikumpulkan, lalu working set dikosongkan.
+        /// Halaman memori yang keluar masuk ke daftar standby, jadi saat
+        /// jendela dibuka lagi kebanyakan kembali tanpa membaca disk.
+        /// </summary>
+        static void PangkasMemori()
+        {
+            try
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1));
+            }
+            catch { /* penghematan, bukan kewajiban */ }
+        }
+
+        [DllImport("kernel32.dll")]
+        static extern IntPtr GetCurrentProcess();
+
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool SetProcessWorkingSetSize(IntPtr proses, IntPtr minimum, IntPtr maksimum);
 
         /// <summary>
         /// Ukuran pertama jendela lengkap: yang terakhir dipakai orang (phoron.ini),
@@ -248,8 +356,9 @@ namespace Phoron.App
             {
                 if (_keluar) return;
                 if (AdaJendela) return;
-                // Tidak ada baki milik UI. Menutup jendela = UI keluar; Apache,
-                // MySQL, dan ikon baki tetap di phorond.
+                // Tidak ada baki milik UI. Jendela yang benar-benar tertutup
+                // (bukan disembunyikan) = UI keluar; Apache, MySQL, dan ikon
+                // baki tetap di phorond.
                 KeluarUi();
             }));
         }
@@ -264,7 +373,9 @@ namespace Phoron.App
             // mati saat dibuka. Dipindahkan di sini, di titik masuk, bukan di
             // tiap pemanggil.
             if (!Application.Current.Dispatcher.CheckAccess()) { Application.Current.Dispatcher.BeginInvoke(new Action(SegarkanStatus)); return; }
-            if (_jendela != null) _jendela.RefreshStatus();
+            // Jendela tersembunyi tidak digambar ulang; Tampilkan menyegarkannya
+            // saat jendela itu dibuka lagi.
+            if (JendelaTerlihat) _jendela.RefreshStatus();
         }
 
         public async Task TogglePower()
@@ -333,6 +444,7 @@ namespace Phoron.App
             // Layanan milik daemon dan tetap hidup; UI cukup melepas pipe.
             try { _engine.Lepas(); _engine.Klien.Dispose(); } catch { }
             if (_batasPamit != null) _batasPamit.Stop();
+            HentikanTimerTersembunyi();
             if (_daftarTampil != null) { try { _daftarTampil.Unregister(null); } catch { } }
             if (_sinyalTampil != null) { try { _sinyalTampil.Close(); } catch { } }
         }

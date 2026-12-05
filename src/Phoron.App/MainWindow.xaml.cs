@@ -21,8 +21,9 @@ namespace Phoron.App
             // membaca phoron.ini, dan kegagalan itu harus punya satu pemilik yang
             // bisa menampilkan pesannya - lihat Program.Start.
             //
-            // Jendela ini tampilan sekali pakai: dibuat saat dibuka dan dibuang
-            // saat ditutup. Ikon baki, sinyal antarproses, dan jalur keluar
+            // Jendela ini dibuat saat dibuka. Saat ditutup halamannya dilepas dan
+            // Pengendali menyembunyikannya sebentar sebelum UI keluar (lihat
+            // Pengendali.BatasTersembunyi). Ikon baki, sinyal antarproses, dan jalur keluar
             // tinggal di Pengendali - JANGAN melanggan peristiwa Engine di
             // sini, karena pelanggan itu menahan jendela ini tetap hidup.
             _engine = engine;
@@ -208,6 +209,21 @@ namespace Phoron.App
                 if ((item.Tag ?? "").ToString() == tag) { Nav.SelectedItem = item; return; }
         }
 
+        /// <summary>
+        /// Buat ulang halaman yang dilepas saat jendela ditutup (OnClosing),
+        /// dipanggil Pengendali sebelum jendela tersembunyi dimunculkan lagi.
+        /// Pilihan Nav dikosongkan dulu: memilih butir yang sudah terpilih tidak
+        /// memicu SelectionChanged, dan halamannya tidak akan pernah dibuat.
+        /// </summary>
+        public void PulihkanHalaman(string tag)
+        {
+            if (Host.Content != null) return;
+            var tujuan = string.IsNullOrEmpty(tag) ? _tagAktif : tag;
+            Nav.SelectedIndex = -1;
+            GoTo(tujuan);
+            if (Host.Content == null) Nav.SelectedIndex = 0;
+        }
+
         // --------------------------------------------------------------- Status
 
         public void RefreshStatus()
@@ -305,8 +321,11 @@ namespace Phoron.App
 
         void OnClosing(object sender, CancelEventArgs e)
         {
-            // Jendela TIDAK disembunyikan saat ditutup - ia dibuang, dan UI
-            // keluar; layanan tetap di daemon (lihat Pengendali.JendelaTertutup).
+            // Jendela ini tidak menyembunyikan dirinya sendiri: keputusan
+            // sembunyikan-atau-keluar milik Pengendali (lihat
+            // Pengendali.Sembunyikan). Halaman selalu dilepas, apa pun
+            // keputusannya - jendela tersembunyi tanpa halaman hanya memegang
+            // kerangka dan navigasinya.
             //
             // Halaman dilepas di sini, selagi jendelanya masih utuh, supaya
             // Unloaded-nya pasti menyala: halaman Beranda, Basis data, dan Node

@@ -64,6 +64,20 @@ impl Nama {
     }
 }
 
+/// Event milik UI (Phoron.exe, `Program.NamaSinyalTampil`): disetel untuk
+/// meminta jendela yang sudah berjalan - terlihat atau tersembunyi - tampil.
+pub const SINYAL_TAMPIL_UI: &str = "Phoron.Tampilkan";
+
+/// Nama sinyal tampil UI. Akhirannya dari env `PHORON_INSTANS`, sama seperti
+/// `ModeDaemon.AkhiranObjek` di C#: Phoron.exe yang dijalankan daemon ini
+/// mewarisi lingkungannya, jadi keduanya selalu sepakat soal namanya.
+pub fn sinyal_tampil_ui(instans: Option<&str>) -> String {
+    match instans.map(str::trim) {
+        Some(n) if !n.is_empty() => format!("{SINYAL_TAMPIL_UI}.{n}"),
+        _ => SINYAL_TAMPIL_UI.to_string(),
+    }
+}
+
 /// UTF-16 berakhiran nol untuk API Win32.
 pub fn lebar(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -81,6 +95,13 @@ mod uji {
         assert_eq!(n.sinyal_keluar, "Phoron.KeluarSekarang-uji7");
         assert!(n.uji());
         assert!(!Nama::dengan_akhiran("").uji());
+    }
+
+    #[test]
+    fn sinyal_tampil_ui_sama_dengan_csharp() {
+        assert_eq!(sinyal_tampil_ui(None), "Phoron.Tampilkan");
+        assert_eq!(sinyal_tampil_ui(Some("  ")), "Phoron.Tampilkan");
+        assert_eq!(sinyal_tampil_ui(Some(" uji3 ")), "Phoron.Tampilkan.uji3");
     }
 
     #[test]

@@ -10,8 +10,12 @@ namespace Phoron.Tests
         /// Dulu menutup jendela berarti Hide(): Phoron yang hanya tampil sebagai
         /// ikon baki tetap memegang seluruh pohon visual WPF - 152 MB terukur di
         /// 1.37.1. Sejak 1.43 ikon baki milik phorond dan menutup jendela berarti
-        /// UI keluar; yang dijaga di sini adalah bahwa jendela tetap dibuang
-        /// dengan rapi, isiannya tersimpan, dan jalur keluarnya tunggal.
+        /// UI keluar. Sesudah 1.43.12 jendela yang ditutup disembunyikan dulu
+        /// selama Pengendali.BatasTersembunyi supaya membukanya lagi dari baki
+        /// tidak menunggu ~1 detik - TANPA halaman (dilepas) dan dengan working
+        /// set dipangkas, jadi yang 152 MB dulu tidak kembali. Yang dijaga di
+        /// sini: halaman tetap dilepas, isiannya tersimpan, persembunyiannya
+        /// berbatas waktu, dan jalur keluarnya tunggal.
         /// </summary>
         static void UjiJendelaDibuang()
         {
@@ -22,9 +26,25 @@ namespace Phoron.Tests
             var pr = BacaSumber("Phoron.App", "Program.cs");
             if (mw == null || pg == null || pr == null) return;
 
-            Ok("Menutup jendela tidak lagi menyembunyikannya",
+            Ok("Jendela tidak menyembunyikan dirinya sendiri (keputusan milik Pengendali)",
                !mw.Contains("Hide();") && !mw.Contains("e.Cancel = true"),
-               "jendela tersembunyi menahan seluruh pohon visualnya di memori");
+               "dua tempat yang memutuskan sembunyi-atau-keluar saling bertabrakan");
+            var tampil = Potong(pg, "public void Tampilkan(string tab)", "void Sembunyikan(MainWindow w)");
+            var sembunyi = Potong(pg, "void Sembunyikan(MainWindow w)", "void HentikanTimerTersembunyi()");
+            Ok("Jendela disembunyikan hanya bila bukan jalur keluar",
+               tampil.Contains("if (!_keluar)") && tampil.Contains("e.Cancel = true;") && tampil.Contains("Sembunyikan(w);"),
+               "tombol Keluar/pamit daemon tidak lagi menutup UI");
+            Ok("Jendela tersembunyi berbatas waktu lalu UI keluar",
+               pg.Contains("BatasTersembunyi = TimeSpan.FromMinutes(") && sembunyi.Contains("KeluarUi();"),
+               "UI tersembunyi hidup selamanya");
+            Ok("Working set jendela tersembunyi dipangkas",
+               sembunyi.Contains("PangkasMemori()") && pg.Contains("SetProcessWorkingSetSize("),
+               "jendela tersembunyi memegang RAM fisik sebesar jendela terbuka");
+            Ok("Halaman dibuat ulang saat jendela tersembunyi dimunculkan",
+               tampil.Contains("PulihkanHalaman(") && mw.Contains("Nav.SelectedIndex = -1;"),
+               "jendela muncul kosong karena halamannya sudah dilepas");
+            Ok("Akhir sesi Windows tidak mencoba menyembunyikan jendela",
+               pg.Contains("SessionEnding +=") && pg.Contains("_keluar = true; };"), "");
             Ok("Jendela tidak melanggan peristiwa Engine",
                !mw.Contains("StateChanged +=") && !mw.Contains(".Log +="),
                "pelanggan menahan jendela tetap hidup selama Engine hidup");

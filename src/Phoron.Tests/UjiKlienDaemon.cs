@@ -288,7 +288,7 @@ namespace Phoron.Tests
                 Ok("Tanpa ikon baki, pendengar akhir sesi, dan sinyal keluar di UI",
                    !pg.Contains("SetupTray") && !pg.Contains("NotifyIcon") && !pg.Contains("HwndSource")
                    && !pg.Contains("PasangSinyalKeluar"));
-                Ok("Menutup jendela = UI keluar",
+                Ok("Jendela yang benar-benar tertutup = UI keluar",
                    Potong(pg, "void JendelaTertutup(", "public void SegarkanStatus()").Contains("KeluarUi();"));
                 Ok("Keluar meminta daemon berhenti",
                    pg.Contains("KirimAsync(\"keluar\"") && pg.Contains("_engine.Pamit +="));

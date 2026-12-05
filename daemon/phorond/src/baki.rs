@@ -82,15 +82,46 @@ pub fn minta_keluar_karena(alasan: Alasan) {
     }
 }
 
-/// Jalankan Phoron.exe dari folder yang sama dengan phorond.exe. Bila UI
-/// sudah terbuka, instans keduanya sendiri yang memajukan jendela lalu keluar.
+/// Munculkan UI. Bila Phoron.exe sudah berjalan - jendelanya terlihat atau
+/// tersembunyi sesudah ditutup - sinyal tampilnya disetel langsung dari sini,
+/// tanpa melahirkan Phoron.exe kedua yang harus memuat .NET dulu hanya untuk
+/// menyetel sinyal yang sama lalu keluar. Kalau belum berjalan (atau sinyalnya
+/// belum dipasang karena UI masih start), Phoron.exe dijalankan dari folder
+/// yang sama dengan phorond.exe; instans keduanya yang menangani sisanya.
 pub fn buka_ui() {
+    if majukan_ui_yang_berjalan() {
+        return;
+    }
     let Some(folder) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) else {
         return;
     };
     let exe = folder.join("Phoron.exe");
     if exe.is_file() {
         let _ = std::process::Command::new(&exe).current_dir(&folder).spawn();
+    }
+}
+
+/// Setel sinyal tampil milik UI yang sedang berjalan. `false` bila belum ada.
+fn majukan_ui_yang_berjalan() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+
+    let instans = std::env::var("PHORON_INSTANS").ok();
+    let nama = lebar(&crate::nama::sinyal_tampil_ui(instans.as_deref()));
+    let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, nama.as_ptr()) };
+    if h.is_null() {
+        return false;
+    }
+    // Klik pada ikon baki memberi daemon hak memajukan jendela; hak itu
+    // diteruskan supaya jendela UI benar-benar tampil di depan, bukan hanya
+    // berkedip di taskbar. PID UI tidak diketahui dari sinyalnya, jadi ASFW_ANY
+    // - berlaku sampai masukan berikutnya dari pengguna.
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+        let ok = SetEvent(h) != 0;
+        CloseHandle(h);
+        ok
     }
 }
 
