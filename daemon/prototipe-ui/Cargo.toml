@@ -1,0 +1,26 @@
+[package]
+name = "phoron_ui_coba"
+description = "Prototipe Beranda Phoron dalam Rust + Slint (bukan bagian rilis)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+# Sengaja BUKAN anggota workspace daemon: CI (`cargo test --release` di
+# daemon/) tidak ikut mengompilasi Slint, jadi gerbang rilis tidak berubah.
+[workspace]
+
+[dependencies]
+phoron_inti = { path = "../inti" }
+serde_json = "1.0.154"
+slint = "1.19.0"
+
+[build-dependencies]
+slint-build = "1.19.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
