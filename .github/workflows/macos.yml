@@ -27,7 +27,7 @@ env:
 jobs:
   uji:
     name: Uji (macOS)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
 
@@ -62,7 +62,7 @@ jobs:
 
   bangun:
     name: Bangun Phoron.app + dmg
-    runs-on: macos-14
+    runs-on: macos-latest
     # Tidak menunggu job uji: keduanya berjalan bersamaan supaya dmg lebih
     # cepat jadi. Gerbang rilis tetap job asap (dan uji lewat needs di rilis).
     outputs:
@@ -147,7 +147,7 @@ jobs:
 
   asap:
     name: Uji asap (httpd + php Homebrew)
-    runs-on: macos-14
+    runs-on: macos-latest
     needs: bangun
     env:
       HOMEBREW_NO_AUTO_UPDATE: "1"
