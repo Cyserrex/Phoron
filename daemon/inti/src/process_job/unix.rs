@@ -397,7 +397,20 @@ fn apakah_zombie(_pid: u32) -> bool {
 
 /// Folder pidfile layanan: `<akar>/tmp/proses`.
 fn folder_pidfile() -> PathBuf {
+    #[cfg(test)]
+    if let Some(d) = FOLDER_PIDFILE_UJI.with(|f| f.borrow().clone()) {
+        return d;
+    }
     crate::paths::tmp().join("proses")
+}
+
+// Uji berjalan paralel dan akar Phoron global: tanpa folder per utas, uji
+// lain (proyek Node) mencatat pidfile ke folder yang sedang disapu
+// `bersihkan_sisa` milik uji pidfile, lalu prosesnya ikut dibunuh - terukur
+// di CI macOS (uji Node menerima SIGTERM).
+#[cfg(test)]
+thread_local! {
+    static FOLDER_PIDFILE_UJI: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Catat proses layanan ke `<akar>/tmp/proses/<pid>.pid` berisi
@@ -584,6 +597,10 @@ mod uji {
     #[test]
     fn pidfile_membersihkan_sisa_dan_mengabaikan_yang_basi() {
         let (_g, d) = crate::paths::sandbox_uji("pidfile");
+        // Folder pidfile khusus utas ini (lihat FOLDER_PIDFILE_UJI).
+        // BUKAN <akar>/tmp/proses: akar global saat ini sandbox ini, jadi uji
+        // lain yang mencatat pidfile juga menulis ke sana.
+        FOLDER_PIDFILE_UJI.with(|f| *f.borrow_mut() = Some(d.join("pidfile-uji")));
         let mut anak = spawn_ke(None, &mut sh_dengan_cucu(), 0).unwrap();
         assert!(tunggu(|| !keturunan(anak.id()).is_empty(), 5000));
         let cucu = keturunan(anak.id());
