@@ -47,7 +47,21 @@ fn status_terakhir(r: &Rekaman) -> Option<StatusLayanan> {
     })
 }
 
+/// Port bebas di luar rentang efemeral OS (49152-65535 di macOS dan
+/// Windows). Port dari bind(0) dilepas lagi sebelum dipakai, dan OS bisa
+/// memberikannya ke uji lain atau sambungan keluar di sela itu - terukur di
+/// CI macOS ("Port 49200 sedang dipakai proses tak dikenal"). Rentang 3xxxx
+/// tidak pernah dibagikan OS; penghitung membuat tiap uji mendapat nomor lain.
 fn port_bebas() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static BERIKUT: AtomicU16 = AtomicU16::new(0);
+    let awal = 31000 + (std::process::id() % 4000) as u16;
+    for _ in 0..2000 {
+        let p = awal + BERIKUT.fetch_add(1, Ordering::Relaxed) % 4000;
+        if TcpListener::bind(("127.0.0.1", p)).is_ok() {
+            return p;
+        }
+    }
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     l.local_addr().unwrap().port()
 }
