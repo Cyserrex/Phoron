@@ -157,7 +157,7 @@ fi
 
 # Port < 1024 di macOS: httpd mendengar di semua antarmuka (127.0.0.1:80
 # ditolak kernel untuk pengguna biasa), jadi permintaan lewat IP non-lokal
-# harus ditolak config (Require local) selama akses jaringan mati.
+# harus ditolak config (Require ip 127.0.0.1 ::1) selama akses jaringan mati.
 if [ "$port" -lt 1024 ]; then
     ip_luar="$(ipconfig getifaddr en0 2>/dev/null || true)"
     if [ -n "$ip_luar" ]; then

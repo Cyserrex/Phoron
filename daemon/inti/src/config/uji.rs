@@ -237,7 +237,7 @@ fn ssl_dan_vhost() {
     let r = build(&profil(&d), None, Some(&ap), None, None, &s, &Opsi::default(), Vec::new()).unwrap();
     assert!(r.ssl_enabled);
     // macOS: port < 1024 didengar di semua antarmuka (127.0.0.1:443 ditolak
-    // kernel untuk pengguna biasa), dijaga "Require local" di httpd.conf.
+    // kernel untuk pengguna biasa), dijaga "Require ip 127.0.0.1 ::1" di httpd.conf.
     let harap = if cfg!(unix) { "    Listen 443" } else { "    Listen 127.0.0.1:443" };
     assert!(isi(&paths::etc_apache().join("ssl.conf")).contains(harap));
     let v = isi(&paths::sites_enabled().join("auto.blog.test.conf"));
@@ -1060,10 +1060,10 @@ fn mac_httpd_conf_dari_etc_homebrew() {
     let r = build(&profil(&d), Some(&php), Some(&ap), None, None, &[], &Opsi::default(), Vec::new()).unwrap();
     let h = isi(r.httpd_conf.as_ref().unwrap());
     assert!(!h.contains('\r'), "akhir baris LF di macOS");
-    // Port 80 di macOS: semua antarmuka + "Require local" (lihat
+    // Port 80 di macOS: semua antarmuka + "Require ip" loopback (lihat
     // config::port_istimewa_unix).
     assert!(h.contains(&format!("ServerRoot \"{}\"\nListen 80\n", ap.path)), "{h}");
-    assert!(h.contains("<Location \"/\">\n    Require local\n</Location>\n"), "{h}");
+    assert!(h.contains("<Location \"/\">\n    Require ip 127.0.0.1 ::1\n</Location>\n"), "{h}");
     assert_eq!(h.matches("\nListen ").count(), 1, "Listen hanya sekali");
     assert!(!h.contains("9999"), "conf pristine (original/) didahulukan");
     assert!(h.contains("# User _www   # dinonaktifkan Phoron"));

@@ -699,7 +699,10 @@ fn write_apache(
         sb.baris("# macOS: port < 1024 hanya bisa dibuka di semua antarmuka; yang dilayani");
         sb.baris("# tetap hanya komputer ini (Pengaturan > Bisa diakses dari jaringan).");
         sb.baris("<Location \"/\">");
-        sb.baris("    Require local");
+        // "Require local" juga meloloskan klien yang alamatnya sama dengan
+        // alamat server (IP LAN mesin ini) - terukur di CI. Setara Windows
+        // (Listen 127.0.0.1): hanya loopback.
+        sb.baris("    Require ip 127.0.0.1 ::1");
         sb.baris("</Location>");
     }
 
