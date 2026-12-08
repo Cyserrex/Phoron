@@ -14,6 +14,9 @@
 //!
 //! Satu fungsi uji: akar Phoron dan jalur hosts adalah keadaan global proses.
 
+// Berkas emas ditulis Core C# di Windows (CRLF, jalur Windows); khusus Windows.
+#![cfg(windows)]
+
 mod bantu;
 
 use phoron_inti::model::{BinKind, BinPackage};

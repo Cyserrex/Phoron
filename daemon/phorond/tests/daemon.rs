@@ -6,6 +6,10 @@
 //! membaca sebanyak yang sudah tersedia (PeekNamedPipe), tidak pernah
 //! menunggu di dalam ReadFile.
 
+// Daemon Windows (named pipe, mutex, baki). Padanan macOS (Unix domain
+// socket, flock, SIGTERM) ada di tests/daemon_unix.rs.
+#![cfg(windows)]
+
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};

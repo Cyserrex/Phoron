@@ -4,14 +4,19 @@
 //! Argumen dikirim sebagai SATU string apa adanya (`raw_arg`), sama seperti
 //! `ProcessStartInfo(exe, args)`: pemanggil yang sudah menyusun kutipan untuk
 //! httpd/mysqld tidak boleh dikutip ulang oleh Rust.
+//!
+//! macOS tidak punya baris perintah tunggal: string argumen dipecah dengan
+//! pemecah kata-shell kecil ([`pecah_argumen`]) lalu dikirim lewat `args`.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Default, Clone)]
@@ -80,8 +85,70 @@ pub fn run(
     env: Option<&HashMap<String, String>>,
     stdin: Option<&str>,
 ) -> std::io::Result<RunResult> {
+    #[cfg(windows)]
     let lahir = |c: &mut Command| c.creation_flags(CREATE_NO_WINDOW).spawn();
+    #[cfg(unix)]
+    let lahir = |c: &mut Command| c.spawn();
     run_batal(exe, args, work_dir, timeout_ms, env, stdin, &lahir, &|| false)
+}
+
+/// Pecah satu string argumen menjadi kata-kata, seperti shell POSIX untuk
+/// kasus yang dipakai Phoron: spasi/tab/baris baru memisahkan kata; kutip
+/// ganda dan kutip tunggal mengelompokkan; di dalam kutip ganda dan di luar
+/// kutip, garis miring terbalik hanya meng-escape `"`, `'` (di luar kutip),
+/// `\`, `$`, `` ` `` dan spasi - selain itu tetap apa adanya. Tidak ada
+/// ekspansi variabel, glob, maupun pengalihan. Kutip yang tidak ditutup
+/// dianggap tertutup di akhir string.
+///
+/// Kenapa garis miring terbalik tidak selalu meng-escape: argumen yang
+/// disusun untuk Windows (`-f "C:\x\httpd.conf"`) tetap utuh bila kebetulan
+/// sampai ke sini.
+pub fn pecah_argumen(s: &str) -> Vec<String> {
+    let mut hasil = Vec::new();
+    let mut kata = String::new();
+    let mut ada = false;
+    let mut cs = s.chars().peekable();
+    while let Some(c) = cs.next() {
+        match c {
+            ' ' | '\t' | '\n' | '\r' => {
+                if ada {
+                    hasil.push(std::mem::take(&mut kata));
+                    ada = false;
+                }
+            }
+            '\'' => {
+                ada = true;
+                for d in cs.by_ref() {
+                    if d == '\'' {
+                        break;
+                    }
+                    kata.push(d);
+                }
+            }
+            '"' => {
+                ada = true;
+                while let Some(d) = cs.next() {
+                    match d {
+                        '"' => break,
+                        '\\' if matches!(cs.peek(), Some('"' | '\\' | '$' | '`')) => kata.push(cs.next().unwrap()),
+                        _ => kata.push(d),
+                    }
+                }
+            }
+            '\\' if matches!(cs.peek(), Some('"' | '\'' | '\\' | '$' | '`' | ' ')) => {
+                ada = true;
+                kata.push(cs.next().unwrap());
+            }
+            _ => {
+                ada = true;
+                kata.push(c);
+            }
+        }
+    }
+    if ada {
+        hasil.push(kata);
+    }
+    hasil
 }
 
 /// Seperti [`run`], tetapi proses dilahirkan oleh `lahir` (mis. terikat ke
@@ -101,9 +168,12 @@ pub fn run_batal(
     batal: &dyn Fn() -> bool,
 ) -> std::io::Result<RunResult> {
     let mut cmd = Command::new(exe);
+    #[cfg(windows)]
     if !args.is_empty() {
         cmd.raw_arg(args);
     }
+    #[cfg(unix)]
+    cmd.args(pecah_argumen(args));
     let dir = work_dir
         .map(Path::to_path_buf)
         .or_else(|| Path::new(exe).parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf))
@@ -189,6 +259,20 @@ mod uji {
     }
 
     #[test]
+    fn pecah_argumen_kutip_dan_spasi() {
+        assert_eq!(pecah_argumen(""), Vec::<String>::new());
+        assert_eq!(pecah_argumen("  -t  -f x.conf "), vec!["-t", "-f", "x.conf"]);
+        assert_eq!(pecah_argumen(r#"-f "/a b/httpd.conf" -D FOREGROUND"#), vec!["-f", "/a b/httpd.conf", "-D", "FOREGROUND"]);
+        assert_eq!(pecah_argumen("-e 'select 1; -- \"x\"'"), vec!["-e", "select 1; -- \"x\""]);
+        assert_eq!(pecah_argumen(r#"--a="b c"d"#), vec!["--a=b cd"]);
+        assert_eq!(pecah_argumen(r#""" ''"#), vec!["", ""]);
+        assert_eq!(pecah_argumen(r#"a\ b "c\"d" \x"#), vec!["a b", "c\"d", r"\x"]);
+        assert_eq!(pecah_argumen(r#"-f "C:\x\httpd.conf""#), vec!["-f", r"C:\x\httpd.conf"]);
+        assert_eq!(pecah_argumen("\"tak ditutup"), vec!["tak ditutup"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn keluaran_dan_kode_keluar() {
         let r = run("cmd.exe", "/c echo halo& echo galat 1>&2& exit /b 3", Some(&tmp()), 10_000, None, None).unwrap();
         assert_eq!(r.exit_code, 3);
@@ -197,6 +281,7 @@ mod uji {
         assert_eq!(r.all(), "halo\r\n\ngalat");
     }
 
+    #[cfg(windows)]
     #[test]
     fn batas_waktu_mematikan_proses() {
         let r = run("cmd.exe", "/c ping -n 30 127.0.0.1 >nul", Some(&tmp()), 300, None, None).unwrap();
@@ -204,6 +289,7 @@ mod uji {
         assert!(!r.ok());
     }
 
+    #[cfg(windows)]
     #[test]
     fn dibatalkan_mematikan_pohon() {
         let mulai = Instant::now();
@@ -215,9 +301,45 @@ mod uji {
         assert!(mulai.elapsed() < Duration::from_secs(10), "pembatalan tidak memotong proses");
     }
 
+    #[cfg(windows)]
     #[test]
     fn masukan_baku_utf8() {
         let r = run("findstr.exe", "x", Some(&tmp()), 10_000, None, Some("ax\r\nb\r\n")).unwrap();
+        assert_eq!(r.stdout, "ax\r\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_keluaran_dan_kode_keluar() {
+        let r = run("/bin/sh", "-c 'echo halo; echo galat 1>&2; exit 3'", Some(&tmp()), 10_000, None, None).unwrap();
+        assert_eq!(r.exit_code, 3);
+        assert_eq!(r.stdout, "halo\r\n");
+        assert_eq!(r.stderr.trim(), "galat");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_batas_waktu_mematikan_proses() {
+        let r = run("/bin/sh", "-c 'sleep 30'", Some(&tmp()), 300, None, None).unwrap();
+        assert!(r.timed_out);
+        assert!(!r.ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_dibatalkan_mematikan_pohon() {
+        let mulai = Instant::now();
+        let lahir = |c: &mut Command| crate::process_job::spawn_terikat(c, 0);
+        let batal = || mulai.elapsed() > Duration::from_millis(300);
+        let r = run_batal("/bin/sh", "-c 'sleep 30 & wait'", Some(&tmp()), 60_000, None, None, &lahir, &batal).unwrap();
+        assert!(r.dibatalkan && !r.timed_out && !r.ok());
+        assert!(mulai.elapsed() < Duration::from_secs(10), "pembatalan tidak memotong proses");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_masukan_baku_utf8() {
+        let r = run("/usr/bin/grep", "x", Some(&tmp()), 10_000, None, Some("ax\nb\n")).unwrap();
         assert_eq!(r.stdout, "ax\r\n");
     }
 }

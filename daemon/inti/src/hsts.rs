@@ -103,6 +103,49 @@ pub fn baca_header(url: &str) -> Option<String> {
     None
 }
 
+/// macOS: HEAD lewat `/usr/bin/curl` (selalu ada di macOS). Nama modul
+/// sengaja sama dengan versi Windows supaya pemanggilnya satu. Opsi curl
+/// mengikuti daftar periksa di atas:
+/// - `-q` (harus pertama): ~/.curlrc pengguna tidak ikut campur;
+/// - `-I`: HEAD, header dicetak apa pun kodenya (404/405 tetap terbaca);
+///   tanpa `-L`, jadi pengalihan tidak diikuti;
+/// - `-k`: sertifikat diabaikan hanya untuk proses curl ini;
+/// - `--noproxy '*'`: proxy (juga dari variabel lingkungan) dimatikan;
+/// - `--max-time 4`: batas tiap percobaan;
+/// - `-g`: kurung siku host IPv6 bukan pola glob curl;
+/// - `--proto =http,https`: tidak ada skema lain.
+#[cfg(unix)]
+mod winhttp {
+    use std::process::{Command, Stdio};
+
+    pub fn header(host: &str, port: u16, jalur: &str, aman: bool, nama: &str) -> Option<String> {
+        let skema = if aman { "https" } else { "http" };
+        let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
+        let url = format!("{skema}://{host}:{port}{jalur}");
+        let keluar = Command::new("/usr/bin/curl")
+            .args(["-q", "-sSIkg", "--noproxy", "*", "--max-time", "4", "--proto", "=http,https"])
+            .arg(&url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        super::nilai_header(&String::from_utf8_lossy(&keluar.stdout), nama)
+    }
+}
+
+/// Nilai header `nama` (tanpa peka besar-kecil) dari blok header HTTP
+/// mentah; yang pertama menang, seperti WinHttpQueryHeaders. Kosong = None.
+#[cfg(any(unix, test))]
+fn nilai_header(teks: &str, nama: &str) -> Option<String> {
+    teks.lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(nama))
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+#[cfg(windows)]
 mod winhttp {
     use windows_sys::Win32::Networking::WinHttp::*;
 
@@ -293,6 +336,15 @@ mod uji {
         assert!(k[0].kunci.contains("{0}") && k[0].args == ["izin_keluar_peg"]);
         assert!(k.iter().any(|p| p.kunci.contains("port 80")));
         assert_eq!(k[1].args, vec!["730".to_string()]);
+    }
+
+    #[test]
+    fn nilai_header_tanpa_peka_besar_kecil() {
+        let t = "HTTP/1.1 405 Method Not Allowed\r\nstrict-transport-security:  max-age=600 \r\nX: y\r\n\r\n";
+        assert_eq!(nilai_header(t, NAMA_HEADER).as_deref(), Some("max-age=600"));
+        assert_eq!(nilai_header("HTTP/1.1 302 Found\r\nLocation: /lain\r\n", NAMA_HEADER), None);
+        assert_eq!(nilai_header("Strict-Transport-Security:\r\n", NAMA_HEADER), None);
+        assert_eq!(nilai_header("", NAMA_HEADER), None);
     }
 
     #[test]

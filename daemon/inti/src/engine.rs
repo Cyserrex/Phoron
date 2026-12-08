@@ -262,11 +262,30 @@ fn sampaikan_hsts(siar: &Siar, folder: &str, url: &str, header: Option<&str>) {
 
 /// `Path.GetFileName(folder.TrimEnd('\\'))`.
 fn nama_folder(folder: &str) -> String {
-    let t = folder.trim_end_matches('\\');
+    let t = tanpa_ujung(folder);
     t.rsplit(['\\', '/']).next().unwrap_or(t).to_string()
 }
 
+/// Jalur tanpa pemisah di ujungnya: '\\' saja di Windows (perilaku lama),
+/// '/' juga di macOS.
+#[cfg(windows)]
+fn tanpa_ujung(s: &str) -> &str {
+    s.trim_end_matches('\\')
+}
+
+#[cfg(unix)]
+fn tanpa_ujung(s: &str) -> &str {
+    s.trim_end_matches(['\\', '/'])
+}
+
 /// `DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")` - waktu lokal untuk phoron.log.
+#[cfg(unix)]
+fn cap_lokal_log() -> String {
+    crate::waktu::lokal_detik()
+}
+
+/// `DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")` - waktu lokal untuk phoron.log.
+#[cfg(windows)]
 fn cap_lokal_log() -> String {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -283,7 +302,7 @@ fn cap_lokal_log() -> String {
 
 /// `SamaJalur`: tanpa garis miring terbalik di ujung, tidak peka besar-kecil.
 fn sama_jalur(a: &str, b: &str) -> bool {
-    sama_abaikan_besar(a.trim_end_matches('\\'), b.trim_end_matches('\\'))
+    sama_abaikan_besar(tanpa_ujung(a), tanpa_ujung(b))
 }
 
 /// Paket yang ditunjuk sebuah nilai profil: nama folder, kunci kembar, atau
@@ -744,6 +763,22 @@ impl Engine {
                 kembar_tercatat: Mutex::new(HashSet::new()),
             }),
         };
+        // macOS: tanpa Job Object, layanan dari daemon sebelumnya yang mati
+        // paksa tetap hidup dan memegang port. Yang tercatat di pidfile dan
+        // masih proses yang SAMA (waktu lahir cocok) dimatikan di sini.
+        // Tidak di uji: akar Phoron dipakai bersama uji yang berjalan
+        // paralel, dan pidfile proses uji lain akan ikut dibersihkan.
+        #[cfg(all(unix, not(test)))]
+        {
+            let sisa = crate::process_job::bersihkan_sisa();
+            if !sisa.is_empty() {
+                let daftar: Vec<String> = sisa.iter().map(u32::to_string).collect();
+                e.say(Pesan::dengan(
+                    "Menghentikan {0} proses sisa Phoron sebelumnya (PID {1}).",
+                    &[&sisa.len().to_string(), &daftar.join(", ")],
+                ));
+            }
+        }
         e.muat_ulang();
         e
     }
@@ -1591,6 +1626,7 @@ impl Engine {
             (d.packages.clone(), d.profiles.clone(), d.active.clone())
         };
         let apache = active.as_ref().and_then(|p| PaketProfil::dari(&packages, p).apache);
+        #[cfg(windows)]
         let Some(apache) = apache else {
             return Err(Galat::Gagal { pesan: Pesan::baru("Butuh paket Apache (openssl.exe ada di dalamnya).") });
         };
@@ -1600,13 +1636,24 @@ impl Engine {
         {
             // Terapkan juga bisa membuat sertifikat (pastikan_sertifikat).
             let _g = kunci(&self.inti.kunci_terapkan);
+            // macOS: openssl dari Homebrew/sistem (ssl.rs), paket Apache
+            // tidak wajib.
+            #[cfg(windows)]
             ssl::generate(Some(&apache), suffix, &lain, &nama).map_err(|pesan| Galat::Gagal { pesan })?;
+            #[cfg(unix)]
+            ssl::generate(apache.as_ref(), suffix, &lain, &nama).map_err(|pesan| Galat::Gagal { pesan })?;
         }
+        #[cfg(windows)]
         self.say(Pesan::baru("Sertifikat SSL dibuat di etc\\ssl."));
+        #[cfg(unix)]
+        self.say(Pesan::baru("Sertifikat SSL dibuat di etc/ssl."));
         Ok(())
     }
 
+    /// macOS: memasang ke keychain login tidak butuh root (macOS sendiri
+    /// meminta sandi pengguna), jadi pemeriksaan hak dilewati.
     pub fn percayai_sertifikat(&self) -> Result<(), Galat> {
+        #[cfg(windows)]
         if ssl::exists() && !tulis::is_admin() {
             return Err(Galat::PerluAdmin {
                 pesan: Pesan::baru("Memasang sertifikat ke Trusted Root butuh hak Administrator."),
@@ -1618,8 +1665,13 @@ impl Engine {
 
 fn galat_hosts(g: hosts::GalatHosts) -> Galat {
     match g {
+        #[cfg(windows)]
         hosts::GalatHosts::TidakBerhak => {
             Galat::PerluAdmin { pesan: Pesan::baru("Menyunting berkas hosts butuh hak Administrator.") }
+        }
+        #[cfg(unix)]
+        hosts::GalatHosts::TidakBerhak => {
+            Galat::PerluAdmin { pesan: Pesan::baru("Menyunting berkas hosts butuh izin administrator macOS.") }
         }
         lain => Galat::Gagal { pesan: lain.pesan() },
     }

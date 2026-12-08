@@ -9,6 +9,8 @@ license.workspace = true
 phoron_inti = { path = "../inti" }
 serde = "1.0.229"
 serde_json = "1.0.154"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -23,3 +25,6 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

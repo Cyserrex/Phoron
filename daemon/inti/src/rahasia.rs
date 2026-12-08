@@ -4,18 +4,26 @@
 //! Harus SEPADAN dengan versi C#: sandi yang ditutup C# bisa dibuka di sini
 //! dan sebaliknya. Entropinya sama ("Phoron/rahasia/v1"), dan keluarannya
 //! base64 standar seperti `Convert.ToBase64String`.
+//!
+//! macOS tidak punya DPAPI: sandinya disimpan di Keychain, phoron.ini hanya
+//! memuat penandanya (lihat bagian macOS di bawah).
 
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::LocalFree;
+#[cfg(windows)]
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 
+#[cfg(windows)]
 const BUMBU: &[u8] = b"Phoron/rahasia/v1";
 
+#[cfg(windows)]
 fn blob(b: &[u8]) -> CRYPT_INTEGER_BLOB {
     CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 }
 }
 
+#[cfg(windows)]
 fn ambil(out: &CRYPT_INTEGER_BLOB) -> Vec<u8> {
     let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
     unsafe { LocalFree(out.pbData as _) };
@@ -24,6 +32,7 @@ fn ambil(out: &CRYPT_INTEGER_BLOB) -> Vec<u8> {
 
 /// Tutup teks; "" bila DPAPI gagal - lebih baik tidak menyimpan apa pun
 /// daripada menyimpannya terbuka.
+#[cfg(windows)]
 pub fn tutup(teks: &str) -> String {
     if teks.is_empty() {
         return String::new();
@@ -53,6 +62,7 @@ pub fn tutup(teks: &str) -> String {
 }
 
 /// Buka sandi tersandi; "" bila kosong, bukan base64, atau milik pengguna lain.
+#[cfg(windows)]
 pub fn buka(tersandi: &str) -> String {
     if tersandi.is_empty() {
         return String::new();
@@ -76,6 +86,180 @@ pub fn buka(tersandi: &str) -> String {
         return String::new();
     }
     String::from_utf8_lossy(&ambil(&keluar)).into_owned()
+}
+
+// ------------------------------------------------------------------ macOS
+//
+// Keychain (layanan `Phoron`, akun `db`, MAC.md). phoron.ini hanya memuat
+// penanda `keychain:v1:<nonce>`; sandinya sendiri ada di Keychain. Isi butir
+// Keychain berupa baris `<nonce> <base64 sandi>`, terbaru di atas, paling
+// banyak dua: bila penulisan phoron.ini gagal SESUDAH Keychain diperbarui,
+// penanda lama di berkas masih bisa dibuka. Penanda yang nonce-nya tidak
+// ada (phoron.ini dari mesin lain, butir terhapus) = "", sama dengan blob
+// DPAPI milik pengguna lain, jadi `tutup_untuk_simpan` mempertahankannya.
+//
+// Catatan: Keychain mengikat butir ke biner pembuatnya. Biner yang berganti
+// (pembaruan bertanda tangan ad-hoc) membuat macOS bertanya sekali "phorond
+// ingin memakai Keychain"; ditolak = buka() memberi "" dan sandi lama tetap
+// tersimpan.
+
+#[cfg(unix)]
+const AWALAN_PENANDA: &str = "keychain:v1:";
+
+/// Butir Keychain menyimpan sebanyak ini sandi terakhir.
+#[cfg(unix)]
+const SIMPAN_BUTIR: usize = 2;
+
+/// 16 digit heksadesimal acak dari /dev/urandom; None bila tak terbaca
+/// (lebih baik tidak menyimpan apa pun daripada penanda yang bisa ditebak).
+#[cfg(unix)]
+fn nonce_acak() -> Option<String> {
+    use std::io::Read;
+    let mut b = [0u8; 8];
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).ok()?;
+    Some(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Baris `(nonce, base64)` dari isi butir Keychain.
+#[cfg(unix)]
+fn urai_butir(isi: &[u8]) -> Vec<(String, String)> {
+    String::from_utf8_lossy(isi)
+        .lines()
+        .filter_map(|l| l.trim().split_once(' ').map(|(n, s)| (n.to_string(), s.trim().to_string())))
+        .filter(|(n, _)| !n.is_empty())
+        .collect()
+}
+
+/// Tutup teks: sandi masuk Keychain, yang dikembalikan penandanya. "" bila
+/// Keychain gagal - sandi tidak pernah ditulis terbuka.
+#[cfg(unix)]
+pub fn tutup(teks: &str) -> String {
+    if teks.is_empty() {
+        // Sandi dikosongkan dengan sengaja: jangan tinggalkan salinannya.
+        gudang::hapus();
+        return String::new();
+    }
+    let Some(nonce) = nonce_acak() else { return String::new() };
+    let lama = gudang::ambil().map(|b| urai_butir(&b)).unwrap_or_default();
+    let mut isi = format!("{nonce} {}\n", base64(teks.as_bytes()));
+    for (n, s) in lama.into_iter().filter(|(n, _)| *n != nonce).take(SIMPAN_BUTIR - 1) {
+        isi.push_str(&format!("{n} {s}\n"));
+    }
+    if !gudang::simpan(isi.as_bytes()) {
+        return String::new();
+    }
+    format!("{AWALAN_PENANDA}{nonce}")
+}
+
+/// Buka penanda Keychain; "" bila kosong, bukan penanda, atau tidak ada di
+/// Keychain pengguna ini.
+#[cfg(unix)]
+pub fn buka(tersandi: &str) -> String {
+    let Some(nonce) = tersandi.trim().strip_prefix(AWALAN_PENANDA).filter(|n| !n.is_empty()) else {
+        return String::new();
+    };
+    let Some(isi) = gudang::ambil() else { return String::new() };
+    urai_butir(&isi)
+        .into_iter()
+        .find(|(n, _)| n == nonce)
+        .and_then(|(_, s)| dari_base64(&s))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default()
+}
+
+/// Tempat sandi disimpan. Keychain sungguhan di macOS; backend memori untuk
+/// uji (per utas, supaya uji yang berjalan bersamaan tidak saling menimpa,
+/// dan CI tidak pernah memunculkan dialog Keychain) atau bila
+/// `PHORON_RAHASIA=memori` (uji integrasi).
+#[cfg(unix)]
+mod gudang {
+    const LAYANAN: &str = "Phoron";
+    const AKUN: &str = "db";
+
+    #[cfg(test)]
+    std::thread_local! {
+        static MEMORI_UTAS: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    static MEMORI: std::sync::Mutex<Option<Vec<u8>>> = std::sync::Mutex::new(None);
+
+    #[cfg_attr(test, allow(dead_code))]
+    enum Backend {
+        #[cfg(test)]
+        MemoriUtas,
+        Memori,
+        #[cfg(target_os = "macos")]
+        Keychain,
+        /// Unix selain macOS: tidak ada gudang, penyandian selalu gagal.
+        #[cfg(not(target_os = "macos"))]
+        Tidak,
+    }
+
+    #[cfg(test)]
+    fn backend() -> Backend {
+        Backend::MemoriUtas
+    }
+
+    #[cfg(not(test))]
+    fn backend() -> Backend {
+        if std::env::var("PHORON_RAHASIA").is_ok_and(|v| v == "memori") {
+            return Backend::Memori;
+        }
+        #[cfg(target_os = "macos")]
+        let b = Backend::Keychain;
+        #[cfg(not(target_os = "macos"))]
+        let b = Backend::Tidak;
+        b
+    }
+
+    pub fn ambil() -> Option<Vec<u8>> {
+        match backend() {
+            #[cfg(test)]
+            Backend::MemoriUtas => MEMORI_UTAS.with(|m| m.borrow().clone()),
+            Backend::Memori => MEMORI.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            #[cfg(target_os = "macos")]
+            Backend::Keychain => {
+                use security_framework::passwords::{generic_password, PasswordOptions};
+                generic_password(PasswordOptions::new_generic_password(LAYANAN, AKUN)).ok()
+            }
+            #[cfg(not(target_os = "macos"))]
+            Backend::Tidak => None,
+        }
+    }
+
+    /// Buat atau perbarui butir; false bila gagal.
+    pub fn simpan(isi: &[u8]) -> bool {
+        match backend() {
+            #[cfg(test)]
+            Backend::MemoriUtas => {
+                MEMORI_UTAS.with(|m| *m.borrow_mut() = Some(isi.to_vec()));
+                true
+            }
+            Backend::Memori => {
+                *MEMORI.lock().unwrap_or_else(|e| e.into_inner()) = Some(isi.to_vec());
+                true
+            }
+            #[cfg(target_os = "macos")]
+            Backend::Keychain => security_framework::passwords::set_generic_password(LAYANAN, AKUN, isi).is_ok(),
+            #[cfg(not(target_os = "macos"))]
+            Backend::Tidak => false,
+        }
+    }
+
+    /// Buang butir; butir yang memang tidak ada bukan galat.
+    pub fn hapus() {
+        match backend() {
+            #[cfg(test)]
+            Backend::MemoriUtas => MEMORI_UTAS.with(|m| *m.borrow_mut() = None),
+            Backend::Memori => *MEMORI.lock().unwrap_or_else(|e| e.into_inner()) = None,
+            #[cfg(target_os = "macos")]
+            Backend::Keychain => {
+                let _ = security_framework::passwords::delete_generic_password(LAYANAN, AKUN);
+            }
+            #[cfg(not(target_os = "macos"))]
+            Backend::Tidak => {}
+        }
+    }
 }
 
 /// Nilai yang ditulis ke phoron.ini.
@@ -159,6 +343,31 @@ mod uji {
         assert_ne!(t, "sandi-rahasia");
         assert_eq!(buka(&t), "sandi-rahasia");
         assert_eq!(buka("ngawur"), "");
+    }
+
+    /// macOS: phoron.ini hanya memuat penanda; sandinya di Keychain (di uji:
+    /// backend memori per utas, tanpa dialog Keychain).
+    #[cfg(unix)]
+    #[test]
+    fn keychain_penanda_bukan_sandi() {
+        let a = tutup("sandi-pertama");
+        assert!(a.starts_with(AWALAN_PENANDA) && !a.contains("sandi-pertama"), "{a}");
+        assert!(!a.contains(&base64(b"sandi-pertama")), "sandi tersandi ikut tertulis: {a}");
+        // Dua sandi terakhir bisa dibuka (phoron.ini yang gagal ditulis sesudah
+        // Keychain diperbarui masih memuat penanda sebelumnya).
+        let b = tutup("sandi-kedua");
+        assert_eq!(buka(&b), "sandi-kedua");
+        assert_eq!(buka(&a), "sandi-pertama");
+        let c = tutup("sandi ketiga\nberbaris");
+        assert_eq!(buka(&c), "sandi ketiga\nberbaris");
+        assert_eq!(buka(&b), "sandi-kedua");
+        assert_eq!(buka(&a), "", "hanya dua yang terakhir disimpan");
+        // Penanda yang tidak ada di Keychain ini (phoron.ini dari mesin lain).
+        assert_eq!(buka("keychain:v1:0000000000000000"), "");
+        assert_eq!(buka(AWALAN_PENANDA), "");
+        // Dikosongkan dengan sengaja: butirnya ikut dibuang.
+        assert_eq!(tutup(""), "");
+        assert_eq!(buka(&c), "");
     }
 
     #[test]

@@ -232,7 +232,7 @@ mod uji {
         // Ditulis ke etc\dashboard, tidak menandai config web berubah.
         let v0 = crate::tulis::versi_konfig_web();
         assert!(tulis(None, &[], None, None, None, None).unwrap());
-        assert!(d.join(r"etc\dashboard\index.php").is_file());
+        assert!(d.join("etc").join("dashboard").join("index.php").is_file());
         assert_eq!(crate::tulis::versi_konfig_web(), v0);
         assert!(!tulis(None, &[], None, None, None, None).unwrap());
         let _ = std::fs::remove_dir_all(&d);
@@ -261,7 +261,7 @@ mod uji {
         };
         let php = BinPackage::baru(crate::model::BinKind::Php, "php-uji", "", "8.3.0");
         tulis(Some(&p), std::slice::from_ref(&site), Some(&php), None, None, None).unwrap();
-        let berkas = d.join(r"etc\dashboard\index.php");
+        let berkas = d.join("etc").join("dashboard").join("index.php");
         let isi = std::fs::read_to_string(&berkas).unwrap();
         assert!(isi.contains("Uji beranda"));
         assert!(isi.contains("http://toko.test:8080/"));

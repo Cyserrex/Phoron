@@ -8,6 +8,10 @@
 //! WAMP; lihat `deteksi`) - hanya DIBACA: semua config ditulis ke sandbox, dan
 //! folder paket yang dipakai dipotret sebelum lalu diperiksa utuh sesudahnya.
 //! Tanpa paketnya (mis. di CI) tiap uji melewati dirinya sendiri.
+//!
+//! macOS: paketnya dari prefix Homebrew (`deteksi` -> `bin::scan_all`), jadi
+//! di runner CI macOS yang memasang php/httpd/nginx lewat brew uji ini
+//! benar-benar menjalankan `php`, `httpd -t/-S`, dan `nginx -t`.
 
 use super::*;
 use crate::model::BinKind;
@@ -45,9 +49,18 @@ fn berkas(p: &Path, t: &str) {
 fn jalankan(exe: &str, args: &[&str], dir: &str, path_depan: Option<&str>) -> (bool, String, String) {
     let mut c = Command::new(exe);
     c.args(args).current_dir(dir);
+    #[cfg(windows)]
+    let pemisah = ';';
+    #[cfg(unix)]
+    let pemisah = ':';
     if let Some(p) = path_depan {
-        c.env("PATH", format!("{p};{}", std::env::var("PATH").unwrap_or_default()));
+        c.env("PATH", format!("{p}{pemisah}{}", std::env::var("PATH").unwrap_or_default()));
     }
+    // macOS: PHP Homebrew memindai etc/php/<X.Y>/conf.d (ext-opcache.ini
+    // memuat opcache) selain php.ini yang diberikan. Phoron mengosongkannya
+    // saat menyalakan PHP (MAC.md); uji ini meniru keadaan yang sama.
+    #[cfg(unix)]
+    c.env("PHP_INI_SCAN_DIR", "");
     match c.output() {
         Ok(o) => (
             o.status.success(),
@@ -60,7 +73,10 @@ fn jalankan(exe: &str, args: &[&str], dir: &str, path_depan: Option<&str>) -> (b
 
 /// `httpd.exe <saklar> -f <conf> -d <ServerRoot>`; keluaran gabungan.
 fn httpd(apache: &BinPackage, php: Option<&BinPackage>, conf: &Path, saklar: &str) -> String {
+    #[cfg(windows)]
     let exe = gabung(&gabung(&apache.path, "bin"), "httpd.exe");
+    #[cfg(unix)]
+    let exe = apache.main_exe.clone();
     let conf = jalur(conf);
     let (_, out, err) = jalankan(&exe, &[saklar, "-f", conf.as_str(), "-d", apache.path.as_str()], &apache.path, php.map(|p| p.path.as_str()));
     format!("{out}{err}")
@@ -88,7 +104,11 @@ fn nyata_php_ini_diterima_php() {
         kamus_set(&mut p.php_ini_overrides, "memory_limit", "333M");
         let dir = write_php_ini(&p, v, &mut Hasil::default(), false, true).unwrap();
         let t = fs::read_to_string(Path::new(&dir).join("php.ini")).unwrap();
+        #[cfg(windows)]
         assert!(t.contains(&format!("extension_dir = \"{}/ext\"", fwd(&v.path))), "{}: extension_dir", v.id);
+        // macOS: folder ekstensi milik paket (lib/php/<API>) bila ada.
+        #[cfg(unix)]
+        assert!(t.contains("\nextension_dir = \""), "{}: extension_dir", v.id);
         assert!(t.contains("memory_limit = 333M"), "{}: memory_limit profil", v.id);
 
         let (_, out, err) = jalankan(&v.main_exe, &["-c", dir.as_str(), "-m"], &v.path, None);
@@ -156,8 +176,8 @@ fn nyata_httpd_menerima_konfigurasi() {
     }
     let (_g, d) = paths::sandbox_uji("cfg-nyata-httpd");
     let www = d.join("www");
-    berkas(&www.join(r"situs-uji\index.php"), "<?php echo 1;");
-    berkas(&www.join(r"baru\index.php"), "<?php echo 2;");
+    berkas(&paths::gabung(&www, r"situs-uji\index.php"), "<?php echo 1;");
+    berkas(&paths::gabung(&www, r"baru\index.php"), "<?php echo 2;");
     let dipakai: Vec<&BinPackage> = apaches.iter().chain(phps.iter()).collect();
     let j = jaga(&dipakai);
     // Pasangan seperti `profile_store::pick_apache`: arsitektur sepadan dan
@@ -205,7 +225,10 @@ fn nyata_httpd_menerima_konfigurasi() {
     // tidak menyebut "nts" (thread_safe ditebak true, DLL modul tidak ada).
     let apache = &apaches[0];
     let folder = d.join("php-nts-uji");
+    #[cfg(windows)]
     berkas(&folder.join("php-cgi.exe"), "");
+    #[cfg(unix)]
+    berkas(&folder.join("bin").join("php-cgi"), "");
     fs::create_dir_all(folder.join("ext")).unwrap();
     for ts in [false, true] {
         let mut nts = BinPackage::baru(BinKind::Php, "php-8.3-uji", &jalur(&folder), "8.3.12");
@@ -221,7 +244,7 @@ fn nyata_httpd_menerima_konfigurasi() {
     // mod_php dan kolam FastCGI bersamaan.
     let kombinasi = apaches.iter().find_map(|a| {
         let ts = pasangan(a, true)?;
-        let lain = phps.iter().find(|x| x.path != ts.path && Path::new(&gabung(&x.path, "php-cgi.exe")).is_file())?;
+        let lain = phps.iter().find(|x| x.path != ts.path && Path::new(&php_cgi(x)).is_file())?;
         Some((a, ts, lain))
     });
     match kombinasi {
@@ -252,9 +275,9 @@ fn nyata_nginx_menerima_konfigurasi() {
     let php = jenis(&semua, BinKind::Php).into_iter().next();
     let (_g, d) = paths::sandbox_uji("cfg-nyata-nginx");
     let www = d.join("www");
-    berkas(&www.join(r"situs-nginx\index.php"), "<?php echo 1;");
+    berkas(&paths::gabung(&www, r"situs-nginx\index.php"), "<?php echo 1;");
     // 34 aksara: baku server_names_hash_bucket_size (32) menolak SELURUH config.
-    berkas(&www.join(r"bandarmasih-mobile-pm-service\index.php"), "<?php echo 1;");
+    berkas(&paths::gabung(&www, r"bandarmasih-mobile-pm-service\index.php"), "<?php echo 1;");
     let p = Profile {
         name: "Uji Nginx".into(),
         web_server: "nginx".into(),
@@ -273,7 +296,11 @@ fn nyata_nginx_menerima_konfigurasi() {
     let prefiks = d.join("nginx-prefiks");
     fs::create_dir_all(prefiks.join("logs")).unwrap();
     fs::create_dir_all(prefiks.join("temp")).unwrap();
-    let pref = format!("{}\\", jalur(&prefiks));
+    let pref = format!("{}{}", jalur(&prefiks), std::path::MAIN_SEPARATOR);
+    // macOS: tanpa -e, nginx membuka log galat bawaan Homebrew
+    // (<prefix>/var/log/nginx/error.log) sebelum membaca config.
+    #[cfg(unix)]
+    let log_galat = jalur(&prefiks.join("logs").join("error.log"));
 
     let mati = Opsi { log_akses: false, beranda_di_akar: false, ..Opsi::default() };
     for opsi in [Opsi::default(), mati] {
@@ -286,7 +313,11 @@ fn nyata_nginx_menerima_konfigurasi() {
             assert!(Path::new(f).is_file(), "berkas include tidak ada: {f}");
         }
         let conf = jalur(&conf);
-        let (_, out, err) = jalankan(&nginx.main_exe, &["-t", "-p", pref.as_str(), "-c", conf.as_str()], &nginx.path, None);
+        #[cfg(windows)]
+        let args = ["-t", "-p", pref.as_str(), "-c", conf.as_str()];
+        #[cfg(unix)]
+        let args = ["-t", "-p", pref.as_str(), "-e", log_galat.as_str(), "-c", conf.as_str()];
+        let (_, out, err) = jalankan(&nginx.main_exe, &args, &nginx.path, None);
         let t = format!("{out}{err}");
         assert!(t.contains("test is successful"), "nginx -t menolak (log_akses={}): {t}", opsi.log_akses);
     }

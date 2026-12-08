@@ -1,7 +1,7 @@
 //! MySQL/MariaDB: menyiapkan folder data, menyalakan mysqld, dan mematikannya
 //! dengan rapi. Daftar periksanya di kepala `services.rs`.
 
-use super::{port16, sambung, Lanjut, Layanan, Proses};
+use super::{log_rel, port16, sambung, Lanjut, Layanan, Proses};
 use crate::config;
 use crate::model::{BinPackage, Profile, ServiceKind, ServiceState};
 use crate::protokol::Pesan;
@@ -10,7 +10,9 @@ use crate::{log_file, paths, port, shell, waktu};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::CloseHandle;
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
 
 /// Sesudah sekian lama belum siap, orang diberi tahu bahwa yang ditunggu
@@ -31,13 +33,47 @@ fn jalur(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// Jalur folder tanpa pemisah di ujungnya. Windows: hanya '\\' (perilaku
+/// lama); macOS juga '/'.
+#[cfg(windows)]
+fn tanpa_ujung(d: &str) -> &str {
+    d.trim_end_matches('\\')
+}
+
+#[cfg(unix)]
+fn tanpa_ujung(d: &str) -> &str {
+    d.trim_end_matches(['\\', '/'])
+}
+
+/// mysqld di paket: `bin\mysqld.exe`; Homebrew `bin/mysqld`, MariaDB baru
+/// hanya `bin/mariadbd`.
+#[cfg(windows)]
+fn exe_mysqld(m: &BinPackage) -> String {
+    jalur(&Path::new(&m.path).join("bin").join("mysqld.exe"))
+}
+
+#[cfg(unix)]
+fn exe_mysqld(m: &BinPackage) -> String {
+    super::exe_paket(&m.path, &["bin/mysqld", "bin/mariadbd", "sbin/mysqld"])
+}
+
+/// Saran "jangan bunuh paksa" dengan nama alat sistemnya.
+#[cfg(windows)]
+const PESAN_LAMBAT: &str = "MySQL belum siap setelah 20 detik - biasanya sedang memulihkan basis data sesudah komputer \
+     mati mendadak. Ditunggu sampai {0} menit; tekan Stop untuk membatalkan. Jangan matikan paksa \
+     lewat Task Manager.";
+#[cfg(unix)]
+const PESAN_LAMBAT: &str = "MySQL belum siap setelah 20 detik - biasanya sedang memulihkan basis data sesudah komputer \
+     mati mendadak. Ditunggu sampai {0} menit; tekan Stop untuk membatalkan. Jangan matikan paksa \
+     lewat Monitor Aktivitas.";
+
 /// Penanda "init sedang berjalan" di samping folder data (BUKAN di dalamnya:
 /// mysqld --initialize menolak folder yang sudah berisi). Ditulis sebelum
 /// init, dihapus sesudah init tuntas atau sisanya dibereskan. Masih ada =
 /// init terputus (dibatalkan, atau daemon mati di tengahnya) dan folder itu
 /// setengah jadi. Isinya "1" bila folder data kosong sebelum init.
 pub fn penanda_init(data_dir: &str) -> PathBuf {
-    PathBuf::from(format!("{}.phoron-init", data_dir.trim_end_matches('\\')))
+    PathBuf::from(format!("{}.phoron-init", tanpa_ujung(data_dir)))
 }
 
 /// Folder data siap dipakai: tabel sistem sudah dibuat dan tidak ada init
@@ -80,13 +116,36 @@ pub fn init_berhasil(res: &RunResult, data_dir: &str) -> bool {
 /// di log - sama saja dibunuh, hanya tanpa peringatan. Untuk MySQL 8 satu-
 /// satunya jalan rapi adalah perintah SHUTDOWN lewat TCP (`mysql_klien`,
 /// cadangannya mysqladmin), jadi akunnya harus benar.
+///
+/// macOS: SIGTERM - di unix itulah shutdown normal mysqld (InnoDB dibilas,
+/// "Shutdown complete"), untuk semua versi dan juga sebelum port didengar.
+/// Hanya dikirim bila exe PID itu benar-benar `mysqld`/`mariadbd` milik
+/// pengguna ini: PID dari daftar port atau dari pemanggil lain tidak boleh
+/// menembak proses lain (uji memanggilnya dengan PID proses uji sendiri).
+#[cfg(windows)]
 pub fn minta_mysql_berhenti(pid: u32) -> bool {
     setel_event_berhenti(pid)
 }
 
+#[cfg(unix)]
+pub fn minta_mysql_berhenti(pid: u32) -> bool {
+    if pid <= 1 || pid > i32::MAX as u32 || pid == std::process::id() {
+        return false;
+    }
+    // Jalur exe lewat proc_pidpath; kosong untuk proses milik pengguna lain
+    // (atau yang sudah tiada) - tanpa bukti, tidak ada sinyal.
+    let exe = crate::port::jalur_proses(pid);
+    let nama = Path::new(&exe).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !matches!(nama, "mysqld" | "mariadbd") {
+        return false;
+    }
+    // SAFETY: kill hanya mengirim sinyal.
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) == 0 }
+}
+
 /// Diagnosis uji: event "MySQLShutdown<PID>" ada atau tidak (tanpa
 /// menyetelnya).
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(crate) fn ada_event_berhenti(pid: u32) -> bool {
     let nama: Vec<u16> = format!("MySQLShutdown{pid}").encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: nama berakhiran nol; handle ditutup.
@@ -100,6 +159,12 @@ pub(crate) fn ada_event_berhenti(pid: u32) -> bool {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) fn ada_event_berhenti(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(windows)]
 fn setel_event_berhenti(pid: u32) -> bool {
     let nama: Vec<u16> = format!("MySQLShutdown{pid}").encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: nama berakhiran nol dan hidup sepanjang panggilan; handle ditutup.
@@ -150,7 +215,7 @@ impl Layanan {
             // terang-terangan, supaya "semua basis data saya hilang" punya
             // jawaban yang bisa ditemukan.
             let lama = jalur(&paths::data().join(&mysql.id));
-            if !crate::teks::sama_abaikan_besar(lama.trim_end_matches('\\'), data_dir.trim_end_matches('\\'))
+            if !crate::teks::sama_abaikan_besar(tanpa_ujung(&lama), tanpa_ujung(&data_dir))
                 && sudah_init(&lama)
             {
                 let pemilik = config::pemilik_data(&lama).unwrap_or_else(|| "?".into());
@@ -172,10 +237,17 @@ impl Layanan {
             self.say(Pesan::baru("Basis data siap. Pengguna: root, tanpa kata sandi."));
         }
 
-        let mysqld = jalur(&Path::new(&mysql.path).join("bin").join("mysqld.exe"));
+        let mysqld = exe_mysqld(mysql);
         // --console: galatnya sampai ke Aktivitas seketika; salinan lengkapnya
         // ditulis Phoron sendiri ke mysql-error.log.
+        #[cfg(windows)]
         let args = format!("--defaults-file=\"{my_ini}\" --console");
+        // macOS: --console khusus Windows. --defaults-file WAJIB argumen
+        // pertama. log-error di my.ini dipatuhi di unix, jadi mysqld menulis
+        // mysql-error.log sendiri; yang tetap ke stderr (galat sebelum log
+        // dibuka) disalin Phoron ke berkas yang sama.
+        #[cfg(unix)]
+        let args = format!("--defaults-file=\"{my_ini}\"");
         // dalam_start: selama start masih menunggu port, start sendiri yang
         // melaporkan kematiannya (sekali), bukan pengawas.
         let p = match self.spawn(&mysqld, &args, &mysql.path, None, "mysql", Some(mysql_error_log()), None, true) {
@@ -207,9 +279,7 @@ impl Layanan {
             if !sudah_bilang && sejak.elapsed() >= PESAN_SABAR {
                 sudah_bilang = true;
                 self.say(Pesan::dengan(
-                    "MySQL belum siap setelah 20 detik - biasanya sedang memulihkan basis data sesudah komputer \
-                     mati mendadak. Ditunggu sampai {0} menit; tekan Stop untuk membatalkan. Jangan matikan paksa \
-                     lewat Task Manager.",
+                    PESAN_LAMBAT,
                     // Dibulatkan ke atas: batas di bawah semenit (uji) dulu
                     // tertulis "sampai 0 menit".
                     &[&batas.as_secs().div_ceil(60).to_string()],
@@ -219,12 +289,9 @@ impl Layanan {
             // sini), tanpa "gagal siap" atau "MySQL dimatikan" di bawahnya.
             if p.keluar() {
                 if self.lepas_db_jika(&p) {
-                    self.gagal(
-                        ServiceKind::Db,
-                        Pesan::dengan("MySQL berhenti sendiri (kode {0}). Lihat logs\\mysql-error.log.", &[&p
-                            .kode()
-                            .to_string()]),
-                    );
+                    let kunci_pesan =
+                        format!("MySQL berhenti sendiri (kode {{0}}). Lihat {}.", log_rel("mysql-error.log"));
+                    self.gagal(ServiceKind::Db, Pesan::dengan(&kunci_pesan, &[&p.kode_teks()]));
                 }
                 return Ok(false);
             }
@@ -244,7 +311,8 @@ impl Layanan {
         } else {
             format!("{} detik", batas.as_secs())
         };
-        let galat = Pesan::dengan("MySQL gagal siap dalam {0}. Lihat logs\\mysql-error.log.", &[&lama]);
+        let kunci_pesan = format!("MySQL gagal siap dalam {{0}}. Lihat {}.", log_rel("mysql-error.log"));
+        let galat = Pesan::dengan(&kunci_pesan, &[&lama]);
         self.say(galat.clone());
         // Dihentikan dengan RAPI: bisa jadi ia masih menulis hasil pemulihannya.
         if self.lepas_db_jika(&p) && !self.matikan_mysql_rapi(&p, Some(mysql), port) {
@@ -333,9 +401,20 @@ impl Layanan {
     }
 }
 
+/// mysqladmin di paket; MariaDB baru menamainya mariadb-admin.
+#[cfg(windows)]
+fn exe_mysqladmin(m: &BinPackage) -> PathBuf {
+    Path::new(&m.path).join("bin").join("mysqladmin.exe")
+}
+
+#[cfg(unix)]
+fn exe_mysqladmin(m: &BinPackage) -> PathBuf {
+    PathBuf::from(super::exe_paket(&m.path, &["bin/mysqladmin", "bin/mariadb-admin"]))
+}
+
 /// Cadangan sebelum paksa: mysqladmin shutdown (tidak menunggu mysqld keluar).
 pub(super) fn mysqladmin_shutdown(m: &BinPackage, port: u16, pengguna: &str, sandi: &str) {
-    let admin = Path::new(&m.path).join("bin").join("mysqladmin.exe");
+    let admin = exe_mysqladmin(m);
     if !admin.is_file() {
         return;
     }
@@ -388,16 +467,10 @@ impl Layanan {
         std::fs::create_dir_all(data_dir).map_err(|e| e.to_string())?;
         std::fs::write(&penanda, if kosong_sebelumnya { "1" } else { "0" }).map_err(|e| e.to_string())?;
         let bin = Path::new(&mysql.path).join("bin");
-        let install = bin.join("mysql_install_db.exe");
         // Terikat ke Job daemon dan dibatalkan oleh stop: dulu init lewat
         // shell biasa tidak bisa dihentikan sampai lima menit dan tetap hidup
         // sebagai proses yatim sesudah daemon keluar.
-        let (exe, args) = if install.is_file() {
-            // MariaDB: mysqld --initialize tidak ada di sana.
-            (jalur(&install), format!("--datadir=\"{data_dir}\" --service= --password="))
-        } else {
-            (jalur(&bin.join("mysqld.exe")), format!("--defaults-file=\"{my_ini}\" --initialize-insecure --console"))
-        };
+        let (exe, args) = perintah_init(mysql, my_ini, data_dir);
         let hasil = self.jalankan(&exe, &args, &bin, 300_000, None, ServiceKind::Db, g);
         // Exe yang tidak bisa dijalankan dianggap init gagal (dengan sebabnya),
         // supaya sisanya tetap dibereskan.
@@ -415,6 +488,10 @@ impl Layanan {
             self.say(Pesan::baru("Penyiapan folder data dibatalkan."));
             None
         } else {
+            // macOS: init mematuhi log-error di my.ini, jadi sebabnya ada di
+            // mysql-error.log, bukan di keluaran.
+            #[cfg(unix)]
+            let semua = if semua.trim().is_empty() { ekor_berkas(&mysql_error_log(), 15) } else { semua };
             let galat = Pesan::dengan(
                 "Gagal menyiapkan folder data{0}:\n{1}",
                 &[if res.timed_out { " (melewati batas waktu)" } else { "" }, &semua],
@@ -439,7 +516,7 @@ impl Layanan {
     fn sisihkan(&self, data_dir: &str) -> bool {
         // Dua sisa dalam detik yang sama (init terputus lalu init baru yang
         // gagal) tidak boleh berebut nama.
-        let dasar = format!("{}.gagal-{}", data_dir.trim_end_matches('\\'), waktu::cap_lokal_berkas());
+        let dasar = format!("{}.gagal-{}", tanpa_ujung(data_dir), waktu::cap_lokal_berkas());
         let sisih = (1..100)
             .map(|i| if i == 1 { dasar.clone() } else { format!("{dasar}-{i}") })
             .find(|s| !Path::new(s).exists())
@@ -469,4 +546,57 @@ impl Layanan {
             }
         }
     }
+}
+
+/// Perintah inisialisasi folder data: (exe, argumen).
+#[cfg(windows)]
+fn perintah_init(mysql: &BinPackage, my_ini: &str, data_dir: &str) -> (String, String) {
+    let bin = Path::new(&mysql.path).join("bin");
+    let install = bin.join("mysql_install_db.exe");
+    if install.is_file() {
+        // MariaDB: mysqld --initialize tidak ada di sana.
+        (jalur(&install), format!("--datadir=\"{data_dir}\" --service= --password="))
+    } else {
+        (jalur(&bin.join("mysqld.exe")), format!("--defaults-file=\"{my_ini}\" --initialize-insecure --console"))
+    }
+}
+
+/// macOS. MariaDB (dikenali dari `mariadb-install-db` atau `mariadbd`):
+/// skrip install-db dengan basedir paket - `--service`/`--password` khusus
+/// Windows - dan root diautentikasi dengan sandi (`normal`), bukan
+/// unix_socket: Phoron masuk lewat TCP sebagai root tanpa sandi. MySQL
+/// 5.7/8/9: `mysqld --initialize-insecure` (mysql_install_db 5.7 sudah usang
+/// dan tidak dipakai). `--defaults-file` selalu argumen PERTAMA.
+#[cfg(unix)]
+fn perintah_init(mysql: &BinPackage, my_ini: &str, data_dir: &str) -> (String, String) {
+    let akar = Path::new(&mysql.path);
+    let bin = akar.join("bin");
+    let skrip = [bin.join("mariadb-install-db"), akar.join("scripts").join("mariadb-install-db")]
+        .into_iter()
+        .find(|p| p.is_file())
+        .or_else(|| {
+            let mariadb = bin.join("mariadbd").is_file();
+            let lama = [bin.join("mysql_install_db"), akar.join("scripts").join("mysql_install_db")];
+            lama.into_iter().find(|p| mariadb && p.is_file())
+        });
+    match skrip {
+        Some(s) => (
+            jalur(&s),
+            format!(
+                "--defaults-file=\"{my_ini}\" --datadir=\"{data_dir}\" --basedir=\"{}\" \
+                 --auth-root-authentication-method=normal",
+                mysql.path
+            ),
+        ),
+        None => (exe_mysqld(mysql), format!("--defaults-file=\"{my_ini}\" --initialize-insecure")),
+    }
+}
+
+/// Beberapa baris terakhir sebuah berkas log yang tidak kosong.
+#[cfg(unix)]
+fn ekor_berkas(f: &Path, baris: usize) -> String {
+    let Ok(isi) = std::fs::read(f) else { return String::new() };
+    let teks = String::from_utf8_lossy(&isi);
+    let semua: Vec<&str> = teks.lines().filter(|b| !b.trim().is_empty()).collect();
+    semua[semua.len().saturating_sub(baris)..].join("\n")
 }

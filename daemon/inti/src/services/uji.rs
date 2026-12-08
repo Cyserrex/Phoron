@@ -67,7 +67,65 @@ fn jalur(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// PID proses yang exe-nya berada di bawah salah satu folder ini (macOS:
+/// libproc). Folder dinormalkan dulu: `opt/<formula>` Homebrew adalah
+/// symlink ke Cellar, sedangkan proc_pidpath memberi jalur aslinya. Juga
+/// dipakai uji Engine.
+#[cfg(unix)]
+pub(crate) fn proses_di(folder: &[&str]) -> Vec<(u32, u32, String)> {
+    let awalan: Vec<String> = folder
+        .iter()
+        .flat_map(|f| {
+            let asli = fs::canonicalize(f).map(|p| jalur(&p)).unwrap_or_else(|_| f.to_string());
+            [f.to_string(), asli]
+        })
+        .map(|f| format!("{}/", f.trim_end_matches('/')))
+        .collect();
+    daftar_proses()
+        .into_iter()
+        .filter_map(|(pid, induk)| {
+            let j = port::jalur_proses(pid);
+            awalan.iter().any(|a| j.starts_with(a.as_str())).then_some((pid, induk, j))
+        })
+        .collect()
+}
+
+/// (pid, pid induk) seluruh proses yang terbaca lewat libproc.
+#[cfg(target_os = "macos")]
+fn daftar_proses() -> Vec<(u32, u32)> {
+    // SAFETY: panggilan pertama hanya menanyakan jumlah; kedua menulis paling
+    // banyak `ukuran` byte; proc_pidinfo mengisi struct berukuran tepat.
+    unsafe {
+        let n = libc::proc_listallpids(std::ptr::null_mut(), 0);
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut pids: Vec<libc::pid_t> = vec![0; n as usize + 64];
+        let ukuran = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        let n = libc::proc_listallpids(pids.as_mut_ptr().cast(), ukuran);
+        if n <= 0 {
+            return Vec::new();
+        }
+        pids.truncate((n as usize).min(pids.len()));
+        pids.into_iter()
+            .filter(|p| *p > 0)
+            .filter_map(|p| {
+                let mut i: libc::proc_bsdshortinfo = std::mem::zeroed();
+                let uk = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+                let r = libc::proc_pidinfo(p, libc::PROC_PIDT_SHORTBSDINFO, 0, (&mut i as *mut libc::proc_bsdshortinfo).cast(), uk);
+                (r == uk).then_some((p as u32, i.pbsi_ppid))
+            })
+            .collect()
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn daftar_proses() -> Vec<(u32, u32)> {
+    Vec::new()
+}
+
 /// PID proses yang exe-nya berada di bawah salah satu folder ini.
+#[cfg(windows)]
 fn proses_di(folder: &[&str]) -> Vec<(u32, u32, String)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -235,6 +293,7 @@ fn baris_penting() {
     assert!(!penting(""));
 }
 
+#[cfg(windows)]
 #[test]
 fn env_php_cgi() {
     let (_g, d) = paths::sandbox_uji("svc-env");
@@ -259,6 +318,42 @@ fn env_php_cgi() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// macOS: PATH dipisah ':' dengan folder PHP di depan dan Homebrew di
+/// belakangnya, PHP_INI_SCAN_DIR kosong, PHPRC sama seperti Windows.
+#[cfg(unix)]
+#[test]
+fn env_php_cgi() {
+    let (_g, d) = paths::sandbox_uji("svc-env");
+    let akar = d.join("php83");
+    fs::create_dir_all(akar.join("bin")).unwrap();
+    let mut php = BinPackage::baru(BinKind::Php, "php-8.3", &jalur(&akar), "8.3.12");
+    php.kunci = "php-8.3@x".into();
+    let e = env_for(Some(&php), Some("/ini"));
+    let path: Vec<&str> = e["PATH"].split(':').collect();
+    assert_eq!(path[0], jalur(&akar.join("bin")), "PATH: {}", e["PATH"]);
+    assert!(!e["PATH"].contains(';'));
+    for p in prefix_homebrew() {
+        assert!(path.contains(&jalur(&p.join("bin")).as_str()), "bin Homebrew tidak di PATH: {}", e["PATH"]);
+    }
+    assert_eq!(path.iter().filter(|x| **x == path[0]).count(), 1, "PATH berduplikat");
+    assert_eq!(e["PHPRC"], "/ini");
+    assert_eq!(e["PHP_INI_SCAN_DIR"], "");
+    let e = env_for(Some(&php), None);
+    assert_eq!(e["PHPRC"], config::folder_php_ini(&php, false));
+    assert!(Path::new(&e["PHPRC"]).ends_with(Path::new("etc").join("php").join("php-8.3@x")));
+    assert!(env_for(None, None).is_empty());
+
+    let e = Layanan::env_php_cgi_profil(&php, None);
+    assert_eq!((e["PHP_FCGI_MAX_REQUESTS"].as_str(), e["PHP_FCGI_CHILDREN"].as_str()), ("0", "4"));
+    let mut k = config::Kolam::baru(php.clone(), vec!["mbstring".into()], Vec::new(), Vec::new());
+    k.folder_ini = "/kolam".into();
+    let e = Layanan::env_php_cgi_kolam(&k);
+    assert_eq!((e["PHP_FCGI_MAX_REQUESTS"].as_str(), e["PHP_FCGI_CHILDREN"].as_str()), ("0", "2"));
+    assert_eq!(e["PHPRC"], "/kolam");
+    assert_eq!(e["PHP_INI_SCAN_DIR"], "");
+}
+
+#[cfg(windows)]
 #[test]
 fn kode_akhir_sesi_bukan_mati_sendiri() {
     // 0x40010004 = dimatikan Windows saat log off/restart (nilai di phoron.log).
@@ -267,6 +362,29 @@ fn kode_akhir_sesi_bukan_mati_sendiri() {
     assert!(!dimatikan_akhir_sesi(1));
     // Crash sungguhan (0xC0000005) tetap dinyalakan ulang.
     assert!(!dimatikan_akhir_sesi(0xC000_0005u32 as i32));
+}
+
+/// macOS: SIGTERM/SIGHUP (log out, launchd) = akhir sesi; SIGKILL dan crash
+/// tetap dinyalakan ulang. Proses yang mati karena sinyal dilaporkan dengan
+/// nama sinyalnya, bukan -1.
+#[cfg(unix)]
+#[test]
+fn kode_akhir_sesi_bukan_mati_sendiri() {
+    use std::os::unix::process::ExitStatusExt;
+    let p = proses_palsu("php-cgi");
+    for (sinyal, akhir) in [(libc::SIGTERM, true), (libc::SIGHUP, true), (libc::SIGKILL, false), (libc::SIGSEGV, false), (0, false)] {
+        p.sinyal.store(sinyal, Ordering::SeqCst);
+        assert_eq!(akhir_sesi(&p), akhir, "sinyal {sinyal}");
+    }
+    // Status mentah wait(): 9 = dibunuh SIGKILL; 0x0100 = exit(1).
+    let s = std::process::ExitStatus::from_raw(9);
+    assert_eq!(urai_status(Some(s)), (-1, libc::SIGKILL));
+    assert_eq!(teks_kode(-1, libc::SIGKILL), "SIGKILL");
+    assert_eq!(teks_kode(-1, libc::SIGTERM), "SIGTERM");
+    assert_eq!(teks_kode(-1, 77), "sinyal 77");
+    assert_eq!(urai_status(Some(std::process::ExitStatus::from_raw(0x0100))), (1, 0));
+    assert_eq!(teks_kode(1, 0), "1");
+    assert_eq!(urai_status(None), (-1, 0));
 }
 
 #[test]
@@ -312,24 +430,36 @@ fn init_berhasil_hanya_bila_tuntas() {
     // Folder mysql\ saja tidak cukup.
     assert!(!init_berhasil(&r(1, false), &dd));
     assert!(!tabel_sistem_ada(&dd));
-    fs::write(d.join(r"mysql\global_priv.MAD"), b"").unwrap();
+    fs::write(d.join("mysql").join("global_priv.MAD"), b"").unwrap();
     assert!(init_berhasil(&r(1, false), &dd), "MariaDB yang keluar bukan 0 sesudah selesai");
-    fs::remove_file(d.join(r"mysql\global_priv.MAD")).unwrap();
+    fs::remove_file(d.join("mysql").join("global_priv.MAD")).unwrap();
     fs::write(d.join("mysql.ibd"), b"").unwrap();
     assert!(tabel_sistem_ada(&dd));
     assert!(!init_berhasil(&r(1, true), &dd));
     let _ = fs::remove_dir_all(&d);
 }
 
+/// "mysql_install_db" palsu yang selalu gagal di folder bin paket `akar`.
+/// Windows: findstr dengan argumen asing. macOS: skrip `mariadb-install-db`
+/// yang keluar 1 (nama itu juga yang membuat paketnya dikenali MariaDB).
+fn install_db_palsu(akar: &Path) {
+    let bin = akar.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    #[cfg(windows)]
+    {
+        let sistem = std::env::var("SystemRoot").unwrap();
+        fs::copy(Path::new(&sistem).join("System32").join("findstr.exe"), bin.join("mysql_install_db.exe")).unwrap();
+    }
+    #[cfg(unix)]
+    skrip(&bin, "mariadb-install-db", "echo \"gagal palsu: $*\" >&2\nexit 1");
+}
+
 #[test]
 fn init_gagal_dipindah() {
     let (_g, d) = paths::sandbox_uji("svc-initgagal");
-    // "mysql_install_db" palsu yang selalu gagal: findstr dengan argumen asing.
-    let bin = d.join(r"bin\mariadb-palsu\bin");
-    fs::create_dir_all(&bin).unwrap();
-    let sistem = std::env::var("SystemRoot").unwrap();
-    fs::copy(Path::new(&sistem).join(r"System32\findstr.exe"), bin.join("mysql_install_db.exe")).unwrap();
-    let m = BinPackage::baru(BinKind::MySql, "mariadb-palsu", &jalur(&d.join(r"bin\mariadb-palsu")), "10.4.0");
+    let akar = d.join("bin").join("mariadb-palsu");
+    install_db_palsu(&akar);
+    let m = BinPackage::baru(BinKind::MySql, "mariadb-palsu", &jalur(&akar), "10.4.0");
     let p = Profile { mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
     config::write_my_ini(&p, &m, false).unwrap();
     let data_dir = config::mysql_data_dir(&m);
@@ -718,11 +848,9 @@ fn start_basi_tidak_dipakai_ulang() {
 #[test]
 fn init_terputus_tidak_dianggap_siap() {
     let (_g, d) = paths::sandbox_uji("svc-initputus");
-    let bin = d.join(r"bin\mariadb-palsu\bin");
-    fs::create_dir_all(&bin).unwrap();
-    let sistem = std::env::var("SystemRoot").unwrap();
-    fs::copy(Path::new(&sistem).join(r"System32\findstr.exe"), bin.join("mysql_install_db.exe")).unwrap();
-    let m = BinPackage::baru(BinKind::MySql, "mariadb-palsu", &jalur(&d.join(r"bin\mariadb-palsu")), "10.4.0");
+    let akar = d.join("bin").join("mariadb-palsu");
+    install_db_palsu(&akar);
+    let m = BinPackage::baru(BinKind::MySql, "mariadb-palsu", &jalur(&akar), "10.4.0");
     let p = Profile { mysql_id: m.id.clone(), mysql_port: port_bebas() as i32, ..Profile::default() };
     config::write_my_ini(&p, &m, false).unwrap();
     let data_dir = config::mysql_data_dir(&m);
@@ -816,7 +944,10 @@ fn nyata_nginx_fastcgi_bangkit() {
 
 /// Jalankan satu kueri lewat mysql.exe paket itu.
 fn kueri(m: &BinPackage, port: u16, sql: &str) -> String {
+    #[cfg(windows)]
     let exe = jalur(&Path::new(&m.path).join(r"bin\mysql.exe"));
+    #[cfg(unix)]
+    let exe = exe_paket(&m.path, &["bin/mysql", "bin/mariadb"]);
     let r = shell::run(
         &exe,
         &format!("--protocol=tcp -h 127.0.0.1 --port={port} -u root -N -B -e \"{sql}\""),
@@ -1032,6 +1163,7 @@ fn proses_palsu(tag: &str) -> Arc<Proses> {
         dalam_start: AtomicBool::new(false),
         keluar: AtomicBool::new(true),
         kode: AtomicI32::new(0),
+        sinyal: AtomicI32::new(0),
         tunggu: Mutex::new(()),
         cv: Condvar::new(),
     })
@@ -1158,7 +1290,7 @@ fn init_dibatalkan_gagal_dan_tabel_sistem_mysql5() {
     let batal = RunResult { exit_code: 0, dibatalkan: true, ..RunResult::default() };
     assert!(!init_berhasil(&batal, &dd), "init yang dibatalkan dianggap berhasil");
     assert!(!tabel_sistem_ada(&dd));
-    fs::write(d.join(r"mysql\user.frm"), b"").unwrap();
+    fs::write(d.join("mysql").join("user.frm"), b"").unwrap();
     assert!(tabel_sistem_ada(&dd), "tabel sistem MySQL 5.x tidak dikenali");
     assert!(!init_berhasil(&batal, &dd), "dibatalkan tetap gagal walau tabel sistem ada");
     assert!(init_berhasil(&RunResult { exit_code: 1, ..RunResult::default() }, &dd));
@@ -1168,17 +1300,23 @@ fn init_dibatalkan_gagal_dan_tabel_sistem_mysql5() {
 /// Penjaga 1.36.0: php-cgi kolam per situs yang mati sendiri dinyalakan ulang
 /// dengan resep yang sama, paling banyak tiga kali per menit; yang keempat
 /// tidak diputar lagi dan pengguna diberi tahu. Pengganti php-cgi: ping.exe
-/// yang berumur panjang - yang diuji jalur kebangkitannya, bukan PHP.
+/// (macOS: /bin/sleep) yang berumur panjang - yang diuji jalur
+/// kebangkitannya, bukan PHP.
 #[test]
 fn kolam_mati_sendiri_dibangkitkan_lalu_dihentikan() {
-    let sistem = std::env::var("SystemRoot").unwrap();
-    let exe = jalur(&Path::new(&sistem).join(r"System32\PING.EXE"));
+    #[cfg(windows)]
+    let (exe, args, kerja_di) = {
+        let sistem = std::env::var("SystemRoot").unwrap();
+        (jalur(&Path::new(&sistem).join(r"System32\PING.EXE")), "-n 120 127.0.0.1", sistem)
+    };
+    #[cfg(unix)]
+    let (exe, args, kerja_di) = ("/bin/sleep".to_string(), "120", "/".to_string());
     let (l, r) = rekam();
     l.ubah(ServiceKind::Web, ServiceState::Jalan, None);
     let resep = Resep {
         exe,
-        args: "-n 120 127.0.0.1".into(),
-        kerja_di: sistem,
+        args: args.into(),
+        kerja_di,
         env: HashMap::new(),
         tag: "php-cgi 9.9.9".into(),
         nama: "PHP 9.9.9 (situs-uji)".into(),
@@ -1303,4 +1441,152 @@ fn uji_mysql_lambat_siap_tidak_dibunuh(dir: &str) {
     }
     jaga.pastikan_bersih();
     let _ = fs::remove_dir_all(&d);
+}
+
+// ------------------------------------------------------------ uji macOS
+//
+// Pengganti layanan: skrip /bin/sh dengan `sleep`. Yang diuji grup proses
+// dan jalur mulai/berhenti, bukan httpd atau PHP-nya.
+
+/// Skrip sh yang bisa dijalankan, di folder `d`.
+#[cfg(unix)]
+fn skrip(d: &Path, nama: &str, isi: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let f = d.join(nama);
+    fs::write(&f, format!("#!/bin/sh\n{isi}\n")).unwrap();
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+    f
+}
+
+/// Grup proses `pg` masih beranggota.
+#[cfg(unix)]
+fn grup_hidup(pg: u32) -> bool {
+    // SAFETY: sinyal 0 hanya memeriksa keberadaan.
+    unsafe { libc::killpg(pg as libc::pid_t, 0) == 0 }
+}
+
+/// Layanan dilahirkan sebagai pemimpin grupnya sendiri; mematikannya =
+/// SIGTERM ke SELURUH grup (anak ikut), tanpa perlu SIGKILL.
+#[cfg(unix)]
+#[test]
+fn unix_layanan_grup_dimatikan_dengan_term() {
+    let (_g, d) = paths::folder_uji("svc-unix-term");
+    let f = skrip(&d, "php-cgi", "sleep 120 &\nsleep 120 &\nwait");
+    let (l, _r) = rekam();
+    let p = l.spawn("/bin/sh", &jalur(&f), &jalur(&d), None, "php-cgi", None, None, false).unwrap();
+    // SAFETY: getpgid hanya membaca tabel proses.
+    assert_eq!(unsafe { libc::getpgid(p.pid as libc::pid_t) }, p.pid as libc::pid_t, "bukan pemimpin grup");
+    assert!(tunggu(|| process_job::anak_dari(p.pid).len() == 2, 5000), "anak skrip tidak lahir");
+    let anak = process_job::anak_dari(p.pid);
+    let mulai = Instant::now();
+    p.bunuh();
+    assert!(p.keluar());
+    assert!(mulai.elapsed() < TENGGANG_TERM, "SIGTERM tidak cukup, menunggu tenggang habis");
+    assert_eq!(p.kode_teks(), "SIGTERM");
+    assert!(tunggu(|| anak.iter().all(|a| !process_job::masih_hidup(*a)), 3000), "anak tertinggal: {anak:?}");
+    assert!(tunggu(|| !grup_hidup(p.pid), 3000));
+}
+
+/// Yang mengabaikan SIGTERM dipaksa SIGKILL sesudah tenggangnya, beserta
+/// grupnya.
+#[cfg(unix)]
+#[test]
+fn unix_layanan_bandel_dipaksa_sigkill() {
+    let (_g, d) = paths::folder_uji("svc-unix-bandel");
+    // TERM yang diabaikan diwarisi anak lewat exec: sleep-nya ikut bandel.
+    let f = skrip(&d, "httpd", "trap '' TERM\nsleep 120 &\nwait");
+    let (l, _r) = rekam();
+    let p = l.spawn("/bin/sh", &jalur(&f), &jalur(&d), None, "apache", None, None, false).unwrap();
+    assert!(tunggu(|| process_job::anak_dari(p.pid).len() == 1, 5000));
+    let anak = process_job::anak_dari(p.pid);
+    let mulai = Instant::now();
+    p.bunuh();
+    assert!(mulai.elapsed() >= TENGGANG_TERM - Duration::from_millis(100), "dipaksa sebelum tenggangnya");
+    assert!(tunggu(|| p.keluar(), 3000));
+    assert_eq!(p.kode_teks(), "SIGKILL");
+    assert!(tunggu(|| anak.iter().all(|a| !process_job::masih_hidup(*a)), 3000), "anak tertinggal: {anak:?}");
+    assert!(tunggu(|| !grup_hidup(p.pid), 3000));
+}
+
+/// Induk yang dibunuh dari luar meninggalkan anak (pekerja php-cgi) yang
+/// tetap memegang port: pengawas menyapu grupnya begitu induknya keluar.
+#[cfg(unix)]
+#[test]
+fn unix_anak_yatim_disapu_pengawas() {
+    let (_g, d) = paths::folder_uji("svc-unix-yatim");
+    let f = skrip(&d, "php-cgi", "sleep 120 &\nwait");
+    let (l, _r) = rekam();
+    let p = l.spawn("/bin/sh", &jalur(&f), &jalur(&d), None, "php-cgi", None, None, false).unwrap();
+    assert!(tunggu(|| process_job::anak_dari(p.pid).len() == 1, 5000));
+    let anak = process_job::anak_dari(p.pid);
+    // SAFETY: PID anak kita yang belum di-wait pengawas.
+    unsafe { libc::kill(p.pid as libc::pid_t, libc::SIGKILL) };
+    assert!(tunggu(|| p.keluar(), 5000));
+    assert_eq!(p.kode_teks(), "SIGKILL");
+    // Sapuan selesai SEBELUM `keluar` disetel.
+    assert!(anak.iter().all(|a| !process_job::masih_hidup(*a)), "anak yatim tidak disapu: {anak:?}");
+}
+
+/// SIGTERM rapi hanya untuk exe bernama mysqld/mariadbd: proses lain
+/// (termasuk proses uji ini) tidak pernah diberi sinyal.
+#[cfg(unix)]
+#[test]
+fn unix_minta_mysql_berhenti_hanya_mysqld() {
+    use std::os::unix::process::ExitStatusExt;
+    let (_g, d) = paths::folder_uji("svc-unix-mysqld");
+    let palsu = d.join("mysqld");
+    fs::copy("/bin/sleep", &palsu).unwrap();
+    let mut mysqld = std::process::Command::new(&palsu).arg("60").spawn().unwrap();
+    let mut lain = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    assert!(tunggu(|| port::jalur_proses(mysqld.id()).ends_with("/mysqld"), 5000));
+
+    assert!(!minta_mysql_berhenti(lain.id()), "sleep bukan mysqld");
+    assert!(lain.try_wait().unwrap().is_none(), "proses yang bukan mysqld diberi sinyal");
+    assert!(!minta_mysql_berhenti(std::process::id()));
+    assert!(!minta_mysql_berhenti(1));
+
+    assert!(minta_mysql_berhenti(mysqld.id()));
+    let s = mysqld.wait().unwrap();
+    assert_eq!(s.signal(), Some(libc::SIGTERM));
+    let _ = lain.kill();
+    let _ = lain.wait();
+}
+
+/// Apache tiruan lewat start_web/stop_web: `httpd -t` lolos, httpd
+/// dijalankan dengan `-D FOREGROUND` (tanpa itu skripnya keluar 3 =
+/// "berhenti seketika"), menyala sebagai pemimpin grup, lalu Stop
+/// mematikan seluruh grup tanpa laporan "berhenti sendiri".
+#[cfg(unix)]
+#[test]
+fn unix_apache_tiruan_mulai_dan_berhenti() {
+    let (_g, d) = paths::sandbox_uji("svc-unix-apache");
+    let akar = d.join("bin").join("httpd-palsu");
+    fs::create_dir_all(akar.join("bin")).unwrap();
+    skrip(
+        &akar.join("bin"),
+        "httpd",
+        "for a in \"$@\"; do [ \"$a\" = \"-t\" ] && { echo \"Syntax OK\"; exit 0; }; done\n\
+         case \"$*\" in *\"-D FOREGROUND\"*) ;; *) echo \"tanpa FOREGROUND: $*\" >&2; exit 3;; esac\n\
+         sleep 120 &\nwait",
+    );
+    let ap = BinPackage::baru(BinKind::Apache, "httpd-palsu", &jalur(&akar), "2.4.99");
+    let p = Profile { apache_id: ap.id.clone(), http_port: port_bebas() as i32, ..Profile::default() };
+    let (l, r) = rekam();
+    assert!(l.start_web(&p, Some(&ap), None, &config::Hasil::default()), "log: {:#?}", log(&r));
+    assert_eq!(l.web_state(), ServiceState::Jalan);
+    assert!(ada_log(&r, "Apache 2.4.99 jalan di port"));
+    let pid = l.web_pid();
+    // SAFETY: getpgid hanya membaca tabel proses.
+    assert_eq!(unsafe { libc::getpgid(pid as libc::pid_t) }, pid as libc::pid_t);
+    assert!(paths::tmp().join("proses").join(format!("{pid}.pid")).is_file(), "pidfile tidak dicatat");
+    assert!(tunggu(|| !process_job::anak_dari(pid).is_empty(), 5000));
+    let anak = process_job::anak_dari(pid);
+
+    l.stop_web();
+    assert_eq!(l.web_state(), ServiceState::Berhenti);
+    assert!(tunggu(|| !process_job::masih_hidup(pid) && anak.iter().all(|a| !process_job::masih_hidup(*a)), 5000));
+    assert!(tunggu(|| !grup_hidup(pid), 3000));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!ada_log(&r, "berhenti sendiri"), "log: {:#?}", log(&r));
+    assert!(!paths::tmp().join("proses").join(format!("{pid}.pid")).exists(), "pidfile tidak dihapus");
 }

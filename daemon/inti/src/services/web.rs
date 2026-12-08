@@ -21,6 +21,55 @@ fn jalur(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// httpd di paket Apache: `bin\httpd.exe` (zip Apache Lounge), atau
+/// `bin/httpd` Homebrew (`<prefix>/opt/httpd`).
+#[cfg(windows)]
+fn exe_httpd(apache: &BinPackage) -> String {
+    jalur(&Path::new(&apache.path).join("bin").join("httpd.exe"))
+}
+
+#[cfg(unix)]
+fn exe_httpd(apache: &BinPackage) -> String {
+    super::exe_paket(&apache.path, &["bin/httpd", "sbin/httpd"])
+}
+
+/// nginx: `nginx.exe` di akar paket Windows, `bin/nginx` di Homebrew.
+#[cfg(windows)]
+fn exe_nginx(nginx: &BinPackage) -> String {
+    jalur(&Path::new(&nginx.path).join("nginx.exe"))
+}
+
+#[cfg(unix)]
+fn exe_nginx(nginx: &BinPackage) -> String {
+    super::exe_paket(&nginx.path, &["bin/nginx", "sbin/nginx", "nginx"])
+}
+
+/// php-cgi: di akar folder PHP Windows, `bin/php-cgi` di Homebrew
+/// (`<prefix>/opt/php@x.y`).
+#[cfg(windows)]
+fn exe_php_cgi(php: &BinPackage) -> String {
+    jalur(&Path::new(&php.path).join("php-cgi.exe"))
+}
+
+#[cfg(unix)]
+fn exe_php_cgi(php: &BinPackage) -> String {
+    super::exe_paket(&php.path, &["bin/php-cgi", "php-cgi"])
+}
+
+/// Argumen tambahan saat httpd/nginx DIJALANKAN (bukan saat diuji `-t`):
+/// di unix keduanya bercabang ke latar dan induknya keluar kode 0, yang
+/// dilaporkan "berhenti seketika". Windows tidak pernah begitu.
+#[cfg(windows)]
+const DEPAN_APACHE: &str = "";
+#[cfg(unix)]
+const DEPAN_APACHE: &str = " -D FOREGROUND";
+#[cfg(windows)]
+const DEPAN_NGINX: &str = "";
+/// Dari baris perintah, bukan nginx.conf: config yang ditulis Phoron tidak
+/// boleh memuat direktif `daemon` (nginx menolak direktif ganda).
+#[cfg(unix)]
+const DEPAN_NGINX: &str = " -g \"daemon off;\"";
+
 /// Beberapa baris terakhir apache-error.log yang tidak kosong. Apache menulis
 /// sebab kematiannya ke sana; menyuruh orang membukanya sendiri hanya
 /// menunda jawaban yang sudah dipegang.
@@ -245,7 +294,7 @@ impl Layanan {
         cfg: &Hasil,
         g: u64,
     ) -> Lanjut<bool> {
-        let httpd = jalur(&Path::new(&apache.path).join("bin").join("httpd.exe"));
+        let httpd = exe_httpd(apache);
         let conf = cfg.httpd_conf.clone().unwrap_or_else(|| paths::etc_apache().join("httpd.conf"));
         let args = format!("-f \"{}\" -d \"{}\"", jalur(&conf), apache.path);
         let env = super::env_for(php, cfg.php_ini_dir.as_deref());
@@ -266,7 +315,8 @@ impl Layanan {
             ));
         }
 
-        let Some(p) = self.lahirkan_web(&httpd, &args, &apache.path, &env, "apache", php, cfg, cfg.php_fastcgi, g)
+        let jalan = format!("{args}{DEPAN_APACHE}");
+        let Some(p) = self.lahirkan_web(&httpd, &jalan, &apache.path, &env, "apache", php, cfg, cfg.php_fastcgi, g)
         else {
             return Ok(false);
         };
@@ -278,7 +328,7 @@ impl Layanan {
                     ServiceKind::Web,
                     Pesan::dengan(
                         "Apache berhenti seketika (kode {0}).{1}{2}",
-                        &[&p.kode().to_string(), &ekor, &petunjuk_gagal(apache, php)],
+                        &[&p.kode_teks(), &ekor, &petunjuk_gagal(apache, php)],
                     ),
                 ));
             }
@@ -293,7 +343,7 @@ impl Layanan {
     }
 
     fn start_nginx(&self, nginx: &BinPackage, php: Option<&BinPackage>, cfg: &Hasil, g: u64) -> Lanjut<bool> {
-        let exe = jalur(&Path::new(&nginx.path).join("nginx.exe"));
+        let exe = exe_nginx(nginx);
         let conf = cfg.nginx_conf.clone().unwrap_or_else(|| paths::etc_nginx().join("nginx.conf"));
         let awalan = awalan_nginx().map_err(|e| e.to_string())?;
         let args = format!("-p \"{}\" -c \"{}\"", jalur(&awalan), jalur(&conf));
@@ -309,20 +359,17 @@ impl Layanan {
             return Ok(self.gagal(ServiceKind::Web, Pesan::dengan("Konfigurasi Nginx ditolak:\n{0}", &[&uji.all()])));
         }
         // Nginx selalu lewat FastCGI.
-        let Some(p) = self.lahirkan_web(&exe, &args, &nginx.path, &env, "nginx", php, cfg, true, g) else {
+        let jalan = format!("{args}{DEPAN_NGINX}");
+        let Some(p) = self.lahirkan_web(&exe, &jalan, &nginx.path, &env, "nginx", php, cfg, true, g) else {
             return Ok(false);
         };
         // Penjaga yang sama seperti Apache, yang dulu TIDAK ada: nginx yang
         // mati seketika tetap dilaporkan "jalan".
         match self.periksa_jeda(&p, g, JEDA_NGINX) {
             Some(true) => {
-                return Ok(self.gagal(
-                    ServiceKind::Web,
-                    Pesan::dengan(
-                        "Nginx berhenti seketika (kode {0}). Lihat logs\\nginx-error.log.",
-                        &[&p.kode().to_string()],
-                    ),
-                ));
+                let kunci_pesan =
+                    format!("Nginx berhenti seketika (kode {{0}}). Lihat {}.", super::log_rel("nginx-error.log"));
+                return Ok(self.gagal(ServiceKind::Web, Pesan::dengan(&kunci_pesan, &[&p.kode_teks()])));
             }
             Some(false) => return Ok(false),
             None => {}
@@ -372,16 +419,29 @@ impl Layanan {
     pub(super) fn env_php_cgi_kolam(k: &config::Kolam) -> HashMap<String, String> {
         let mut env = Self::env_php_cgi(&k.php, Some(&k.folder_ini), "2");
         let path = env.get("PATH").cloned().unwrap_or_default();
+        #[cfg(windows)]
         if let Some(ic) = oracle::folder_untuk(Some(&k.php), &k.ekstensi, Some(&path)) {
             env.insert("PATH".into(), format!("{ic};{path}"));
+        }
+        // macOS memuat dylib lewat DYLD_LIBRARY_PATH (atau rpath), bukan
+        // PATH. SIP membuang DYLD_* hanya saat exec biner sistem yang
+        // dilindungi; php-cgi Homebrew bukan salah satunya.
+        #[cfg(unix)]
+        if let Some(ic) = oracle::folder_untuk(Some(&k.php), &k.ekstensi, Some(&path)) {
+            let lama = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
+            let isi = if lama.is_empty() { ic } else { format!("{ic}:{lama}") };
+            env.insert("DYLD_LIBRARY_PATH".into(), isi);
         }
         env
     }
 
     fn start_fastcgi(&self, php: &BinPackage, port: u16, folder_ini: Option<&str>, g: u64) -> Result<(), Pesan> {
-        let exe = jalur(&Path::new(&php.path).join("php-cgi.exe"));
+        let exe = exe_php_cgi(php);
         if !Path::new(&exe).is_file() {
+            #[cfg(windows)]
             return Err(Pesan::dengan("php-cgi.exe tidak ada di {0}.", &[&php.id]));
+            #[cfg(unix)]
+            return Err(Pesan::dengan("php-cgi tidak ada di {0}.", &[&php.id]));
         }
         self.stop_fastcgi();
         let env = Self::env_php_cgi_profil(php, folder_ini);
@@ -423,9 +483,7 @@ impl Layanan {
             d.bangkit.clear();
             (std::mem::take(&mut d.kolam), d.fcgi.take())
         };
-        for k in kolam.iter().chain(fcgi.iter()) {
-            k.bunuh();
-        }
+        super::bunuh_semua(kolam.iter().chain(fcgi.iter()));
     }
 
     /// Satu php-cgi untuk tiap kolam PHP per situs. Kolam yang gagal TIDAK
@@ -443,7 +501,7 @@ impl Layanan {
                 continue;
             }
             let env = Self::env_php_cgi_kolam(k);
-            let exe = jalur(&Path::new(&k.php.path).join("php-cgi.exe"));
+            let exe = exe_php_cgi(&k.php);
             let args = format!("-b 127.0.0.1:{port}");
             let tag = format!("php-cgi {}", k.php.version);
             let resep = Resep {
@@ -492,22 +550,20 @@ impl Layanan {
     /// satu baris log, dan situsnya 503 sampai web server dinyalakan ulang -
     /// sementara lampu Apache tetap hijau. Paling banyak tiga kali per menit
     /// per port: php-cgi yang langsung mati lagi tidak boleh diputar terus.
-    pub(super) fn bangkitkan(&self, r: Resep, kode: i32) {
+    pub(super) fn bangkitkan(&self, r: Resep, kode: String) {
         let g = self.giliran(ServiceKind::Web);
         let boleh = {
             let mut d = self.data();
             super::boleh_bangkit(d.bangkit.entry(r.port).or_default(), Instant::now())
         };
-        let kode = kode.to_string();
         if !boleh {
-            let kunci_pesan = if r.kolam {
-                "{0} berhenti sendiri berulang kali (kode {1}) - tidak dinyalakan ulang lagi. Situs itu akan \
-                 membalas 503. Lihat logs\\php_errors.log, lalu nyalakan ulang web server."
-            } else {
-                "{0} berhenti sendiri berulang kali (kode {1}) - tidak dinyalakan ulang lagi. Halaman PHP akan \
-                 membalas 503. Lihat logs\\php_errors.log, lalu nyalakan ulang web server."
-            };
-            self.say(Pesan::dengan(kunci_pesan, &[&r.nama, &kode]));
+            let akibat = if r.kolam { "Situs itu akan membalas 503." } else { "Halaman PHP akan membalas 503." };
+            let kunci_pesan = format!(
+                "{{0}} berhenti sendiri berulang kali (kode {{1}}) - tidak dinyalakan ulang lagi. {akibat} Lihat {}, \
+                 lalu nyalakan ulang web server.",
+                super::log_rel("php_errors.log")
+            );
+            self.say(Pesan::dengan(&kunci_pesan, &[&r.nama, &kode]));
             return;
         }
         self.say(Pesan::dengan("{0} berhenti sendiri (kode {1}) - dinyalakan ulang.", &[&r.nama, &kode]));

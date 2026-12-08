@@ -39,6 +39,22 @@
 //! - Pemasangan (certutil -addstore Root) butuh Administrator; sesudahnya akar
 //!   Phoron lama (self-signed, O=Phoron Local Development, sidik jari lain)
 //!   dibuang, gagal diam-diam.
+//!
+//! macOS (MAC.md):
+//! - openssl dicari sendiri, TIDAK dari paket Apache (httpd Homebrew tidak
+//!   membawanya): `<prefix Homebrew>/opt/openssl@3/bin/openssl`, lalu PATH,
+//!   lalu `/usr/bin/openssl` (LibreSSL; semua opsi di sini didukungnya).
+//!   Sertifikat juga dibuat untuk nginx - sertifikatnya sama.
+//! - Sertifikat situs berlaku 825 hari, bukan 3650: macOS 10.15+ menolak
+//!   sertifikat server TLS yang lebih panjang (Apple HT210176, juga untuk
+//!   akar yang dipasang pengguna). Karena itu sertifikat situs yang tinggal
+//!   30 hari dibuat ulang (CA tetap).
+//! - CA dibaca langsung dari DER-nya (nameConstraints, masa berlaku), tanpa
+//!   proses: [`der`].
+//! - Percaya = `security add-trusted-cert -r trustRoot -k
+//!   ~/Library/Keychains/login.keychain-db` (dialog sandi pengguna, tanpa
+//!   root); "sudah dipercaya" = `security verify-cert` atas CA itu.
+//! - cnf dan phoron-nama.txt ber-LF.
 
 use crate::model::BinPackage;
 use crate::paths;
@@ -80,10 +96,62 @@ pub fn exists() -> bool {
 const ORGANISASI: &str = "Phoron Local Development";
 
 /// openssl.exe ikut dalam paket Apache; tidak perlu unduhan terpisah.
+#[cfg(windows)]
 pub fn find_openssl(apache: Option<&BinPackage>) -> Option<PathBuf> {
     let p = Path::new(&apache?.path).join("bin").join("openssl.exe");
     p.is_file().then_some(p)
 }
+
+/// macOS: openssl tidak bergantung paket web server (`apache` diabaikan).
+/// Urutan: openssl@3 Homebrew, PATH, lalu `/usr/bin/openssl` bawaan macOS.
+#[cfg(unix)]
+pub fn find_openssl(_apache: Option<&BinPackage>) -> Option<PathBuf> {
+    #[cfg(test)]
+    if uji::OPENSSL_DISEMBUNYIKAN.with(|t| t.get()) {
+        return None;
+    }
+    calon_openssl().into_iter().find(|p| p.is_file())
+}
+
+/// Prefix Homebrew: `$HOMEBREW_PREFIX` bila ada (shell pengguna), lalu dua
+/// prefix bawaannya - `/opt/homebrew` (Apple Silicon) dan `/usr/local`
+/// (Intel). Tidak menjalankan `brew --prefix`: lambat (Ruby), dan daemon
+/// dari LaunchAgent belum tentu punya `brew` di PATH.
+#[cfg(unix)]
+fn calon_openssl() -> Vec<PathBuf> {
+    let mut prefix: Vec<PathBuf> = std::env::var_os("HOMEBREW_PREFIX")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    for p in ["/opt/homebrew", "/usr/local"] {
+        if !prefix.iter().any(|x| x == Path::new(p)) {
+            prefix.push(PathBuf::from(p));
+        }
+    }
+    let mut v = Vec::new();
+    for p in &prefix {
+        v.push(p.join("opt").join("openssl@3").join("bin").join("openssl"));
+        v.push(p.join("opt").join("openssl").join("bin").join("openssl"));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        v.extend(std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join("openssl")));
+    }
+    v.push(PathBuf::from("/usr/bin/openssl"));
+    v
+}
+
+/// Masa berlaku sertifikat situs (hari). macOS membatasi 825 hari.
+#[cfg(windows)]
+const HARI_SITUS: u32 = 3650;
+#[cfg(unix)]
+const HARI_SITUS: u32 = 825;
+
+/// Pesan saat openssl tidak ada.
+#[cfg(windows)]
+const TANPA_OPENSSL: &str = "openssl.exe tidak ditemukan di paket Apache yang dipilih.";
+#[cfg(unix)]
+const TANPA_OPENSSL: &str = "openssl tidak ditemukan (pasang lewat Homebrew: brew install openssl@3).";
 
 /// Akhiran dirapikan: tanpa spasi, tanpa titik di tepi, huruf kecil; kosong = "test".
 fn akhiran(s: &str) -> String {
@@ -117,11 +185,17 @@ pub fn batasan_nama<S: AsRef<str>>(suffix: &str, akhiran_lain: &[S]) -> String {
     s
 }
 
+/// Akhir baris cnf dan phoron-nama.txt: CRLF di Windows, LF di macOS.
+#[cfg(windows)]
+const EOL: &str = "\r\n";
+#[cfg(unix)]
+const EOL: &str = "\n";
+
 fn baris(v: &[&str]) -> String {
     let mut s = String::new();
     for l in v {
         s.push_str(l);
-        s.push_str("\r\n");
+        s.push_str(EOL);
     }
     s
 }
@@ -239,11 +313,26 @@ fn tambah(p: &Path, akhir: &str) -> PathBuf {
 }
 
 /// 16 digit heksadesimal acak untuk nomor seri.
+#[cfg(windows)]
 fn seri_acak() -> String {
     use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     let mut b = [0u8; 8];
     let st = unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), 8, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
     if st != 0 {
+        // Sangat tidak mungkin; waktu nano tetap jauh dari seri berulang.
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        b = (n as u64).to_le_bytes();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// 16 digit heksadesimal acak untuk nomor seri (macOS: /dev/urandom).
+#[cfg(unix)]
+fn seri_acak() -> String {
+    use std::io::Read;
+    let mut b = [0u8; 8];
+    let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_ok();
+    if !ok {
         // Sangat tidak mungkin; waktu nano tetap jauh dari seri berulang.
         let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         b = (n as u64).to_le_bytes();
@@ -268,7 +357,7 @@ pub fn generate<S: AsRef<str>>(
     nama_situs: &[String],
 ) -> Result<(), Pesan> {
     let Some(openssl) = find_openssl(apache) else {
-        return Err(Pesan::baru("openssl.exe tidak ditemukan di paket Apache yang dipilih."));
+        return Err(Pesan::baru(TANPA_OPENSSL));
     };
     let suffix = akhiran(suffix);
     let ssl = paths::etc_ssl();
@@ -338,7 +427,7 @@ pub fn generate<S: AsRef<str>>(
         &openssl,
         &cnf,
         &format!(
-            "x509 -req -sha256 -days 3650 -in \"{}\" -CA \"{}\" -CAkey \"{}\" -set_serial 0x{} -extfile \"{}\" -extensions leaf -out \"{}\"",
+            "x509 -req -sha256 -days {HARI_SITUS} -in \"{}\" -CA \"{}\" -CAkey \"{}\" -set_serial 0x{} -extfile \"{}\" -extensions leaf -out \"{}\"",
             csr.display(),
             ca_crt.display(),
             ca_key.display(),
@@ -390,10 +479,10 @@ pub fn pastikan<S: AsRef<str>>(
     nama_situs: &[String],
 ) -> HasilPastikan {
     let dasar = perlu_dibuat(suffix);
-    if !dasar && nama_tercakup(&nama_untuk_san(suffix, akhiran_lain, nama_situs)) {
+    if !dasar && nama_tercakup(&nama_untuk_san(suffix, akhiran_lain, nama_situs)) && !situs_segera_habis() {
         return HasilPastikan::TidakPerlu;
     }
-    if apache.is_none() || web_server == "nginx" || find_openssl(apache).is_none() {
+    if tanpa_pembuat(apache, web_server) {
         return HasilPastikan::TidakPerlu;
     }
     let ganti_ca = ca_crt_path().is_file() && !ca_mencakup(suffix);
@@ -405,8 +494,198 @@ pub fn pastikan<S: AsRef<str>>(
     }
 }
 
+/// Windows: sertifikat dibuat openssl.exe milik paket Apache, dan hanya
+/// untuk Apache.
+#[cfg(windows)]
+fn tanpa_pembuat(apache: Option<&BinPackage>, web_server: &str) -> bool {
+    apache.is_none() || web_server == "nginx" || find_openssl(apache).is_none()
+}
+
+/// macOS: openssl tidak bergantung paket web server, dan nginx memakai
+/// sertifikat yang sama.
+#[cfg(unix)]
+fn tanpa_pembuat(_apache: Option<&BinPackage>, _web_server: &str) -> bool {
+    find_openssl(None).is_none()
+}
+
+/// Windows: sertifikat situs 3650 hari, tidak pernah diperbarui karena umur.
+#[cfg(windows)]
+fn situs_segera_habis() -> bool {
+    false
+}
+
+/// macOS: sertifikat situs (825 hari) yang habis dalam 30 hari dibuat ulang.
+/// Sertifikat yang tak terbaca TIDAK dianggap habis - pembacaan yang gagal
+/// tidak boleh membuat sertifikat dibuat ulang di tiap penerapan.
+#[cfg(unix)]
+fn situs_segera_habis() -> bool {
+    let batas = crate::waktu::Saat::sekarang().detik + 30 * 86_400;
+    der::muat(&crt_path()).and_then(|s| s.berlaku_sampai).is_some_and(|t| t < batas)
+}
+
 // ------------------------------------------------------------ CryptoAPI
 
+/// macOS: pengganti CryptoAPI untuk yang dibaca dari berkas sertifikat,
+/// lewat pengurai DER [`der`] (nama modul sama supaya pemanggilnya satu).
+#[cfg(unix)]
+mod capi {
+    use std::path::Path;
+
+    pub struct Sert(super::der::Sertifikat);
+
+    pub fn muat(path: &Path) -> Option<Sert> {
+        super::der::muat(path).map(Sert)
+    }
+
+    pub fn dns_diizinkan(c: &Sert) -> Option<Vec<String>> {
+        c.0.dns_diizinkan.clone()
+    }
+}
+
+/// Pengurai X.509 DER secukupnya: nama DNS "permitted" di nameConstraints
+/// dan akhir masa berlaku. Dipakai di macOS; di Windows hanya dalam uji,
+/// sebagai pembanding hasil CryptoAPI.
+///
+/// Yang dibaca (RFC 5280): Certificate ::= SEQUENCE { tbsCertificate, ... };
+/// tbsCertificate ::= SEQUENCE { [0] version OPSIONAL, serialNumber,
+/// signature, issuer, validity, subject, subjectPublicKeyInfo, [1], [2],
+/// [3] extensions }; NameConstraints (2.5.29.30) ::= SEQUENCE {
+/// permittedSubtrees [0] GeneralSubtrees, ... }; dNSName = [2] IA5String.
+#[cfg(any(unix, test))]
+pub(crate) mod der {
+    use std::path::Path;
+
+    pub struct Sertifikat {
+        /// Seperti `capi::dns_diizinkan` Windows: None bila tanpa ekstensi
+        /// nameConstraints; daftar kosong bila ekstensinya tak terurai.
+        pub dns_diizinkan: Option<Vec<String>>,
+        /// notAfter, detik Unix (UTC).
+        pub berlaku_sampai: Option<i64>,
+    }
+
+    /// OID 2.5.29.30 (id-ce-nameConstraints), isi DER-nya.
+    const OID_NAME_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x1E];
+
+    /// PEM (keluaran openssl) atau DER.
+    pub fn muat(path: &Path) -> Option<Sertifikat> {
+        urai(&ke_der(&std::fs::read(path).ok()?)?)
+    }
+
+    fn ke_der(b: &[u8]) -> Option<Vec<u8>> {
+        const AWAL: &str = "-----BEGIN CERTIFICATE-----";
+        if !b.windows(10).any(|w| w == b"-----BEGIN") {
+            return Some(b.to_vec());
+        }
+        let t = String::from_utf8_lossy(b);
+        let i = t.find(AWAL)? + AWAL.len();
+        let j = t[i..].find("-----END")?;
+        crate::rahasia::dari_base64(&t[i..i + j])
+    }
+
+    /// Satu TLV: (tag, isi, sisa). Tag satu byte (cukup untuk X.509),
+    /// panjang bentuk pendek atau panjang sampai 4 byte.
+    fn tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+        let (&tag, b) = b.split_first()?;
+        let (&n0, mut b) = b.split_first()?;
+        let n = if n0 < 0x80 {
+            n0 as usize
+        } else {
+            let k = (n0 & 0x7F) as usize;
+            if k == 0 || k > 4 || b.len() < k {
+                return None;
+            }
+            let n = b[..k].iter().fold(0usize, |a, &x| a << 8 | x as usize);
+            b = &b[k..];
+            n
+        };
+        (b.len() >= n).then(|| (tag, &b[..n], &b[n..]))
+    }
+
+    /// Anak-anak sebuah SEQUENCE/SET: (tag, isi). Berhenti di TLV rusak.
+    fn anak(mut b: &[u8]) -> Vec<(u8, &[u8])> {
+        let mut v = Vec::new();
+        while let Some((t, isi, sisa)) = tlv(b) {
+            v.push((t, isi));
+            b = sisa;
+        }
+        v
+    }
+
+    pub fn urai(der: &[u8]) -> Option<Sertifikat> {
+        let (0x30, sert, _) = tlv(der)? else { return None };
+        let (0x30, tbs, _) = tlv(sert)? else { return None };
+        let el = anak(tbs);
+        let awal = usize::from(el.first()?.0 == 0xA0);
+        // serialNumber, signature, issuer, lalu validity.
+        let (t, validity) = *el.get(awal + 3)?;
+        if t != 0x30 {
+            return None;
+        }
+        let berlaku_sampai = anak(validity).get(1).and_then(|&(t, i)| waktu(t, i));
+        let mut dns_diizinkan = None;
+        if let Some(&(_, eks)) = el.iter().find(|e| e.0 == 0xA3) {
+            if let Some((0x30, daftar, _)) = tlv(eks) {
+                for (_, e) in anak(daftar) {
+                    let bagian = anak(e);
+                    if bagian.first() != Some(&(0x06, OID_NAME_CONSTRAINTS)) {
+                        continue;
+                    }
+                    // critical (BOOLEAN) opsional, lalu OCTET STRING berisi nilainya.
+                    let nilai = bagian.iter().find(|b| b.0 == 0x04).map(|b| b.1).unwrap_or_default();
+                    dns_diizinkan = Some(dns_dari_batasan(nilai));
+                }
+            }
+        }
+        Some(Sertifikat { dns_diizinkan, berlaku_sampai })
+    }
+
+    fn dns_dari_batasan(b: &[u8]) -> Vec<String> {
+        let mut hasil = Vec::new();
+        let Some((0x30, nc, _)) = tlv(b) else { return hasil };
+        for (t, subtrees) in anak(nc) {
+            // [0] permittedSubtrees; [1] excludedSubtrees dilewati.
+            if t != 0xA0 {
+                continue;
+            }
+            for (t, st) in anak(subtrees) {
+                if t != 0x30 {
+                    continue;
+                }
+                if let Some((0x82, nama, _)) = tlv(st) {
+                    hasil.push(String::from_utf8_lossy(nama).into_owned());
+                }
+            }
+        }
+        hasil
+    }
+
+    /// UTCTime (YYMMDDHHMMSSZ, tahun < 50 = 20xx) atau GeneralizedTime
+    /// (YYYYMMDDHHMMSSZ) ke detik Unix.
+    fn waktu(tag: u8, b: &[u8]) -> Option<i64> {
+        let s = std::str::from_utf8(b).ok()?.strip_suffix('Z')?;
+        if !s.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let (thn, sisa): (i64, &str) = match (tag, s.len()) {
+            (0x17, 12) => {
+                let y: i64 = s[..2].parse().ok()?;
+                (if y >= 50 { 1900 + y } else { 2000 + y }, &s[2..])
+            }
+            (0x18, 14) => (s[..4].parse().ok()?, &s[4..]),
+            _ => return None,
+        };
+        let n = |i: usize| sisa[i..i + 2].parse::<u32>().ok();
+        let hari = crate::waktu::hari_dari_sipil(thn, n(0)?, n(2)?);
+        Some(hari * 86_400 + i64::from(n(4)?) * 3600 + i64::from(n(6)?) * 60 + i64::from(n(8)?))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waktu_uji(tag: u8, s: &str) -> Option<i64> {
+        waktu(tag, s.as_bytes())
+    }
+}
+
+#[cfg(windows)]
 mod capi {
     use std::path::Path;
     use windows_sys::Win32::Security::Cryptography::*;
@@ -607,6 +886,65 @@ pub fn is_trusted() -> bool {
     v
 }
 
+/// macOS: CA dinilai lewat `security verify-cert` - lolos hanya bila rantai
+/// berakhir di akar yang DIPERCAYA (pengaturan kepercayaan pengguna atau
+/// sistem), bukan sekadar ada di keychain. `-l`: daunnya memang sertifikat
+/// CA (tanpa itu sertifikat ber-CA:TRUE ditolak sebagai daun); `-L`: tanpa
+/// jaringan; `-q`: senyap; kebijakan `basic` karena yang dinilai akarnya,
+/// bukan sertifikat server (kebijakan `ssl` ikut menuntut syarat daun TLS).
+#[cfg(unix)]
+fn hitung_kepercayaan() -> bool {
+    let ca = ca_crt_path().to_string_lossy().into_owned();
+    jalankan_security(&["verify-cert", "-c", &ca, "-p", "basic", "-l", "-L", "-q"], 15_000).ok()
+}
+
+/// Jalankan `/usr/bin/security` dengan argumen terpisah (dikutip untuk
+/// pemecah kata `shell::run`, jadi jalur berspasi tetap utuh).
+#[cfg(unix)]
+fn jalankan_security(args: &[&str], batas_ms: i64) -> shell::RunResult {
+    let args: Vec<String> = args.iter().map(|a| crate::tulis::kutip_sh(a)).collect();
+    shell::run("/usr/bin/security", &args.join(" "), None, batas_ms, None, None)
+        .unwrap_or_else(|e| shell::RunResult { exit_code: -1, stderr: e.to_string(), ..Default::default() })
+}
+
+/// Keychain login pengguna (`login.keychain-db` sejak macOS 10.12; nama
+/// lama `login.keychain`). None = biarkan `security` memakai keychain bawaan.
+#[cfg(unix)]
+fn keychain_login() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+    let d = Path::new(&home).join("Library").join("Keychains");
+    ["login.keychain-db", "login.keychain"].into_iter().map(|n| d.join(n)).find(|p| p.is_file())
+}
+
+/// Percayai CA Phoron untuk pengguna ini: `security add-trusted-cert -r
+/// trustRoot -k ~/Library/Keychains/login.keychain-db <ca>`. Tanpa root;
+/// macOS sendiri menampilkan dialog sandi pengguna (pengaturan kepercayaan
+/// domain pengguna), jadi harus dari proses di sesi GUI pengguna. Cukup
+/// untuk Safari dan Chrome; Firefox memakai gudangnya sendiri kecuali
+/// `security.enterprise_roots.enabled` (bawaan menyala sejak Firefox 120).
+#[cfg(unix)]
+pub fn percayai_ca() -> Result<(), Pesan> {
+    if !exists() {
+        return Err(Pesan::baru("Sertifikat belum dibuat."));
+    }
+    let ca = ca_crt_path().to_string_lossy().into_owned();
+    let kc = keychain_login().map(|p| p.to_string_lossy().into_owned());
+    let mut args = vec!["add-trusted-cert", "-r", "trustRoot"];
+    if let Some(kc) = &kc {
+        args.extend(["-k", kc.as_str()]);
+    }
+    args.push(&ca);
+    // Menunggu pengguna mengetik sandi di dialog.
+    let res = jalankan_security(&args, 180_000);
+    // Pengaturan kepercayaannya baru saja (mungkin) berubah.
+    lupakan_kepercayaan();
+    if !res.ok() {
+        return Err(Pesan::dengan("security gagal: {0}", &[&res.all()]));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 fn hitung_kepercayaan() -> bool {
     let Some(sidik) = capi::muat(&ca_crt_path()).and_then(|c| capi::sidik_jari(c.0)) else {
         return false;
@@ -625,7 +963,16 @@ fn hitung_kepercayaan() -> bool {
     false
 }
 
+/// Pasang CA ke keychain login macOS ([`percayai_ca`]); tanpa hak root.
+/// Pemeriksaan "Sertifikat belum dibuat." tetap lebih dulu, sama dengan
+/// Windows. Akar Phoron lama tidak ada di macOS, jadi tidak ada yang dibuang.
+#[cfg(unix)]
+pub fn trust() -> Result<(), Pesan> {
+    percayai_ca()
+}
+
 /// Pasang CA ke Trusted Root Windows. Butuh hak Administrator.
+#[cfg(windows)]
 pub fn trust() -> Result<(), Pesan> {
     if !exists() {
         return Err(Pesan::baru("Sertifikat belum dibuat."));
@@ -654,6 +1001,7 @@ pub fn trust() -> Result<(), Pesan> {
 /// Buang akar Phoron lama dari Trusted Root: self-signed, O=Phoron Local
 /// Development, dan bukan CA yang sekarang. Gagal diam-diam - bersih-bersih,
 /// bukan syarat HTTPS jalan.
+#[cfg(windows)]
 fn buang_akar_lama() {
     use windows_sys::Win32::Security::Cryptography::*;
     let Some(sidik) = capi::muat(&ca_crt_path()).and_then(|c| capi::sidik_jari(c.0)) else {
@@ -690,8 +1038,23 @@ pub(crate) mod uji {
     use super::*;
     use crate::model::BinKind;
 
+    #[cfg(unix)]
+    std::thread_local! {
+        /// Uji "tanpa openssl" di macOS, tempat /usr/bin/openssl selalu ada.
+        pub(crate) static OPENSSL_DISEMBUNYIKAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// macOS: openssl tidak dari paket Apache; paket tiruan cukup sebagai
+    /// argumen. None bila mesin ini tidak punya openssl sama sekali.
+    #[cfg(unix)]
+    pub(crate) fn apache_uji() -> Option<BinPackage> {
+        find_openssl(None)?;
+        Some(BinPackage::baru(BinKind::Apache, "httpd", "/tidak-dipakai", ""))
+    }
+
     /// openssl.exe sungguhan dari paket Apache yang ada di mesin ini (hanya
     /// dibaca). `PHORON_OPENSSL_UJI` boleh menunjuk folder paket Apache.
+    #[cfg(windows)]
     pub(crate) fn apache_uji() -> Option<BinPackage> {
         let mut calon: Vec<PathBuf> = Vec::new();
         if let Ok(p) = std::env::var("PHORON_OPENSSL_UJI") {
@@ -742,19 +1105,72 @@ pub(crate) mod uji {
         assert!(nama_untuk_san::<&str>("test", &[], &["a.lokal".into()]).is_empty(), "di luar batasan CA");
     }
 
+    /// Akhir baris dinaikkan ke CRLF (macOS menulis LF) supaya harapan byte
+    /// di uji berlaku sama di kedua OS. Windows: apa adanya.
+    fn crlf(s: String) -> String {
+        if EOL == "\n" {
+            assert!(!s.contains('\r'), "macOS menulis LF: {s:?}");
+            s.replace('\n', "\r\n")
+        } else {
+            s
+        }
+    }
+
     #[test]
     fn cnf_memuat_san_dan_batasan() {
-        let s = isi_cnf_situs(&["blog.test".into(), "toko.test".into()]);
+        let s = crlf(isi_cnf_situs(&["blog.test".into(), "toko.test".into()]));
         assert!(s.contains(
             "\r\nDNS.1 = localhost\r\nDNS.2 = blog.test\r\nDNS.3 = toko.test\r\nIP.1 = 127.0.0.1\r\nIP.2 = ::1\r\n"
         ));
         assert!(s.contains("CN = localhost\r\n") && !s.contains('*'), "tanpa wildcard: Firefox menolaknya");
-        assert!(isi_cnf_situs(&[]).contains("\r\nDNS.1 = localhost\r\nIP.1 = 127.0.0.1\r\n"));
+        assert!(crlf(isi_cnf_situs(&[])).contains("\r\nDNS.1 = localhost\r\nIP.1 = 127.0.0.1\r\n"));
         assert!(s.contains("basicConstraints = critical, CA:FALSE\r\n") && s.contains("subjectAltName = @alt"));
-        let c = isi_cnf_ca("test", &["local"]);
+        let c = crlf(isi_cnf_ca("test", &["local"]));
         assert!(c.contains("basicConstraints = critical, CA:TRUE, pathlen:0\r\n"));
         assert!(c.contains("nameConstraints = critical, permitted;DNS:test, permitted;DNS:localhost, permitted;DNS:local,"));
         assert!(!c.contains("-addext"));
+    }
+
+    #[test]
+    fn der_waktu_dan_masukan_rusak() {
+        assert_eq!(der::waktu_uji(0x17, "700101000000Z"), Some(0));
+        assert_eq!(der::waktu_uji(0x17, "700102010203Z"), Some(86_400 + 3600 + 2 * 60 + 3));
+        assert_eq!(der::waktu_uji(0x18, "19700101000000Z"), Some(0));
+        let y2049 = der::waktu_uji(0x17, "491231235959Z").unwrap();
+        assert_eq!(der::waktu_uji(0x18, "20491231235959Z"), Some(y2049));
+        assert!(der::waktu_uji(0x17, "500101000000Z").unwrap() < 0, "UTCTime 50..99 = 19xx");
+        for rusak in ["7001010000Z", "700101000000", "+70101000000Z", "70010100000aZ"] {
+            assert_eq!(der::waktu_uji(0x17, rusak), None, "{rusak}");
+        }
+        assert!(der::urai(b"").is_none() && der::urai(&[0x30, 0x84, 0xFF]).is_none());
+        assert!(der::urai(&[0x30, 0x03, 0x30, 0x01, 0x02]).is_none());
+    }
+
+    /// Pengurai DER (dipakai macOS) membaca sertifikat buatan openssl sungguhan
+    /// sama dengan CryptoAPI (Windows): batasan nama CA, tanpa batasan di
+    /// sertifikat situs, dan masa berlaku sertifikat situs.
+    #[test]
+    fn der_membaca_sertifikat_openssl() {
+        let Some(apache) = apache_uji() else {
+            eprintln!("(dilewati: tidak ada openssl)");
+            return;
+        };
+        let (_g, d) = paths::sandbox_uji("ssl-der");
+        generate(Some(&apache), "lokal", &["dev"], &["blog.lokal".into()]).unwrap();
+        let ca = der::muat(&ca_crt_path()).unwrap();
+        assert_eq!(ca.dns_diizinkan.as_deref(), Some(&["lokal".to_string(), "test".into(), "localhost".into(), "dev".into()][..]));
+        #[cfg(windows)]
+        assert_eq!(ca.dns_diizinkan, capi::dns_diizinkan(&capi::muat(&ca_crt_path()).unwrap()));
+        let situs = der::muat(&crt_path()).unwrap();
+        assert!(situs.dns_diizinkan.is_none());
+        let kini = crate::waktu::Saat::sekarang().detik;
+        let habis = situs.berlaku_sampai.unwrap();
+        let hari = i64::from(HARI_SITUS) * 86_400;
+        assert!((kini + hari - 86_400..=kini + hari + 86_400).contains(&habis), "{habis} vs {kini}");
+        assert!(ca.berlaku_sampai.unwrap() > kini + 3000 * 86_400);
+        assert!(!situs_segera_habis());
+        assert!(der::muat(&d.join("tidak-ada.crt")).is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -769,15 +1185,18 @@ pub(crate) mod uji {
     fn tanpa_openssl_dan_tanpa_sertifikat() {
         let (_g, d) = paths::sandbox_uji("ssl-kosong");
         let palsu = BinPackage::baru(BinKind::Apache, "x", &d.to_string_lossy(), "");
-        assert_eq!(
-            generate::<&str>(Some(&palsu), "test", &[], &[]),
-            Err(Pesan::baru("openssl.exe tidak ditemukan di paket Apache yang dipilih."))
-        );
+        #[cfg(unix)]
+        OPENSSL_DISEMBUNYIKAN.with(|t| t.set(true));
+        assert_eq!(generate::<&str>(Some(&palsu), "test", &[], &[]), Err(Pesan::baru(TANPA_OPENSSL)));
+        #[cfg(windows)]
+        assert_eq!(TANPA_OPENSSL, "openssl.exe tidak ditemukan di paket Apache yang dipilih.");
         assert!(!exists() && perlu_dibuat("test") && !ca_mencakup("test") && !is_trusted());
         assert!(!nama_tercakup(&[]), "tanpa phoron-nama.txt = sertifikat lama, harus diganti");
         // Diperiksa SEBELUM hak Administrator: uji tidak pernah memasang apa pun.
         assert_eq!(trust(), Err(Pesan::baru("Sertifikat belum dibuat.")));
         assert_eq!(pastikan::<&str>(Some(&palsu), "apache", "test", &[], &[]), HasilPastikan::TidakPerlu);
+        #[cfg(unix)]
+        OPENSSL_DISEMBUNYIKAN.with(|t| t.set(false));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -790,13 +1209,19 @@ pub(crate) mod uji {
         let (_g, d) = paths::sandbox_uji("ssl-openssl");
         let v0 = crate::tulis::versi_konfig_web();
         let situs: Vec<String> = vec!["blog.test".into()];
+        // Windows: nginx tidak dibuatkan sertifikat; macOS: dibuatkan juga.
+        #[cfg(windows)]
         assert_eq!(pastikan::<&str>(Some(&apache), "nginx", "test", &[], &situs), HasilPastikan::TidakPerlu);
+        #[cfg(unix)]
+        assert_eq!(pastikan::<&str>(None, "nginx", "test", &[], &situs), HasilPastikan::Dibuat);
+        #[cfg(unix)]
+        std::fs::remove_file(ca_crt_path()).unwrap();
         assert_eq!(pastikan::<&str>(Some(&apache), "apache", "test", &[], &situs), HasilPastikan::Dibuat);
         assert!(exists() && ca_key_path().is_file());
         assert!(crate::tulis::versi_konfig_web() > v0);
         assert!(ca_mencakup("test") && ca_mencakup("localhost") && !ca_mencakup("com"));
         assert!(!perlu_dibuat("test") && nama_tercakup(&situs));
-        assert_eq!(std::fs::read_to_string(nama_path()).unwrap(), "blog.test\r\n");
+        assert_eq!(crlf(std::fs::read_to_string(nama_path()).unwrap()), "blog.test\r\n");
         // Sandbox CA tidak pernah dipasang, jadi tidak mungkin dipercaya.
         assert!(!is_trusted());
 
@@ -850,7 +1275,7 @@ pub(crate) mod uji {
         let situs: Vec<String> = vec!["simpdam.test".into(), "Blog.test".into()];
         generate::<&str>(Some(&apache), "test", &[], &situs).unwrap();
         assert!(exists() && ca_key_path().is_file());
-        assert_eq!(std::fs::read_to_string(nama_path()).unwrap(), "blog.test\r\nsimpdam.test\r\n");
+        assert_eq!(crlf(std::fs::read_to_string(nama_path()).unwrap()), "blog.test\r\nsimpdam.test\r\n");
         assert!(nama_tercakup(&["blog.test".into()]) && !nama_tercakup(&["toko.test".into()]));
 
         // Berkas cnf situs sisa generate() dipakai sebagai OPENSSL_CONF.

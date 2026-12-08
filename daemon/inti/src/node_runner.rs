@@ -47,6 +47,15 @@
 //! - Baris kosong/spasi saja tidak dilaporkan; folder dibandingkan tanpa
 //!   peka besar-kecil (C#: OrdinalIgnoreCase).
 //!
+//! macOS:
+//! - npm/pnpm/yarn dijalankan LANGSUNG (skrip ber-shebang), dicari di PATH
+//!   yang diperkaya: bin paket Node pilihan, bin+sbin Homebrew, lalu PATH
+//!   daemon - daemon dari launchd/GUI tidak melihat /opt/homebrew/bin.
+//! - Tiap proyek grup proses sendiri. Hentikan = SIGTERM ke grup, lalu
+//!   SIGKILL bila tidak keluar dalam tenggang; begitu npm keluar, sisa
+//!   grupnya (node yatim yang memegang port) disapu.
+//! - Proses yang dimatikan sinyal dilaporkan dengan nama sinyalnya.
+//!
 //! Beda yang disengaja dengan C#:
 //! - Baris "> perintah" dilaporkan SEBELUM keluaran proses mulai dibaca, dan
 //!   "-- proses berakhir --" sesudah seluruh keluaran terkuras (paling lama
@@ -62,6 +71,7 @@ use crate::{port, process_job, shell};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
@@ -72,6 +82,7 @@ use std::time::Duration;
 /// Jumlah baris keluaran terakhir yang disimpan per proyek.
 pub const BATAS_RIWAYAT: usize = 400;
 
+/// Bendera CreateProcess; diabaikan `process_job` di macOS.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Satu baris keluaran proyek: mentah dari prosesnya, atau teks Phoron
@@ -123,6 +134,9 @@ struct Berjalan {
     /// Port yang dikeluhkan "sudah dipakai" di keluarannya; 0 bila tidak ada.
     bentrok: AtomicI32,
     selesai: AtomicBool,
+    /// Proses akarnya sudah di-wait (dan grupnya disapu di macOS). Disetel
+    /// lebih awal daripada `selesai`, yang menunggu pembaca keluaran dulu.
+    keluar: AtomicBool,
 }
 
 #[derive(Default)]
@@ -270,16 +284,21 @@ impl NodeRunner {
         }
         let rencana = Rencana::dari(app, port_sekali);
 
+        #[cfg(windows)]
         let mut cmd = Command::new("cmd.exe");
-        cmd.raw_arg(format!("/c {}", rencana.perintah))
-            .current_dir(folder)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        cmd.raw_arg(format!("/c {}", rencana.perintah));
+        #[cfg(windows)]
         if let Some(jalur) = node.map(|n| n.path.as_str()).filter(|p| !p.is_empty()) {
             let path = std::env::var("PATH").unwrap_or_default();
             cmd.env("PATH", format!("{jalur};{path}"));
         }
+        // macOS: npm/pnpm/yarn adalah skrip ber-shebang, dijalankan LANGSUNG
+        // (tanpa shell) dari PATH yang diperkaya - daemon dari launchd/GUI
+        // tidak melihat /opt/homebrew/bin.
+        #[cfg(unix)]
+        let mut cmd = perintah_unix(&rencana.perintah, node)?;
+        cmd.current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         cmd.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
         if rencana.port > 0 {
             cmd.env("PORT", rencana.port.to_string());
@@ -302,6 +321,10 @@ impl NodeRunner {
                 // seperti Lang.T("Tidak bisa menjalankan: ") + ex.Message.
                 Err(e) => return Err(Pesan::dengan("Tidak bisa menjalankan: ", &[&e.to_string()])),
             };
+            // macOS: dicatat supaya sisa daemon yang mati paksa dibersihkan
+            // daemon berikutnya (process_job::bersihkan_sisa).
+            #[cfg(unix)]
+            let _ = process_job::catat_pidfile(anak.id());
             let entri = Arc::new(Berjalan {
                 id: self.inti.urutan.fetch_add(1, Ordering::SeqCst),
                 pid: anak.id(),
@@ -309,6 +332,7 @@ impl NodeRunner {
                 url: Mutex::new(None),
                 bentrok: AtomicI32::new(0),
                 selesai: AtomicBool::new(false),
+                keluar: AtomicBool::new(false),
             });
             d.jalan.insert(k, entri.clone());
             (anak, entri)
@@ -331,7 +355,23 @@ impl NodeRunner {
         drop(tx);
         let inti = self.inti.clone();
         let port_dipakai = rencana.port;
+        #[cfg(windows)]
         std::thread::spawn(move || inti.awasi(&mut anak, entri, rx, port_dipakai));
+        // macOS: sesudah pemimpinnya di-wait dan grupnya disapu (di awasi),
+        // pgid-nya boleh didaur ulang - lepaskan dari job supaya tidak ikut
+        // ditembak saat job ditutup.
+        #[cfg(unix)]
+        {
+            let job = self.job.clone();
+            let pid = anak.id();
+            std::thread::spawn(move || {
+                inti.awasi(&mut anak, entri, rx, port_dipakai);
+                match &job {
+                    Some(j) => j.lepas(pid),
+                    None => process_job::lepas(pid),
+                }
+            });
+        }
         Ok(())
     }
 
@@ -372,7 +412,12 @@ impl NodeRunner {
         // Dilepas dulu supaya pengawas tidak ikut melapor.
         let Some(b) = self.data().jalan.remove(&kunci(folder)) else { return };
         if !b.selesai.load(Ordering::SeqCst) {
+            #[cfg(windows)]
             shell::kill_tree(b.pid);
+            // macOS: SIGTERM ke grup (npm, sh, node satu grup) supaya server
+            // pengembangan sempat berbenah, lalu SIGKILL bila tidak keluar.
+            #[cfg(unix)]
+            hentikan_grup(&b);
         }
         self.inti.lapor(folder, BarisNode::Pesan(Pesan::baru("-- dihentikan --")));
         self.inti.ubah(folder, false);
@@ -421,7 +466,15 @@ impl Inti {
     }
 
     fn awasi(&self, anak: &mut Child, b: Arc<Berjalan>, pembaca: mpsc::Receiver<()>, port: u16) {
-        let kode = anak.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        let (kode, sinyal) = crate::services::urai_status(anak.wait().ok());
+        // macOS: anggota grup yang tersisa (node yang yatim karena npm
+        // dibunuh dari luar) tetap memegang port - disapu.
+        #[cfg(unix)]
+        {
+            crate::services::sapu_grup(b.pid);
+            process_job::hapus_pidfile(b.pid);
+        }
+        b.keluar.store(true, Ordering::SeqCst);
         // Kuras keluaran dulu, tapi jangan menunggu selamanya pipa yang masih
         // dipegang cucu yang lolos.
         // Pembaca tidak pernah mengirim apa pun; channel putus saat keduanya
@@ -441,7 +494,8 @@ impl Inti {
         let baris = if kode == 0 {
             Pesan::baru("-- proses berakhir (kode 0) --")
         } else {
-            Pesan::dengan("-- proses berakhir dengan galat (kode {0}) --", &[&kode.to_string()])
+            let kode = crate::services::teks_kode(kode, sinyal);
+            Pesan::dengan("-- proses berakhir dengan galat (kode {0}) --", &[&kode])
         };
         self.lapor(&b.folder, BarisNode::Pesan(baris));
         self.ubah(&b.folder, false);
@@ -501,6 +555,52 @@ pub(crate) fn per_baris(mut r: impl Read, mut f: impl FnMut(String)) {
     }
     if !baris.is_empty() {
         f(String::from_utf8_lossy(&baris).into_owned());
+    }
+}
+
+/// Susun perintah macOS: kata pertama (npm/pnpm/yarn) dicari di PATH yang
+/// diperkaya - bin paket Node pilihan di depan, lalu Homebrew, lalu PATH
+/// daemon - dan dijalankan langsung. PATH yang sama diberikan ke anak:
+/// skrip package.json dijalankan npm lewat /bin/sh dan butuh `node` di sana.
+#[cfg(unix)]
+fn perintah_unix(perintah: &str, node: Option<&BinPackage>) -> Result<Command, Pesan> {
+    let mut depan = Vec::new();
+    if let Some(n) = node.map(|n| n.path.as_str()).filter(|p| !p.is_empty()) {
+        // Homebrew: node, npm, npx di `<prefix>/opt/node@xx/bin`.
+        let akar = Path::new(n);
+        let bin = akar.join("bin");
+        depan.push(if bin.is_dir() { bin } else { akar.to_path_buf() });
+    }
+    let path = crate::services::path_diperkaya(&depan);
+    let kata = shell::pecah_argumen(perintah);
+    let Some((nama, sisa)) = kata.split_first() else {
+        return Err(Pesan::dengan("Tidak bisa menjalankan: ", &[perintah]));
+    };
+    let Some(exe) = crate::services::cari_di_path(nama, &path) else {
+        return Err(Pesan::dengan(
+            "{0} tidak ditemukan. Pasang Node.js (mis. brew install node) atau pilih paket Node, lalu coba lagi.",
+            &[nama],
+        ));
+    };
+    let mut cmd = Command::new(exe);
+    cmd.args(sisa).env("PATH", path);
+    Ok(cmd)
+}
+
+/// Hentikan proyek macOS: SIGTERM ke grupnya, tunggu pengawas melihatnya
+/// keluar, lalu SIGKILL ke pohon dan grupnya bila belum.
+#[cfg(unix)]
+fn hentikan_grup(b: &Berjalan) {
+    crate::services::term_grup(b.pid);
+    let mulai = std::time::Instant::now();
+    while mulai.elapsed() < crate::services::TENGGANG_TERM {
+        if b.keluar.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !b.keluar.load(Ordering::SeqCst) {
+        shell::kill_tree(b.pid);
     }
 }
 
@@ -777,8 +877,21 @@ mod uji {
 
     // --- Uji nyata: butuh node dan npm di PATH; dilewati diam-diam bila tidak ada.
 
+    #[cfg(windows)]
     fn ada_npm() -> bool {
         shell::run("cmd.exe", "/c npm --version", Some(&std::env::temp_dir()), 30_000, None, None)
+            .map(|r| r.ok())
+            .unwrap_or(false)
+    }
+
+    /// macOS: npm dicari di PATH yang diperkaya Homebrew, seperti `start`.
+    #[cfg(unix)]
+    fn ada_npm() -> bool {
+        let path = crate::services::path_diperkaya(&[]);
+        let Some(npm) = crate::services::cari_di_path("npm", &path) else { return false };
+        let mut env = HashMap::new();
+        env.insert("PATH".to_string(), path);
+        shell::run(&npm.to_string_lossy(), "--version", Some(&std::env::temp_dir()), 30_000, Some(&env), None)
             .map(|r| r.ok())
             .unwrap_or(false)
     }

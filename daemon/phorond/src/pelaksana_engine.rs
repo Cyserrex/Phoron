@@ -38,11 +38,14 @@ impl PelaksanaEngine {
         terjemah(&self.engine.settings().bahasa, kunci)
     }
 
+    // Menu baki hanya ada di daemon Windows (menu bar macOS milik UI).
+    #[cfg_attr(unix, allow(dead_code))]
     fn t1(&self, kunci: &str, a: &str) -> String {
         self.t(kunci).replace("{0}", a)
     }
 
     /// Alamat situs PHP, padanan Engine.SiteUrl C#.
+    #[cfg_attr(unix, allow(dead_code))]
     fn url_situs(&self, site_path: &str, host: &str) -> Option<String> {
         let active = self.engine.active()?;
         let port = if active.http_port == 80 { String::new() } else { format!(":{}", active.http_port) };
@@ -50,32 +53,128 @@ impl PelaksanaEngine {
             return Some(format!("http://{host}{port}/"));
         }
         let utama = situs::document_root(Some(&active));
-        let jalur = site_path.trim_end_matches('\\');
-        let akar = utama.trim_end_matches('\\');
-        if jalur.is_empty() || akar.is_empty() {
-            return None;
-        }
-        // Dibandingkan pada BATAS folder: "proyek-lain" bukan di dalam "proyek".
-        let rel = if jalur.eq_ignore_ascii_case(akar) {
-            ""
-        } else if jalur.len() > akar.len()
-            && jalur.is_char_boundary(akar.len())
-            && jalur[..akar.len()].eq_ignore_ascii_case(akar)
-            && jalur[akar.len()..].starts_with('\\')
-        {
-            jalur[akar.len()..].trim_matches('\\')
-        } else {
-            return None;
-        };
-        let rel = rel.replace('\\', "/");
+        let rel = relatif(site_path, &utama)?;
         Some(format!("http://localhost{port}/{}", if rel.is_empty() { String::new() } else { rel + "/" }))
     }
 
+    #[cfg_attr(unix, allow(dead_code))]
     fn root_url(&self) -> String {
         match self.engine.active() {
             Some(a) if a.http_port != 80 => format!("http://localhost:{}/", a.http_port),
             _ => "http://localhost/".into(),
         }
+    }
+}
+
+/// Jalur situs relatif terhadap akar proyek utama, dipisah '/' (kosong =
+/// akar itu sendiri); `None` bila situsnya di luar akar. Windows: tidak peka
+/// huruf, pemisah '\', dibandingkan pada BATAS folder ("proyek-lain" bukan
+/// di dalam "proyek").
+#[cfg(windows)]
+fn relatif(site_path: &str, utama: &str) -> Option<String> {
+    let jalur = site_path.trim_end_matches('\\');
+    let akar = utama.trim_end_matches('\\');
+    if jalur.is_empty() || akar.is_empty() {
+        return None;
+    }
+    let rel = if jalur.eq_ignore_ascii_case(akar) {
+        ""
+    } else if jalur.len() > akar.len()
+        && jalur.is_char_boundary(akar.len())
+        && jalur[..akar.len()].eq_ignore_ascii_case(akar)
+        && jalur[akar.len()..].starts_with('\\')
+    {
+        jalur[akar.len()..].trim_matches('\\')
+    } else {
+        return None;
+    };
+    Some(rel.replace('\\', "/"))
+}
+
+/// Padanan unix: `Path::strip_prefix` membandingkan per komponen (batas
+/// folder) dan mengabaikan '/' di ujung. Peka huruf: jalur situs dan akar
+/// sama-sama berasal dari pindaian Engine, ejaannya sama.
+#[cfg(unix)]
+#[cfg_attr(not(test), allow(dead_code))]
+fn relatif(site_path: &str, utama: &str) -> Option<String> {
+    use std::path::{Component, Path};
+    if site_path.trim_end_matches('/').is_empty() || utama.trim_end_matches('/').is_empty() {
+        return None;
+    }
+    let rel = Path::new(site_path).strip_prefix(Path::new(utama)).ok()?;
+    let mut bagian = Vec::new();
+    for k in rel.components() {
+        match k {
+            Component::Normal(s) => bagian.push(s.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            // ".." di tengah jalur: bukan alamat di bawah localhost.
+            _ => return None,
+        }
+    }
+    Some(bagian.join("/"))
+}
+
+/// Teks galat pembantu hosts macOS.
+#[cfg(unix)]
+pub const PESAN_HOSTS_DIBATALKAN: &str = "Sandi administrator tidak diberikan; berkas hosts tidak diubah.";
+#[cfg(unix)]
+pub const PESAN_HOSTS_GAGAL: &str = "Pembantu hosts gagal (kode {0}).";
+#[cfg(unix)]
+pub const PESAN_HOSTS_TIDAK_JALAN: &str = "Pembantu hosts tidak bisa dijalankan: {0}";
+
+/// macOS tidak punya `mulai_ulang_admin` (lihat unix.rs), jadi jawaban
+/// `perlu_admin` dari Engine tidak boleh sampai ke UI sebagai tawaran
+/// "jalankan ulang sebagai administrator":
+/// - `daftarkan_hosts` menjalankan pembantu `phorond --sinkron-hosts` sebagai
+///   root lewat dialog sandi macOS (`hosts::sinkron_lewat_admin`);
+/// - `perlu_admin` lainnya menjadi `gagal` dengan pesan Engine apa adanya;
+/// - `keadaan.admin` selalu false: daemon macOS tidak pernah berjalan
+///   sebagai pembantu admin.
+#[cfg(unix)]
+fn tangani_unix(e: &Engine, perintah: Perintah) -> IsiJawaban {
+    use phoron_inti::protokol::Galat;
+    let daftarkan = matches!(perintah, Perintah::DaftarkanHosts);
+    let keadaan = matches!(perintah, Perintah::Keadaan);
+    match engine::tangani(e, perintah) {
+        IsiJawaban::Galat { galat: Galat::PerluAdmin { .. } } if daftarkan => daftarkan_lewat_admin(),
+        IsiJawaban::Galat { galat: Galat::PerluAdmin { pesan } } => IsiJawaban::Galat { galat: Galat::Gagal { pesan } },
+        IsiJawaban::Ok { mut hasil, peringatan } if keadaan => {
+            if let Some(o) = hasil.as_object_mut() {
+                o.insert("admin".into(), serde_json::Value::Bool(false));
+            }
+            IsiJawaban::Ok { hasil, peringatan }
+        }
+        lain => lain,
+    }
+}
+
+/// `daftarkan_hosts` lewat pembantu root. Hasilnya sama dengan jalur
+/// Windows: daftar nama situs yang ditulis.
+#[cfg(unix)]
+fn daftarkan_lewat_admin() -> IsiJawaban {
+    use phoron_inti::hosts;
+    use phoron_inti::protokol::{Galat, Pesan};
+    let gagal = |pesan: Pesan| IsiJawaban::Galat { galat: Galat::Gagal { pesan } };
+    let exe = match std::env::current_exe() {
+        Ok(x) => x,
+        Err(e) => return gagal(Pesan::dengan(PESAN_HOSTS_TIDAK_JALAN, &[&e.to_string()])),
+    };
+    // Folder yang disentuh pembantu root (paths::sub membuat folder yang belum
+    // ada) dibuat lebih dulu oleh daemon sebagai pengguna, supaya tidak ada
+    // folder milik root di akar Phoron. Cadangan hosts sendiri sudah
+    // dikembalikan ke pemilik akar oleh pembantunya.
+    for f in [phoron_inti::paths::data(), phoron_inti::paths::etc(), phoron_inti::paths::tmp(), phoron_inti::paths::logs(), phoron_inti::paths::profiles()] {
+        let _ = std::fs::create_dir_all(&f);
+    }
+    let _ = std::fs::create_dir_all(phoron_inti::paths::data().join("hosts-backup"));
+    match hosts::sinkron_lewat_admin(&exe, &phoron_inti::paths::root()) {
+        Ok(hosts::KELUAR_BERHASIL) => IsiJawaban::Ok {
+            hasil: serde_json::to_value(hosts::semua_nama_situs()).unwrap_or_default(),
+            peringatan: Vec::new(),
+        },
+        Ok(hosts::KELUAR_DIBATALKAN) => gagal(Pesan::baru(PESAN_HOSTS_DIBATALKAN)),
+        Ok(kode) => gagal(Pesan::dengan(PESAN_HOSTS_GAGAL, &[&kode.to_string()])),
+        Err(e) => gagal(Pesan::dengan(PESAN_HOSTS_TIDAK_JALAN, &[&e.to_string()])),
     }
 }
 
@@ -91,7 +190,10 @@ impl Pelaksana for PelaksanaEngine {
                 .unwrap_or_default(),
                 peringatan: Vec::new(),
             },
+            #[cfg(windows)]
             lain => engine::tangani(&self.engine, lain),
+            #[cfg(unix)]
+            lain => tangani_unix(&self.engine, lain),
         }
     }
 
@@ -290,6 +392,21 @@ mod uji {
         Sandbox { d, _kunci: kunci }
     }
 
+    /// Padanan unix bagian jalur `url_situs`: batas folder, '/' di ujung,
+    /// akar sendiri, dan jalur di luar akar.
+    #[cfg(unix)]
+    #[test]
+    fn relatif_unix() {
+        assert_eq!(relatif("/u/proyek", "/u/proyek").as_deref(), Some(""));
+        assert_eq!(relatif("/u/proyek/", "/u/proyek").as_deref(), Some(""));
+        assert_eq!(relatif("/u/proyek/toko/", "/u/proyek/").as_deref(), Some("toko"));
+        assert_eq!(relatif("/u/proyek/toko/api", "/u/proyek").as_deref(), Some("toko/api"));
+        assert_eq!(relatif("/u/proyek-lain/gudang", "/u/proyek"), None, "awalan teks bukan batas folder");
+        assert_eq!(relatif("/u/lain", "/u/proyek"), None);
+        assert_eq!(relatif("", "/u/proyek"), None);
+        assert_eq!(relatif("/u/proyek/x", ""), None);
+    }
+
     fn jalur(p: &std::path::Path) -> String {
         p.to_string_lossy().into_owned()
     }
@@ -371,15 +488,27 @@ mod uji {
         assert_eq!(url("gudang"), None, "situs di folder proyek kedua tidak terjangkau tanpa vhost");
         // Akar utama sendiri, ejaan lain, dan garis miring di ujung.
         assert_eq!(pe.url_situs(&jalur(&utama), "").as_deref(), Some("http://localhost/"));
-        assert_eq!(
-            pe.url_situs(&(jalur(&utama).to_uppercase() + "\\toko\\"), "").as_deref(),
-            Some("http://localhost/toko/")
-        );
-        assert_eq!(
-            pe.url_situs(&(jalur(&utama) + "\\toko\\api"), "").as_deref(),
-            Some("http://localhost/toko/api/"),
-            "folder bersarang memakai garis miring maju"
-        );
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                pe.url_situs(&(jalur(&utama).to_uppercase() + "\\toko\\"), "").as_deref(),
+                Some("http://localhost/toko/")
+            );
+            assert_eq!(
+                pe.url_situs(&(jalur(&utama) + "\\toko\\api"), "").as_deref(),
+                Some("http://localhost/toko/api/"),
+                "folder bersarang memakai garis miring maju"
+            );
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(pe.url_situs(&(jalur(&utama) + "/toko/"), "").as_deref(), Some("http://localhost/toko/"));
+            assert_eq!(
+                pe.url_situs(&(jalur(&utama) + "/toko/api"), "").as_deref(),
+                Some("http://localhost/toko/api/"),
+                "folder bersarang"
+            );
+        }
         assert_eq!(pe.url_situs("", "x.test"), None);
         // Yang tidak terjangkau tidak ditawarkan di menu baki.
         assert_eq!(

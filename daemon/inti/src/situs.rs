@@ -123,7 +123,10 @@ pub fn scan(profile: Option<&Profile>, nama_di_hosts: &HashSet<String>, warnings
         dirs.sort_by_key(|d| d.to_uppercase());
 
         for dir in dirs {
+            #[cfg(windows)]
             let name = dir.rsplit('\\').next().unwrap_or(&dir).to_string();
+            #[cfg(unix)]
+            let name = dir.rsplit('/').next().unwrap_or(&dir).to_string();
             if name.starts_with('.') || name.starts_with('_') {
                 continue;
             }
@@ -176,10 +179,10 @@ mod uji {
     fn situs_bentrok_diberi_angka_dan_public_hanya_bila_ada_index() {
         let (_g, d) = paths::sandbox_uji("situs");
         let www = d.join("proyek");
-        for f in [r"Kafé", r"kafe", r"_draf", r".git", r"laravel\public", r"aset\public"] {
-            fs::create_dir_all(www.join(f)).unwrap();
+        for f in ["Kafé", "kafe", "_draf", ".git", "laravel/public", "aset/public"] {
+            fs::create_dir_all(paths::gabung(&www, f)).unwrap();
         }
-        fs::write(www.join(r"laravel\public\index.php"), "").unwrap();
+        fs::write(www.join("laravel").join("public").join("index.php"), "").unwrap();
         let p = Profile { project_roots: vec![www.to_string_lossy().into(), r"Z:\tidak-ada".into()], ..Profile::default() };
         let mut hosts = HashSet::new();
         hosts.insert("laravel.test".to_string());
@@ -187,7 +190,7 @@ mod uji {
         let s = scan(Some(&p), &hosts, &mut w);
         let nama: Vec<&str> = s.iter().map(|x| x.host_name.as_str()).collect();
         assert_eq!(nama, vec!["aset.test", "kafe.test", "kafe-2.test", "laravel.test"]);
-        assert!(s[3].in_hosts && s[3].doc_root.ends_with(r"laravel\public"));
+        assert!(s[3].in_hosts && Path::new(&s[3].doc_root).ends_with(Path::new("laravel").join("public")));
         assert!(s[0].doc_root.ends_with("aset"));
         assert_eq!(w.len(), 2); // bentrok + folder tidak ada
         let _ = fs::remove_dir_all(&d);

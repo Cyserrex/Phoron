@@ -1,0 +1,249 @@
+name: macOS
+
+# Phoron untuk macOS (lihat daemon/MAC.md). Terpisah dari build.yml supaya
+# jalur Windows tidak berubah sama sekali: alur kerja ini hanya menguji,
+# merakit Phoron.app universal (arm64 + x86_64), menjalankan uji asap terhadap
+# httpd/php Homebrew sungguhan, lalu menitipkan .dmg ke rilis yang diterbitkan
+# build.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "daemon/**"
+      - ".github/workflows/macos.yml"
+      - "assets/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write       # gh release upload di job Titipkan ke rilis
+
+env:
+  CARGO_TERM_COLOR: always
+  # Sama dengan LSMinimumSystemVersion di daemon/mac/Info.plist: biner yang
+  # ditaut untuk macOS lebih baru akan ditolak macOS 11 walau Info.plist-nya
+  # mengizinkan.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+jobs:
+  uji:
+    name: Uji (macOS)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v7
+
+      # rustup sudah terpasang di image runner macOS; yang perlu hanya target
+      # kedua arsitektur (job bangun memakai keduanya, uji di sini arm64).
+      - name: Pasang target Rust
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustc --version
+          cargo --version
+
+      - name: Ambil cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            daemon/target
+          key: cargo-mac-uji-${{ hashFiles('daemon/Cargo.lock') }}
+          restore-keys: cargo-mac-uji-
+
+      # Uji khusus Windows sudah di-#[cfg(windows)]; uji nyata_* melewati
+      # dirinya sendiri bila paketnya tidak ada ("dilewati: ..." di log).
+      - name: Jalankan tes daemon Rust
+        working-directory: daemon
+        # Uji unit rahasia memakai backend memori sendiri; env ini menjaga uji
+        # integrasi (phorond sungguhan) juga tidak menyentuh Keychain runner.
+        env:
+          PHORON_RAHASIA: memori
+        run: cargo test --workspace
+
+  bangun:
+    name: Bangun Phoron.app + dmg
+    runs-on: macos-14
+    # Tidak menunggu job uji: keduanya berjalan bersamaan supaya dmg lebih
+    # cepat jadi. Gerbang rilis tetap job asap (dan uji lewat needs di rilis).
+    outputs:
+      versi: ${{ steps.versi.outputs.versi }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pasang target Rust
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Ambil cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            daemon/target
+            daemon/mac-ui/target
+          key: cargo-mac-bangun-${{ hashFiles('daemon/Cargo.lock', 'daemon/mac-ui/Cargo.lock') }}
+          restore-keys: cargo-mac-bangun-
+
+      # Satu sumber nomor versi untuk macOS: VERSI di crate inti (build.yml
+      # sudah memastikan angka itu seragam dengan berkas versi lainnya).
+      - name: Baca nomor versi
+        id: versi
+        run: |
+          versi="$(sed -n 's/^pub const VERSI: &str = "\([0-9][0-9.]*\)";.*/\1/p' daemon/inti/src/lib.rs)"
+          if [ -z "$versi" ]; then
+            echo "::error::VERSI tidak terbaca di daemon/inti/src/lib.rs"
+            exit 1
+          fi
+          echo "Versi: $versi"
+          echo "versi=$versi" >> "$GITHUB_OUTPUT"
+
+      - name: Bangun phorond (arm64 + x86_64)
+        working-directory: daemon
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --target "$t" -p phorond
+          done
+
+      # daemon/mac-ui adalah workspace sendiri (seperti prototipe-ui), jadi
+      # target-nya di daemon/mac-ui/target, bukan daemon/target.
+      - name: Bangun Phoron UI (arm64 + x86_64)
+        working-directory: daemon/mac-ui
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --target "$t" -p phoron_mac --bin Phoron
+          done
+
+      - name: Rakit biner universal
+        run: |
+          mkdir -p daemon/target/universal daemon/mac-ui/target/universal
+          lipo -create -output daemon/target/universal/phorond \
+            daemon/target/aarch64-apple-darwin/release/phorond \
+            daemon/target/x86_64-apple-darwin/release/phorond
+          lipo -create -output daemon/mac-ui/target/universal/Phoron \
+            daemon/mac-ui/target/aarch64-apple-darwin/release/Phoron \
+            daemon/mac-ui/target/x86_64-apple-darwin/release/Phoron
+          lipo -info daemon/target/universal/phorond
+          lipo -info daemon/mac-ui/target/universal/Phoron
+
+      - name: Rakit Phoron.app dan dmg
+        run: bash daemon/mac/bundel.sh "${{ steps.versi.outputs.versi }}"
+
+      - name: Unggah dmg
+        uses: actions/upload-artifact@v7
+        with:
+          name: Phoron-mac
+          path: dist-mac/Phoron-${{ steps.versi.outputs.versi }}-mac.dmg
+          if-no-files-found: error
+
+      # Untuk job asap saja: daemon universal yang SAMA dengan isi dmg.
+      - name: Unggah phorond untuk uji asap
+        uses: actions/upload-artifact@v7
+        with:
+          name: phorond-mac-asap
+          path: daemon/target/universal/phorond
+          if-no-files-found: error
+          retention-days: 1
+
+  asap:
+    name: Uji asap (httpd + php Homebrew)
+    runs-on: macos-14
+    needs: bangun
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ambil phorond hasil bangun
+        uses: actions/download-artifact@v8
+        with:
+          name: phorond-mac-asap
+          path: asap-bin
+
+      # nginx tidak dipasang: uji asap ini memakai jalur Apache, yang juga
+      # dipakai profil bawaan.
+      - name: Pasang httpd dan php
+        run: |
+          brew install httpd php
+          brew --prefix
+          ls "$(brew --prefix)/opt/httpd/bin/httpd" "$(brew --prefix)/opt/php/bin/php-cgi"
+
+      # Fakta untuk port bawaan profil (80/443): apakah pengguna biasa boleh
+      # bind port < 1024 di 127.0.0.1, atau hanya di 0.0.0.0? Hanya mencatat.
+      - name: Periksa bind port 80 tanpa root
+        run: |
+          python3 - <<'EOF'
+          import os, socket
+          print("euid", os.geteuid())
+          for alamat in ("127.0.0.1", "0.0.0.0"):
+              s = socket.socket()
+              try:
+                  s.bind((alamat, 80)); s.listen(1)
+                  print(f"BIND {alamat}:80 OK")
+              except OSError as e:
+                  print(f"BIND {alamat}:80 GAGAL: {e}")
+              finally:
+                  s.close()
+          EOF
+
+      # Artifact tidak menyimpan bit eksekusi.
+      - name: Jalankan uji asap
+        run: |
+          chmod +x asap-bin/phorond
+          bash daemon/mac/uji_asap.sh asap-bin/phorond
+
+  rilis:
+    name: Titipkan dmg ke rilis
+    runs-on: ubuntu-latest
+    # Gerbang: dmg hanya sampai ke rilis bila uji asap lulus.
+    needs: [uji, bangun, asap]
+    if: github.ref == 'refs/heads/main'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSI: ${{ needs.bangun.outputs.versi }}
+    steps:
+      - name: Ambil dmg
+        uses: actions/download-artifact@v8
+        with:
+          name: Phoron-mac
+          path: dist-mac
+
+      # Rilis v<versi> diterbitkan build.yml (Windows) dan bisa selesai
+      # belakangan, jadi ditunggu sampai 20 menit. Tanpa rilis (build Windows
+      # gagal, atau push yang tidak menaikkan versi tapi rilisnya belum ada)
+      # langkah ini lewat dengan pesan, tidak gagal: dmg tetap ada di
+      # artifact Phoron-mac.
+      #
+      # dmg yang sudah ada di rilis tidak ditimpa oleh push biasa, sejalan
+      # dengan build.yml yang tidak menimpa rilis yang sudah diunduh orang.
+      # Menjalankan alur kerja ini manual (workflow_dispatch) menimpanya
+      # (--clobber), mis. sesudah perbaikan bundel tanpa naik versi.
+      - name: Unggah dmg ke rilis v${{ needs.bangun.outputs.versi }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSI"
+          dmg="dist-mac/Phoron-$VERSI-mac.dmg"
+          test -f "$dmg"
+          ada=0
+          for i in $(seq 1 40); do
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              ada=1
+              break
+            fi
+            echo "Rilis $tag belum ada, menunggu 30 detik ($i/40)..."
+            sleep 30
+          done
+          if [ "$ada" != 1 ]; then
+            echo "Rilis $tag tidak ada sesudah 20 menit - dmg tidak dititipkan (tetap ada di artifact Phoron-mac)."
+            exit 0
+          fi
+          nama="$(basename "$dmg")"
+          sudah="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fx "$nama" || true)"
+          if [ -n "$sudah" ] && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "$nama sudah ada di rilis $tag - tidak ditimpa (jalankan manual untuk menimpa)."
+            exit 0
+          fi
+          gh release upload "$tag" "$dmg" --clobber --repo "$GITHUB_REPOSITORY"
+          echo "$nama diunggah ke rilis $tag."

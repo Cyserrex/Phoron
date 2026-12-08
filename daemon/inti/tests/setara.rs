@@ -10,6 +10,9 @@
 //! Satu fungsi uji, bukan banyak: akar Phoron adalah keadaan global proses,
 //! dan uji Rust berjalan paralel.
 
+// Berkas emas ditulis Core C# di Windows (CRLF, jalur Windows); khusus Windows.
+#![cfg(windows)]
+
 mod bantu;
 
 use phoron_inti::ini::Ini;

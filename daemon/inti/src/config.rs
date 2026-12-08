@@ -128,8 +128,24 @@
 //! - "Catat log rinci" dan "beranda di akar" dihormati sama seperti Apache;
 //!   beranda di akar hanya untuk server bawaan.
 //!
+//! macOS (Homebrew; lihat daemon/MAC.md)
+//! - Paket = `<prefix>/Cellar/<formula>/<versi>`; config vendor TIDAK ada di
+//!   situ melainkan di `<prefix>/etc` (httpd/original/httpd.conf,
+//!   nginx/{mime.types,fastcgi_params}, php/<X.Y>/php.ini).
+//! - ServerRoot = folder Cellar httpd, sehingga `LoadModule ...
+//!   lib/httpd/modules/mod_x.so` bawaan vendor dan baris Phoron tetap benar.
+//!   User/Group vendor dikomentari; AcceptFilter (khas Windows) tidak ditulis.
+//! - PHP SELALU lewat FastCGI (php-cgi), tidak lewat libphp.so.
+//! - Ekstensi bawaan (statis, `php -n -m`) tidak ditulis dan tidak
+//!   diperingatkan; ekstensi dinamis ditulis dengan jalur .so mutlak.
+//! - my.ini (namanya tetap, `tulis` membedakan config basis data dari
+//!   namanya): socket, socket X Plugin, dan pid-file di akar Phoron, jalur
+//!   socket < 104 bita (`soket_mysql`).
+//! - nginx.conf tanpa "daemon off;" - layanan memberikannya lewat `-g`.
+//!
 //! Penulisan
-//! - Hanya bila isinya berubah (`tulis::write_if_changed`), akhir baris CRLF.
+//! - Hanya bila isinya berubah (`tulis::write_if_changed`), akhir baris CRLF
+//!   (LF di macOS).
 //!
 //! Uji: `config/uji.rs` (berkas palsu, selalu jalan) dan `config/uji_nyata.rs`
 //! (php.exe -l/-m, httpd.exe -t/-S, nginx.exe -t atas config buatan Phoron;
@@ -148,8 +164,40 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
 pub const GENERATED_HEADER: &str = "# Berkas ini DIBUAT OTOMATIS oleh Phoron. Suntingan tangan akan hilang\n\
 # saat profil di-switch. Ubah lewat profil atau folder etc\\apache2\\alias.";
+#[cfg(unix)]
+pub const GENERATED_HEADER: &str = "# Berkas ini DIBUAT OTOMATIS oleh Phoron. Suntingan tangan akan hilang\n\
+# saat profil di-switch. Ubah lewat profil atau folder etc/apache2/alias.";
+
+/// Folder modul Apache, relatif ke ServerRoot (= folder paket Apache).
+/// Homebrew: `Cellar/httpd/<versi>/lib/httpd/modules`, dan httpd.conf
+/// bawaannya memakai bentuk relatif yang sama (`LoadModule x lib/httpd/...`).
+#[cfg(windows)]
+const MODUL_APACHE: &str = "modules";
+#[cfg(unix)]
+const MODUL_APACHE: &str = "lib/httpd/modules";
+
+/// Nama php-cgi untuk pesan.
+#[cfg(windows)]
+const NAMA_PHP_CGI: &str = "php-cgi.exe";
+#[cfg(unix)]
+const NAMA_PHP_CGI: &str = "php-cgi";
+
+/// Jalur php-cgi milik paket PHP (ada atau tidak).
+#[cfg(windows)]
+fn php_cgi(php: &BinPackage) -> String {
+    gabung(&php.path, "php-cgi.exe")
+}
+
+/// macOS: `bin/php-cgi` (Homebrew, MAMP), atau `php-cgi` di akar folder bila
+/// php-nya juga di sana. Yang tidak ada dilaporkan sebagai `bin/php-cgi`.
+#[cfg(unix)]
+fn php_cgi(php: &BinPackage) -> String {
+    let calon = [gabung(&php.path, "bin/php-cgi"), gabung(&php.path, "php-cgi")];
+    calon.iter().find(|c| Path::new(c).is_file()).unwrap_or(&calon[0]).clone()
+}
 
 /// Port php-cgi milik PHP profil; kolam per situs mulai dari port berikutnya.
 pub const FASTCGI_PORT: i32 = 9123;
@@ -554,6 +602,15 @@ fn write_apache(
             sb.baris(&format!("# {line}   # dinonaktifkan Phoron - log ditulis ke folder logs Phoron"));
             continue;
         }
+        // macOS: httpd.conf Homebrew menyetel "User _www"/"Group _www". Phoron
+        // menjalankan httpd sebagai pengguna biasa (direktif itu diabaikan),
+        // tapi httpd yang dijalankan root akan pindah ke _www dan kehilangan
+        // akses ke folder proyek dan logs Phoron di folder rumah.
+        #[cfg(unix)]
+        if awal(t, "User ") || awal(t, "Group ") {
+            sb.baris(&format!("# {line}   # dinonaktifkan Phoron - httpd berjalan sebagai pengguna ini"));
+            continue;
+        }
         sb.baris(line);
     }
     if !listen {
@@ -566,9 +623,9 @@ fn write_apache(
     sb.baris("# muncul belakangan menimpa yang di atasnya, jadi bawaan vendor tidak");
     sb.baris("# perlu diobrak-abrik sama sekali.");
     for m in apache_modules(php, !r.kolam.is_empty()) {
-        let so = gabung(&gabung(&apache.path, "modules"), &format!("mod_{m}.so"));
+        let so = gabung(&gabung(&apache.path, MODUL_APACHE), &format!("mod_{m}.so"));
         if Path::new(&so).is_file() {
-            sb.baris(&format!("LoadModule {m}_module modules/mod_{m}.so"));
+            sb.baris(&format!("LoadModule {m}_module {MODUL_APACHE}/mod_{m}.so"));
         }
     }
 
@@ -582,9 +639,13 @@ fn write_apache(
     // (26-09 s/d 10-11-2026): "too many AcceptEx faults" (child Apache
     // restart, request putus) dan "ran out of threads". Rekomendasi dokumentasi
     // Apache untuk Windows, dan httpd.conf bawaan Laragon juga memasangnya;
-    // httpd.conf vendor Apache Lounge tidak.
-    sb.baris("AcceptFilter http none");
-    sb.baris("AcceptFilter https none");
+    // httpd.conf vendor Apache Lounge tidak. Khas mpm_winnt: tidak ditulis di
+    // macOS.
+    #[cfg(windows)]
+    {
+        sb.baris("AcceptFilter http none");
+        sb.baris("AcceptFilter https none");
+    }
     sb.baris(&format!("ErrorLog \"{}\"", fwd_p(&logs.join("apache-error.log"))));
     if opsi.log_akses {
         sb.baris(&format!("CustomLog \"{}\" common", fwd_p(&logs.join("apache-access.log"))));
@@ -629,11 +690,39 @@ fn write_apache(
 }
 
 /// Salinan pristine (conf\original) lebih disukai.
+#[cfg(windows)]
 fn pristine_conf(apache: &BinPackage) -> io::Result<Option<Vec<String>>> {
     for rel in [r"conf\original\httpd.conf", r"conf\httpd.conf"] {
         let p = gabung(&apache.path, rel);
         if Path::new(&p).is_file() {
             return baca_baris(Path::new(&p)).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+/// macOS: config Homebrew TIDAK ada di folder paket, melainkan di
+/// `<prefix>/etc/httpd` (sysconfdir formula httpd). `make install` httpd
+/// menaruh salinan pristine di `original/` - itu yang lebih disukai, karena
+/// `httpd.conf` di sebelahnya bisa sudah disunting pengguna atau `brew
+/// services`. Cadangan berikutnya: salinan etc di dalam bottle
+/// (`<cellar>/.bottle/etc/httpd`), lalu tata letak `conf/` di folder paket
+/// (arsip yang diekstrak ke folder bin Phoron).
+#[cfg(unix)]
+fn pristine_conf(apache: &BinPackage) -> io::Result<Option<Vec<String>>> {
+    let mut calon: Vec<PathBuf> = Vec::new();
+    if let Some(prefiks) = crate::bin::prefiks_homebrew(&apache.path) {
+        calon.push(prefiks.join("etc/httpd/original/httpd.conf"));
+        calon.push(prefiks.join("etc/httpd/httpd.conf"));
+    }
+    let paket = Path::new(&apache.path);
+    calon.push(paket.join(".bottle/etc/httpd/original/httpd.conf"));
+    calon.push(paket.join(".bottle/etc/httpd/httpd.conf"));
+    calon.push(paket.join("conf/original/httpd.conf"));
+    calon.push(paket.join("conf/httpd.conf"));
+    for p in calon {
+        if p.is_file() {
+            return baca_baris(&p).map(Some);
         }
     }
     Ok(None)
@@ -678,10 +767,10 @@ fn siapkan_kolam(
         if k.situs.is_empty() {
             continue;
         }
-        if !Path::new(&gabung(&k.php.path, "php-cgi.exe")).is_file() {
+        if !Path::new(&php_cgi(&k.php)).is_file() {
             let folder: Vec<&str> = k.situs.iter().map(|s| s.folder.as_str()).collect();
             r.peringatan.push(Pesan::dengan(
-                "php-cgi.exe tidak ada di {0}, jadi {1} memakai PHP profil.",
+                &format!("{NAMA_PHP_CGI} tidak ada di {{0}}, jadi {{1}} memakai PHP profil."),
                 &[&k.php.id, &folder.join(", ")],
             ));
             continue;
@@ -777,16 +866,25 @@ fn write_mod_php(apache: &BinPackage, php: Option<&BinPackage>, r: &mut Hasil) -
             sb.baris(setel_nama_berkas_fcgi());
             setel_sudah_ada = true;
         } else {
+            #[cfg(windows)]
             r.peringatan.push(Pesan::dengan(
                 "Apache {0} belum mengenal ProxyFCGISetEnvIf (ada sejak 2.4.26), jadi PHP \
                  non-thread-safe tidak bisa dilayani lewat FastCGI di Windows. \
                  Pilih build PHP thread-safe, atau Apache yang lebih baru.",
                 &[&apache.version],
             ));
-        }
-        if !Path::new(&gabung(&php.path, "php-cgi.exe")).is_file() {
+            // macOS: semua PHP lewat FastCGI, jadi satu-satunya jalan keluar
+            // adalah Apache yang lebih baru.
+            #[cfg(unix)]
             r.peringatan.push(Pesan::dengan(
-                "php-cgi.exe tidak ada di {0}; PHP tidak akan jalan lewat Apache.",
+                "Apache {0} belum mengenal ProxyFCGISetEnvIf (ada sejak 2.4.26), jadi PHP \
+                 tidak bisa dilayani lewat FastCGI. Pilih Apache yang lebih baru.",
+                &[&apache.version],
+            ));
+        }
+        if !Path::new(&php_cgi(php)).is_file() {
+            r.peringatan.push(Pesan::dengan(
+                &format!("{NAMA_PHP_CGI} tidak ada di {{0}}; PHP tidak akan jalan lewat Apache."),
                 &[&php.id],
             ));
         }
@@ -796,7 +894,29 @@ fn write_mod_php(apache: &BinPackage, php: Option<&BinPackage>, r: &mut Hasil) -
     Ok(())
 }
 
+/// Penjelasan di mod_php.conf untuk orang yang membukanya (macOS).
+#[cfg(unix)]
+const KETERANGAN_FASTCGI: &[&str] = &[
+    "# Di macOS Phoron melayani SEMUA PHP lewat FastCGI (php-cgi), tidak lewat",
+    "# libphp.so: modul itu menuntut httpd ber-MPM prefork, arsitektur yang",
+    "# sama persis, dan ikut membaca conf.d Homebrew.",
+    "#",
+    "# Garis miring di akhir alamat dibiarkan sama dengan versi Windows. Di",
+    "# macOS jalur berkas diawali \"/\", jadi alamat yang terbentuk tetap sah.",
+    "#",
+    "# SCRIPT_FILENAME yang disetel sendiri. Tanpa itu Apache mengirim SELURUH",
+    "# alamat proxy sebagai nama berkas yang harus dijalankan PHP -",
+    "# \"proxy:fcgi://127.0.0.1:9123//Users/...\" - dan php-cgi menjawab",
+    "# \"No input file specified\" untuk setiap permintaan.",
+    "#",
+    "# Awalan proxy-nya DIKUPAS dari jalur yang sudah dipetakan Apache, bukan",
+    "# dirakit ulang dari DOCUMENT_ROOT + REQUEST_URI. Rakitan itu salah untuk",
+    "# setiap Alias - termasuk /phoron, yang dilayani dari etc/dashboard dan",
+    "# bukan dari folder proyek.",
+];
+
 /// Penjelasan di mod_php.conf untuk orang yang membukanya.
+#[cfg(windows)]
 const KETERANGAN_FASTCGI: &[&str] = &[
     "# Build PHP ini NTS (tanpa modul Apache) - dilayani lewat FastCGI.",
     "#",
@@ -1022,7 +1142,16 @@ pub fn write_php_ini(
     };
 
     let mut lines: Vec<String> = base.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect();
+    #[cfg(windows)]
     let ext_dir = fwd(&gabung(&php.path, "ext"));
+    // macOS: folder ekstensi milik paket itu sendiri (lib/php/<API> di Cellar).
+    // Ekstensi dinamis tetap ditulis dengan jalur mutlak, jadi yang ada di
+    // folder pecl Homebrew pun termuat apa pun nilai ini.
+    #[cfg(unix)]
+    let ext_dir = folder_ekstensi(php)
+        .first()
+        .map(|p| jalur(p))
+        .unwrap_or_else(|| gabung(&php.path, "lib/php"));
     let tmp = format!("\"{}\"", fwd_p(&paths::tmp()));
 
     let mut set: Vec<(String, String)> = vec![
@@ -1114,13 +1243,26 @@ pub fn write_php_ini(
         let lewat: Vec<String> = daftar.iter().filter(|x| !berisi(&ada_dll, x)).cloned().collect();
         if !lewat.is_empty() {
             daftar.retain(|x| berisi(&ada_dll, x));
+            #[cfg(windows)]
             r.peringatan.push(Pesan::dengan(
                 "Ekstensi ini tidak ada DLL-nya di {0}, jadi tidak ditulis ke php.ini: {1}. \
                  Daftar di profil dibiarkan utuh.",
                 &[&php.id, &lewat.join(", ")],
             ));
+            #[cfg(unix)]
+            r.peringatan.push(Pesan::dengan(
+                "Ekstensi ini bukan bawaan {0} dan tidak ada berkas .so-nya, jadi tidak ditulis \
+                 ke php.ini: {1}. Daftar di profil dibiarkan utuh.",
+                &[&php.id, &lewat.join(", ")],
+            ));
         }
     }
+
+    // macOS: modul bawaan (terkompilasi statis, `php -n -m`) sudah selalu
+    // aktif - menulis baris extension untuknya justru membuat PHP mengeluh
+    // "Unable to load dynamic library" di setiap permintaan.
+    #[cfg(unix)]
+    let bawaan = info_php(php).modul;
 
     sb.kosong();
     sb.baris("; --- ekstensi profil ---");
@@ -1130,8 +1272,16 @@ pub fn write_php_ini(
             continue;
         }
         sudah.push(ext.clone());
-        let dll = gabung(&gabung(&php.path, "ext"), &format!("php_{ext}.dll"));
-        if !Path::new(&dll).is_file() {
+        #[cfg(unix)]
+        if berisi(&bawaan, ext) {
+            sb.baris(&format!("; {ext}: bawaan build ini, selalu aktif"));
+            continue;
+        }
+        #[cfg(windows)]
+        let ada = Path::new(&gabung(&gabung(&php.path, "ext"), &format!("php_{ext}.dll"))).is_file();
+        #[cfg(unix)]
+        let ada = berkas_ekstensi(php, ext).is_some();
+        if !ada {
             r.peringatan.push(Pesan::dengan("Ekstensi {0} tidak ada di {1} - dilewati.", &[ext, &php.id]));
             continue;
         }
@@ -1141,7 +1291,12 @@ pub fn write_php_ini(
 
     // opcache dimuat terpisah dari daftar profil.
     let terdaftar = daftar.iter().any(|x| x.eq_ignore_ascii_case("opcache"));
-    if opcache && !terdaftar && ada_opcache(Some(php)) {
+    // macOS: opcache bawaan (PHP 8.5 ke atas) tidak dimuat, hanya disetel.
+    #[cfg(windows)]
+    let opcache_dinamis = true;
+    #[cfg(unix)]
+    let opcache_dinamis = !berisi(&bawaan, "opcache");
+    if opcache && !terdaftar && opcache_dinamis && ada_opcache(Some(php)) {
         sb.kosong();
         sb.baris("; --- opcache (setelan Phoron, bukan daftar ekstensi profil) ---");
         sb.baris(&format!("zend_extension = {}", extension_value(php, "opcache")));
@@ -1151,7 +1306,19 @@ pub fn write_php_ini(
     Ok(dir)
 }
 
+/// macOS: jalur MUTLAK berkas .so berkutip bila ada - ekstensi Homebrew
+/// tersebar di folder paket (`lib/php/<API>`) dan folder pecl prefix, dan
+/// extension_dir hanya bisa menunjuk satu. Tanpa berkas: nama telanjang.
+#[cfg(unix)]
+pub fn extension_value(php: &BinPackage, ext: &str) -> String {
+    match berkas_ekstensi(php, ext) {
+        Some(so) => format!("\"{}\"", jalur(&so)),
+        None => ext.to_string(),
+    }
+}
+
 /// PHP 7.2 ke atas menerima nama telanjang; sebelumnya nama DLL lengkap.
+#[cfg(windows)]
 pub fn extension_value(php: &BinPackage, ext: &str) -> String {
     let v = php.parsed();
     if v.0 > 7 || (v.0 == 7 && v.1 >= 2) { ext.to_string() } else { format!("php_{ext}.dll") }
@@ -1167,13 +1334,12 @@ fn php_ini_template(php: &BinPackage, cadangan: Option<&str>) -> io::Result<Opti
     if Path::new(&asli).is_file() {
         return baca_teks(Path::new(&asli)).map(Some);
     }
-    for nama in ["php.ini", "php.ini-development", "php.ini-production"] {
-        let p = gabung(&php.path, nama);
+    for p in calon_php_ini(php) {
         if !Path::new(&p).is_file() {
             continue;
         }
         let t = baca_teks(Path::new(&p))?;
-        if nama == "php.ini" {
+        if nama_folder_akhir(&p) == "php.ini" {
             // 300 aksara UTF-16 pertama, seperti Substring di C#.
             let mut n = 0usize;
             let kepala: String = t
@@ -1192,11 +1358,49 @@ fn php_ini_template(php: &BinPackage, cadangan: Option<&str>) -> io::Result<Opti
     Ok(None)
 }
 
-/// Folder `path` berada di dalam `root`.
+/// Nama berkas terakhir sebuah jalur (pemisah '\' atau '/').
+fn nama_folder_akhir(p: &str) -> &str {
+    p.rsplit(['\\', '/']).next().unwrap_or(p)
+}
+
+/// Calon php.ini dasar SESUDAH cadangan Phoron, berurutan: php.ini yang
+/// dipakai, lalu bawaan vendor.
+#[cfg(windows)]
+fn calon_php_ini(php: &BinPackage) -> Vec<String> {
+    ["php.ini", "php.ini-development", "php.ini-production"].iter().map(|n| gabung(&php.path, n)).collect()
+}
+
+/// macOS: PHP Homebrew (dan tap shivammathur/php) membaca
+/// `<prefix>/etc/php/<X.Y>/php.ini` - itulah "php.ini yang selama ini
+/// dipakai". Formulanya memasang php.ini-development sebagai berkas itu;
+/// salinan aslinya ikut tersimpan di bottle (`<cellar>/.bottle/etc/php/<X.Y>`).
+/// MAMP menaruhnya di `conf/php.ini`. Bawaan vendor (php.ini-development,
+/// -production) dicari di folder paket dan di `lib/php` - letaknya di Cellar
+/// berbeda antar-formula, jadi kedua tempat dicoba.
+#[cfg(unix)]
+fn calon_php_ini(php: &BinPackage) -> Vec<String> {
+    let v = php.parsed();
+    let xy = format!("{}.{}", v.0, v.1);
+    let mut c = vec![gabung(&php.path, "php.ini")];
+    if let Some(prefiks) = crate::bin::prefiks_homebrew(&php.path) {
+        c.push(jalur(&prefiks.join("etc").join("php").join(&xy).join("php.ini")));
+    }
+    c.push(gabung(&php.path, "conf/php.ini"));
+    c.push(gabung(&php.path, &format!(".bottle/etc/php/{xy}/php.ini")));
+    for nama in ["php.ini-development", "php.ini-production"] {
+        c.push(gabung(&php.path, nama));
+        c.push(gabung(&php.path, &format!("lib/php/{nama}")));
+    }
+    c
+}
+
+/// Folder `path` berada di dalam `root`. Pemisahnya MAIN_SEPARATOR ('\' di
+/// Windows, seperti sejak awal; '/' di macOS).
 fn di_bawah(path: &str, root: &Path) -> bool {
     let (Ok(a), Ok(b)) = (std::path::absolute(path), std::path::absolute(root)) else { return false };
-    let a = format!("{}\\", jalur(&a).trim_end_matches('\\'));
-    let b = format!("{}\\", jalur(&b).trim_end_matches('\\'));
+    let sep = std::path::MAIN_SEPARATOR;
+    let a = format!("{}{sep}", jalur(&a).trim_end_matches(sep));
+    let b = format!("{}{sep}", jalur(&b).trim_end_matches(sep));
     a.len() >= b.len() && a.is_char_boundary(b.len()) && sama_abaikan_besar(&a[..b.len()], &b)
 }
 
@@ -1222,6 +1426,15 @@ pub fn ekstensi_aktif(ini: &str) -> Vec<String> {
         if nama.len() >= 4 && nama.is_char_boundary(nama.len() - 4) && nama[nama.len() - 4..].eq_ignore_ascii_case(".dll") {
             nama = &nama[..nama.len() - 4];
         }
+        // macOS: "xdebug.so" atau jalur mutlak
+        // "/opt/homebrew/opt/php/lib/php/20230831/opcache.so" (conf.d Homebrew).
+        #[cfg(unix)]
+        {
+            nama = nama.rsplit('/').next().unwrap_or(nama);
+            if nama.len() >= 3 && nama.is_char_boundary(nama.len() - 3) && nama[nama.len() - 3..].eq_ignore_ascii_case(".so") {
+                nama = &nama[..nama.len() - 3];
+            }
+        }
         if awal(nama, "php_") {
             nama = &nama[4..];
         }
@@ -1240,8 +1453,198 @@ pub fn ekstensi_dari_php_ini_dasar(php: Option<&BinPackage>) -> Vec<String> {
 }
 
 /// Build PHP ini membawa php_opcache.dll.
+#[cfg(windows)]
 pub fn ada_opcache(php: Option<&BinPackage>) -> bool {
     php.is_some_and(|p| !p.path.is_empty() && Path::new(&gabung(&p.path, r"ext\php_opcache.dll")).is_file())
+}
+
+/// macOS: opcache.so ada (PHP Homebrew sampai 8.4 membawanya di
+/// `lib/php/<API>`), atau opcache bawaan build (PHP 8.5 ke atas).
+#[cfg(unix)]
+pub fn ada_opcache(php: Option<&BinPackage>) -> bool {
+    php.is_some_and(|p| {
+        !p.path.is_empty() && (berkas_ekstensi(p, "opcache").is_some() || berisi(&info_php(p).modul, "opcache"))
+    })
+}
+
+// ------------------------------------------------- ekstensi PHP (macOS)
+
+/// Yang diketahui tentang sebuah build PHP dari binernya sendiri.
+#[cfg(unix)]
+#[derive(Debug, Clone, Default)]
+struct InfoPhp {
+    /// Modul bawaan (terkompilasi statis): keluaran `php -n -m`, dikecilkan.
+    /// Dengan `-n` tidak ada php.ini yang dibaca, jadi yang tampil hanya yang
+    /// tertanam di biner. "Zend OPcache" dicatat sebagai "opcache".
+    modul: Vec<String>,
+    /// Nomor API ekstensi ("20230831"), dari `php -n -i` ("PHP Extension =>").
+    api: String,
+    /// extension_dir bawaan build (`php -n -i`, "extension_dir => ...").
+    ext_dir: String,
+}
+
+#[cfg(unix)]
+static SINGGAH_INFO_PHP: std::sync::Mutex<Option<std::collections::HashMap<String, InfoPhp>>> =
+    std::sync::Mutex::new(None);
+
+/// Exe php CLI paket ini.
+#[cfg(unix)]
+fn exe_php(php: &BinPackage) -> String {
+    if !php.main_exe.is_empty() {
+        return php.main_exe.clone();
+    }
+    if php.path.is_empty() {
+        return String::new();
+    }
+    crate::bin::exe_unix(crate::model::BinKind::Php, &php.path).unwrap_or_else(|| gabung(&php.path, "bin/php"))
+}
+
+/// `InfoPhp` sebuah PHP, disinggahkan per exe + waktu ubahnya (dua proses
+/// php sekali seumur daemon, bukan tiap kali config ditulis). Exe yang tidak
+/// bisa dijalankan memberi info kosong: daftar ekstensi jatuh ke berkas .so.
+#[cfg(unix)]
+fn info_php(php: &BinPackage) -> InfoPhp {
+    let exe = exe_php(php);
+    if !Path::new(&exe).is_file() {
+        return InfoPhp::default();
+    }
+    let waktu = fs::metadata(&exe)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let kunci = format!("{exe}|{waktu}");
+    if let Some(i) = SINGGAH_INFO_PHP.lock().unwrap().get_or_insert_with(Default::default).get(&kunci) {
+        return i.clone();
+    }
+    let dir = Path::new(&exe).parent().map(Path::to_path_buf);
+    let jalankan = |arg: &str| -> String {
+        crate::shell::run(&exe, arg, dir.as_deref(), 8000, None, None)
+            .ok()
+            .filter(|r| r.ok())
+            .map(|r| r.all())
+            .unwrap_or_default()
+    };
+    let info = InfoPhp { modul: urai_modul_php(&jalankan("-n -m")), ..urai_info_php(&jalankan("-n -i")) };
+    SINGGAH_INFO_PHP.lock().unwrap().get_or_insert_with(Default::default).insert(kunci, info.clone());
+    info
+}
+
+/// Keluaran `php -m`: satu nama per baris di bawah "[PHP Modules]" dan
+/// "[Zend Modules]". Baris lain (peringatan, judul) dilewati.
+#[cfg(unix)]
+fn urai_modul_php(keluaran: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for b in keluaran.lines().map(str::trim) {
+        if b.is_empty() || b.starts_with('[') || !b.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ') {
+            continue;
+        }
+        let n = b.to_lowercase();
+        let n = if n == "zend opcache" { "opcache".to_string() } else { n };
+        if n.contains(' ') || berisi(&v, &n) {
+            continue;
+        }
+        v.push(n);
+    }
+    v
+}
+
+/// Keluaran `php -i` (CLI, teks): "PHP Extension => 20230831" dan
+/// "extension_dir => <lokal> => <utama>".
+#[cfg(unix)]
+fn urai_info_php(keluaran: &str) -> InfoPhp {
+    let mut info = InfoPhp::default();
+    for b in keluaran.lines() {
+        let bagian: Vec<&str> = b.split(" => ").map(str::trim).collect();
+        match bagian.as_slice() {
+            ["PHP Extension", api, ..] if info.api.is_empty() => info.api = api.to_string(),
+            ["extension_dir", lokal, ..] if info.ext_dir.is_empty() => info.ext_dir = lokal.to_string(),
+            _ => {}
+        }
+    }
+    info
+}
+
+/// Folder ekstensi dinamis PHP ini, yang paling diutamakan dulu:
+/// 1. `lib/php/<API>` di folder paket (Homebrew: opcache.so ada di sini);
+/// 2. `lib/php/extensions/<nama>` (MAMP, build `make install` biasa);
+/// 3. extension_dir bawaan build;
+/// 4. `<prefix>/lib/php/pecl/<API>` Homebrew (`pecl install`), hanya untuk
+///    API yang sama - .so ber-API lain tidak bisa dimuat PHP ini.
+#[cfg(unix)]
+fn folder_ekstensi(php: &BinPackage) -> Vec<PathBuf> {
+    let info = info_php(php);
+    let lib = Path::new(&php.path).join("lib").join("php");
+    let mut api: Vec<String> = Vec::new();
+    if !info.api.is_empty() {
+        api.push(info.api.clone());
+    }
+    let mut v: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = fs::read_dir(&lib) {
+        let mut d: Vec<_> = rd.flatten().collect();
+        d.sort_by_key(|e| e.file_name());
+        for e in d {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) && (info.api.is_empty() || n == info.api) {
+                v.push(e.path());
+                if !api.contains(&n) {
+                    api.push(n);
+                }
+            }
+        }
+    }
+    if let Ok(rd) = fs::read_dir(lib.join("extensions")) {
+        let mut d: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        d.sort();
+        v.extend(d);
+    }
+    if !info.ext_dir.is_empty() {
+        v.push(PathBuf::from(&info.ext_dir));
+    }
+    if let Some(prefiks) = crate::bin::prefiks_homebrew(&php.path) {
+        for a in &api {
+            v.push(prefiks.join("lib").join("php").join("pecl").join(a));
+        }
+    }
+    let mut hasil: Vec<PathBuf> = Vec::new();
+    for p in v {
+        if p.is_dir() && !hasil.contains(&p) {
+            hasil.push(p);
+        }
+    }
+    hasil
+}
+
+/// Ekstensi dinamis (nama, berkas .so) di semua folder ekstensi; nama yang
+/// sama di dua folder: yang di folder lebih utama menang.
+#[cfg(unix)]
+fn ekstensi_dinamis(php: &BinPackage) -> Vec<(String, PathBuf)> {
+    let mut v: Vec<(String, PathBuf)> = Vec::new();
+    for dir in folder_ekstensi(php) {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        let mut berkas: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        berkas.sort();
+        for p in berkas {
+            if !p.is_file() {
+                continue;
+            }
+            let nama = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // Akhiran harus PERSIS .so (seperti .dll di Windows).
+            let Some(n) = nama.strip_suffix(".so") else { continue };
+            let n = n.strip_prefix("php_").unwrap_or(n).to_lowercase();
+            if !n.is_empty() && !v.iter().any(|(x, _)| *x == n) {
+                v.push((n, p));
+            }
+        }
+    }
+    v
+}
+
+/// Berkas .so ekstensi ini, bila ada.
+#[cfg(unix)]
+fn berkas_ekstensi(php: &BinPackage, ext: &str) -> Option<PathBuf> {
+    ekstensi_dinamis(php).into_iter().find(|(n, _)| sama_abaikan_besar(n, ext)).map(|(_, p)| p)
 }
 
 /// Ekstensi untuk profil baru: yang aktif di php.ini paket, atau daftar baku;
@@ -1257,7 +1660,28 @@ pub fn ekstensi_disarankan(php: Option<&BinPackage>) -> Vec<String> {
     calon.into_iter().filter(|x| berisi(&tersedia, x)).collect()
 }
 
+/// macOS: gabungan modul bawaan (`php -n -m`) dan ekstensi dinamis (.so).
+/// PHP Homebrew mengompilasi hampir semua ekstensi umum (mbstring, curl,
+/// intl, gd, mysqli, pdo_mysql, ...) secara statis; hanya membaca folder
+/// .so akan menyaring semuanya dan memunculkan peringatan palsu.
+#[cfg(unix)]
+pub fn available_extensions(php: Option<&BinPackage>) -> Vec<String> {
+    let Some(php) = php else { return Vec::new() };
+    if php.path.is_empty() {
+        return Vec::new();
+    }
+    let mut v: Vec<String> = info_php(php).modul;
+    for (n, _) in ekstensi_dinamis(php) {
+        if !berisi(&v, &n) {
+            v.push(n);
+        }
+    }
+    v.sort_by_key(|x| kunci_urut(x));
+    v
+}
+
 /// Ekstensi yang tersedia di build PHP (nama tanpa php_), terurut.
+#[cfg(windows)]
 pub fn available_extensions(php: Option<&BinPackage>) -> Vec<String> {
     let Some(php) = php else { return Vec::new() };
     let Ok(rd) = fs::read_dir(gabung(&php.path, "ext")) else { return Vec::new() };
@@ -1292,6 +1716,8 @@ pub fn write_my_ini(profile: &Profile, mysql: &BinPackage, cepat: bool) -> io::R
     sb.baris("[client]");
     sb.baris(&format!("port={}", profile.mysql_port));
     sb.baris("default-character-set=utf8mb4");
+    #[cfg(unix)]
+    sb.baris(&format!("socket=\"{}\"", jalur(&soket_mysql("mysql.sock"))));
     sb.kosong();
     sb.baris("[mysqld]");
     sb.baris(&format!("port={}", profile.mysql_port));
@@ -1307,6 +1733,16 @@ pub fn write_my_ini(profile: &Profile, mysql: &BinPackage, cepat: bool) -> io::R
     sb.baris(&format!("datadir=\"{}\"", fwd(&data_dir)));
     sb.baris(&format!("tmpdir=\"{}\"", fwd_p(&paths::tmp())));
     sb.baris(&format!("log-error=\"{}\"", fwd_p(&paths::logs().join("mysql-error.log"))));
+    // macOS: socket dan pid-file milik Phoron sendiri. Bawaannya
+    // /tmp/mysql.sock, /tmp/mysqlx.sock dan <datadir>/<host>.pid - socket
+    // bawaan itu juga dipakai `brew services start mysql`, jadi dua mysqld
+    // akan berebut berkas yang sama.
+    #[cfg(unix)]
+    {
+        sb.baris(&format!("socket=\"{}\"", jalur(&soket_mysql("mysql.sock"))));
+        sb.baris(&format!("loose-mysqlx_socket=\"{}\"", jalur(&soket_mysql("mysqlx.sock"))));
+        sb.baris(&format!("pid-file=\"{}\"", jalur(&paths::tmp().join("mysql.pid"))));
+    }
     sb.baris("character-set-server=utf8mb4");
     sb.baris("collation-server=utf8mb4_general_ci");
     sb.baris("max_allowed_packet=64M");
@@ -1327,6 +1763,95 @@ pub fn write_my_ini(profile: &Profile, mysql: &BinPackage, cepat: bool) -> io::R
     }
     write_if_changed(&path, &sb.0)?;
     Ok(path)
+}
+
+/// Batas panjang jalur unix domain socket di macOS: `sun_path` berukuran 104
+/// bita TERMASUK nol penutup (`<sys/un.h>`), jadi jalurnya paling panjang 103.
+#[cfg(unix)]
+const BATAS_SOKET: usize = 103;
+
+/// Jalur socket MySQL (`nama` = "mysql.sock" atau "mysqlx.sock") milik
+/// Phoron: `<akar>/tmp/<nama>`. Bila jalur itu melewati batas `sun_path`
+/// (akar Phoron yang ditaruh jauh di dalam folder), mysqld menolak start;
+/// cadangannya `/tmp/phoron-<uid>/<nama>`, folder ber-izin 0700 per pengguna.
+/// Klien Phoron (mysql_klien, tombol terminal) harus memakai fungsi ini juga.
+#[cfg(unix)]
+pub fn soket_mysql(nama: &str) -> PathBuf {
+    let utama = paths::tmp().join(nama);
+    if utama.as_os_str().len() <= BATAS_SOKET {
+        return utama;
+    }
+    soket_cadangan(nama).unwrap_or(utama)
+}
+
+/// Folder cadangan socket, diperiksa dulu ([`folder_soket_aman`]) karena
+/// `/tmp` bisa ditulisi siapa saja: pengguna lain bisa lebih dulu membuat
+/// `/tmp/phoron-<uid>` (atau symlink bernama itu) lalu mengganti socket
+/// dengan socket palsu yang menampung sandi root MySQL. Urutannya:
+/// 1. `/tmp/phoron-<uid>` (pendek, sama dengan versi sebelumnya);
+/// 2. `<folder temp pengguna>/phoron` - `confstr(_CS_DARWIN_USER_TEMP_DIR)`,
+///    folder `/var/folders/../T/` milik pengguna ber-izin 0700, sama untuk
+///    daemon dan UI;
+/// 3. `None`: pemanggil memakai jalur utama yang terlalu panjang, sehingga
+///    mysqld menolak start dengan galat yang jelas - lebih baik daripada
+///    socket di folder milik orang lain.
+#[cfg(unix)]
+fn soket_cadangan(nama: &str) -> Option<PathBuf> {
+    // SAFETY: getuid tidak pernah gagal dan tanpa argumen.
+    let uid = unsafe { libc::getuid() };
+    let mut calon = vec![PathBuf::from(format!("/tmp/phoron-{uid}"))];
+    if let Some(t) = folder_temp_pengguna() {
+        calon.push(t.join("phoron"));
+    }
+    calon
+        .into_iter()
+        .map(|d| d.join(nama))
+        .filter(|s| s.as_os_str().len() <= BATAS_SOKET)
+        .find(|s| s.parent().is_some_and(folder_soket_aman))
+}
+
+/// Folder temp milik pengguna (`/var/folders/xx/yyyy/T/`), dari `confstr`.
+#[cfg(target_os = "macos")]
+fn folder_temp_pengguna() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut buf = vec![0u8; 1024];
+    // SAFETY: buffer milik kita sepanjang `buf.len()`; confstr menulis paling
+    // banyak sepanjang itu termasuk nol penutup dan mengembalikan panjang
+    // yang dibutuhkan (0 = galat).
+    let n = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr().cast(), buf.len()) };
+    if n == 0 || n > buf.len() {
+        return None;
+    }
+    buf.truncate(n - 1);
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&buf)))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn folder_temp_pengguna() -> Option<PathBuf> {
+    None
+}
+
+/// Buat (bila belum ada) folder socket lalu pastikan folder itu benar milik
+/// kita: bukan symlink, uid pemiliknya getuid(), dan ber-izin 0700 sesudah
+/// chmod. `/tmp` ber-sticky bit, jadi sesudah lolos pemeriksaan ini pengguna
+/// lain tidak bisa mengganti atau menghapus folder kita.
+#[cfg(unix)]
+pub(crate) fn folder_soket_aman(dir: &Path) -> bool {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    // Galat (mis. sudah ada) diabaikan: yang menentukan pemeriksaan di bawah.
+    let _ = fs::DirBuilder::new().mode(0o700).create(dir);
+    // SAFETY: getuid tidak pernah gagal dan tanpa argumen.
+    let uid = unsafe { libc::getuid() };
+    let milik = |m: &fs::Metadata| m.file_type().is_dir() && m.uid() == uid;
+    // symlink_metadata = lstat: symlink TIDAK diikuti.
+    let Ok(m) = fs::symlink_metadata(dir) else { return false };
+    if !milik(&m) {
+        return false;
+    }
+    if m.mode() & 0o777 != 0o700 && fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).is_err() {
+        return false;
+    }
+    fs::symlink_metadata(dir).is_ok_and(|m| milik(&m) && m.mode() & 0o777 == 0o700)
 }
 
 const BERKAS_PEMILIK: &str = ".phoron-pemilik";
@@ -1397,6 +1922,28 @@ fn sama_jalur(a: Option<&str>, b: &str) -> bool {
     }
 }
 
+/// macOS: mutlak, tanpa '/' di ujung, dan symlink diurai untuk folder yang
+/// ada (`/opt/homebrew/opt/mysql` dan `.../Cellar/mysql/<versi>` folder yang
+/// sama; begitu pula `/tmp` dan `/private/tmp`). Perbandingannya tetap tidak
+/// peka besar-kecil: volume APFS bawaan juga tidak peka.
+#[cfg(unix)]
+fn normalkan(j: &str) -> String {
+    let mut j = j.trim().to_string();
+    if let Ok(a) = std::path::absolute(&j) {
+        j = jalur(&a);
+    }
+    if j != "/" {
+        j = j.trim_end_matches('/').to_string();
+    }
+    if Path::new(&j).is_dir() {
+        if let Ok(c) = fs::canonicalize(&j) {
+            j = jalur(&c);
+        }
+    }
+    j
+}
+
+#[cfg(windows)]
 fn normalkan(j: &str) -> String {
     let mut j = j.trim().replace('/', "\\");
     if let Ok(a) = std::path::absolute(&j) {
@@ -1411,7 +1958,15 @@ fn normalkan(j: &str) -> String {
     j
 }
 
+/// macOS tidak punya nama pendek 8.3 maupun nama panjang yang berbeda dari
+/// jalurnya: selalu None, pemanggil memakai jalur apa adanya.
+#[cfg(unix)]
+fn jalur_win(_j: &str, _panjang: bool) -> Option<String> {
+    None
+}
+
 /// GetLongPathNameW (`panjang`) atau GetShortPathNameW.
+#[cfg(windows)]
 fn jalur_win(j: &str, panjang: bool) -> Option<String> {
     use windows_sys::Win32::Storage::FileSystem::{GetLongPathNameW, GetShortPathNameW};
     let w: Vec<u16> = j.encode_utf16().chain(std::iter::once(0)).collect();
@@ -1433,10 +1988,72 @@ pub fn nama_pendek(j: &str) -> Option<String> {
 
 // ------------------------------------------------------------------- Nginx
 
+/// Berkas config vendor nginx (`mime.types`, `fastcgi_params`). Windows: di
+/// `conf\` folder paket - ada atau tidak.
+#[cfg(windows)]
+fn berkas_vendor_nginx(nginx: &BinPackage, nama: &str) -> Option<String> {
+    Some(gabung(&gabung(&nginx.path, "conf"), nama))
+}
+
+/// macOS: Homebrew menaruhnya di `<prefix>/etc/nginx` (conf-path formula),
+/// BUKAN di Cellar; salinannya ada di bottle (`<cellar>/.bottle/etc/nginx`).
+/// Arsip yang diekstrak ke bin Phoron memakai `conf/`. None = tidak ada.
+#[cfg(unix)]
+fn berkas_vendor_nginx(nginx: &BinPackage, nama: &str) -> Option<String> {
+    let mut calon: Vec<PathBuf> = Vec::new();
+    if let Some(prefiks) = crate::bin::prefiks_homebrew(&nginx.path) {
+        calon.push(prefiks.join("etc").join("nginx").join(nama));
+    }
+    let paket = Path::new(&nginx.path);
+    calon.push(paket.join(".bottle").join("etc").join("nginx").join(nama));
+    calon.push(paket.join("conf").join(nama));
+    calon.into_iter().find(|p| p.is_file()).map(|p| jalur(&p))
+}
+
+/// mime.types untuk `include`: milik paket bila ada. macOS: bila tidak ada,
+/// Phoron menulis versi minimal ke etc/nginx - include berkas yang tidak ada
+/// membuat nginx menolak SELURUH config.
+#[cfg(windows)]
+fn pastikan_mime_types(nginx: &BinPackage, _dir_etc: &Path) -> io::Result<String> {
+    Ok(gabung(&gabung(&nginx.path, "conf"), "mime.types"))
+}
+
+#[cfg(unix)]
+fn pastikan_mime_types(nginx: &BinPackage, dir_etc: &Path) -> io::Result<String> {
+    if let Some(b) = berkas_vendor_nginx(nginx, "mime.types") {
+        return Ok(b);
+    }
+    let milik = dir_etc.join("mime.types");
+    write_if_changed(&milik, MIME_TYPES_BAKU)?;
+    Ok(jalur(&milik))
+}
+
+#[cfg(unix)]
+const MIME_TYPES_BAKU: &str = "# Dibuat otomatis oleh Phoron karena paket nginx tidak membawanya.
+types {
+    text/html                             html htm shtml;
+    text/css                              css;
+    text/plain                            txt;
+    text/xml                              xml;
+    application/javascript                js mjs;
+    application/json                      json;
+    application/pdf                       pdf;
+    application/wasm                      wasm;
+    application/zip                       zip;
+    image/gif                             gif;
+    image/jpeg                            jpeg jpg;
+    image/png                             png;
+    image/svg+xml                         svg svgz;
+    image/webp                            webp;
+    image/x-icon                          ico;
+    font/woff                             woff;
+    font/woff2                            woff2;
+}
+";
+
 /// fastcgi_params yang PASTI ada: milik paket, atau tulisan Phoron di etc\nginx.
 fn pastikan_fastcgi_params(nginx: &BinPackage, dir_etc: &Path) -> io::Result<String> {
-    let bawaan = gabung(&gabung(&nginx.path, "conf"), "fastcgi_params");
-    if Path::new(&bawaan).is_file() {
+    if let Some(bawaan) = berkas_vendor_nginx(nginx, "fastcgi_params").filter(|b| Path::new(b).is_file()) {
         return Ok(bawaan);
     }
     let milik = dir_etc.join("fastcgi_params");
@@ -1498,8 +2115,8 @@ fn write_nginx(
     r: &mut Hasil,
     opsi: &Opsi,
 ) -> io::Result<PathBuf> {
-    if !php.is_some_and(|p| Path::new(&gabung(&p.path, "php-cgi.exe")).is_file()) {
-        r.peringatan.push(Pesan::baru("Nginx melayani PHP lewat FastCGI; php-cgi.exe tidak ditemukan."));
+    if !php.is_some_and(|p| Path::new(&php_cgi(p)).is_file()) {
+        r.peringatan.push(Pesan::baru(&format!("Nginx melayani PHP lewat FastCGI; {NAMA_PHP_CGI} tidak ditemukan.")));
     }
     r.php_fastcgi = true;
 
@@ -1512,6 +2129,13 @@ fn write_nginx(
     let logs = paths::logs();
     let mut sb = Teks::default();
     sb.baris("# Dibuat otomatis oleh Phoron.");
+    // macOS: nginx unix men-daemon-kan diri bila tidak dilarang. Keputusan:
+    // "daemon off;" TIDAK ditulis di sini, melainkan diberikan layanan lewat
+    // argumen `-g "daemon off;"` (MAC.md). Keduanya sekaligus membuat nginx
+    // menolak start ("directive is duplicate"), dan nginx -t dari terminal
+    // tetap bisa memakai berkas ini apa adanya.
+    #[cfg(unix)]
+    sb.baris("# \"daemon off;\" diberikan Phoron lewat argumen -g saat menyalakan nginx.");
     sb.baris("worker_processes  1;");
     sb.baris(&format!("error_log \"{}\";", fwd_p(&logs.join("nginx-error.log"))));
     sb.baris(&format!("pid \"{}\";", fwd_p(&tmp.join("nginx.pid"))));
@@ -1521,7 +2145,7 @@ fn write_nginx(
     nama.extend(sites.iter().map(|s| s.host_name.as_str()));
     sb.baris(&format!("    server_names_hash_bucket_size {};", ember_hash(&nama)));
     sb.baris(&format!("    server_names_hash_max_size {};", maks_hash(nama.len())));
-    sb.baris(&format!("    include \"{}\";", fwd(&gabung(&gabung(&nginx.path, "conf"), "mime.types"))));
+    sb.baris(&format!("    include \"{}\";", fwd(&pastikan_mime_types(nginx, &dir)?)));
     sb.baris("    default_type application/octet-stream;");
     sb.baris("    sendfile on;");
     sb.baris("    client_max_body_size 128m;");

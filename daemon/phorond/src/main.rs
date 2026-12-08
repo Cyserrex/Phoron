@@ -2,6 +2,11 @@
 //! UI WPF hanya klien named pipe yang hidup selama jendelanya terbuka.
 //! Lihat `daemon/RENCANA.md` dan `daemon/PROTOKOL.md`.
 //!
+//! macOS: daemon tanpa GUI (tanpa baki; menu bar milik `Phoron.app`), klien
+//! menyambung lewat Unix domain socket (`soket_unix.rs`), instans tunggal
+//! lewat `flock`, dan SIGTERM/SIGINT menempuh jalur keluar rapi (`unix.rs`).
+//! Argumennya sama; `--pipe <jalur>` di sana jalur socket utuh.
+//!
 //! Argumen:
 //! - `--baki`            mulai tanpa membuka UI (autostart Windows memakai ini);
 //!                       tanpa argumen = mulai lalu buka UI.
@@ -25,31 +30,55 @@
 // berkonsol supaya keluaran panik terlihat saat menelusuri masalah.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
 mod admin;
+#[cfg(windows)]
 mod baki;
+#[cfg(windows)]
 mod keamanan;
+mod layan;
+#[cfg(windows)]
 mod nama;
 mod pelaksana;
 mod pelaksana_engine;
 mod penyiar;
+#[cfg(windows)]
 mod pipa;
 mod siklus;
+#[cfg(unix)]
+mod soket_unix;
+#[cfg(unix)]
+mod unix;
+// Modul bersama memanggil `crate::baki`, `crate::pipa`, dan `crate::admin`
+// tanpa peduli OS; di macOS ketiganya diisi padanan unix.
+#[cfg(unix)]
+use soket_unix as pipa;
+#[cfg(unix)]
+use unix as baki;
+#[cfg(unix)]
+use unix::admin;
 
+#[cfg(windows)]
 use keamanan::{sa_atau_null, Deskriptor, Label};
+#[cfg(windows)]
 use nama::{lebar, Nama};
 use pelaksana::{aman, Pelaksana, PelaksanaSementara, PelaksanaUji};
 use penyiar::Penyiar;
 use phoron_inti::paths;
 use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE};
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     CreateEventW, CreateMutexW, SetProcessShutdownParameters, WaitForSingleObject, INFINITE,
 };
 
 /// Level shutdown tertinggi yang boleh dipakai aplikasi (rentang 0x100-0x3FF;
 /// makin tinggi makin dulu diberi tahu).
+#[cfg(windows)]
 pub(crate) const LEVEL_SHUTDOWN: u32 = 0x3FF;
 
 /// Minta Windows memberi tahu daemon PALING DULU saat log off/restart,
@@ -62,6 +91,7 @@ pub(crate) const LEVEL_SHUTDOWN: u32 = 0x3FF;
 /// "create child process failed" di apache-error.log. Dengan level tertinggi,
 /// WM_ENDSESSION sampai ke daemon dulu; `keluar_rapi` mematikan seluruh pohon
 /// web server (TerminateProcess) sebelum Windows menyentuh anak-anaknya.
+#[cfg(windows)]
 pub(crate) fn naikkan_level_shutdown() -> bool {
     // SAFETY: tanpa pointer; hanya mengubah atribut proses ini.
     unsafe { SetProcessShutdownParameters(LEVEL_SHUTDOWN, 0) != 0 }
@@ -135,6 +165,7 @@ fn pasang_panic_hook() {
 }
 
 /// `true` bila daemon ini pemilik mutex instans tunggal.
+#[cfg(windows)]
 fn ambil_mutex(nama: &str) -> bool {
     let w = lebar(nama);
     let d = Deskriptor::baru(Label::Sedang);
@@ -154,6 +185,7 @@ fn ambil_mutex(nama: &str) -> bool {
 /// selama ada pemegang pegangan - phorond baru yang dijalankan pemasang
 /// sesudah pembaruan lalu langsung keluar lagi. Berlabel Low dengan SID
 /// pengguna, supaya pemasang dan proses berhak lain tetap bisa memberi sinyal.
+#[cfg(windows)]
 fn awasi_sinyal_keluar(nama: &str) {
     let w = lebar(nama);
     let d = Deskriptor::baru(Label::Rendah);
@@ -172,6 +204,151 @@ fn awasi_sinyal_keluar(nama: &str) {
         });
 }
 
+/// `--sinkron-hosts [<akar>]` di macOS: tulis blok hosts lalu keluar dengan
+/// kode `hosts::KELUAR_*`, sama dengan jalur Windows di `main`. Dijalankan
+/// sebagai root lewat `osascript ... with administrator privileges` oleh
+/// `hosts::sinkron_lewat_admin` (lihat MAC.md); tanpa kunci, sinyal, maupun
+/// socket.
+#[cfg(unix)]
+fn jalankan_sinkron_hosts(arg: &Argumen) -> Option<i32> {
+    let akar = arg.sinkron_hosts.as_ref()?;
+    if let Some(a) = akar.as_ref().or(arg.akar.as_ref()) {
+        paths::set_root(a);
+    }
+    // Pembantu root ini hanya butuh daftar nama situs, bukan sandi basis
+    // data. Settings::load membuka sandi lewat rahasia::buka; dengan backend
+    // memori Keychain pengguna tidak disentuh dari proses root (sandi terbaca
+    // kosong, dan pembantu ini tidak pernah menyimpan setelan). Proses masih
+    // berutas tunggal di titik ini, jadi set_var aman.
+    std::env::set_var("PHORON_RAHASIA", "memori");
+    Some(aman(phoron_inti::hosts::sinkron_hosts_saja).unwrap_or(phoron_inti::hosts::KELUAR_GALAT))
+}
+
+#[cfg(unix)]
+fn main() {
+    pasang_panic_hook();
+    let arg = urai_argumen(std::env::args().skip(1));
+    if let Some(kode) = jalankan_sinkron_hosts(&arg) {
+        std::process::exit(kode);
+    }
+    // Panik di utas utama tetap menempuh jalur keluar rapi.
+    if std::panic::catch_unwind(move || jalankan(arg)).is_err() {
+        baki::keluar_sesudah_panik();
+    }
+}
+
+/// Jalur socket daemon unix: `--pipe <jalur>` menang, lalu env
+/// `PHORON_PIPE`, lalu `<akar>/tmp/phorond<akhiran>.sock`
+/// (`protokol::alamat_daemon`). Akar harus sudah disetel.
+#[cfg(unix)]
+fn jalur_soket(pipe: Option<&str>, akhiran: &str) -> PathBuf {
+    match pipe.map(str::trim) {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => phoron_inti::protokol::alamat_daemon(Some(akhiran)),
+    }
+}
+
+#[cfg(unix)]
+fn jalankan(arg: Argumen) {
+    if let Some(a) = &arg.akar {
+        paths::set_root(a);
+    }
+    let akhiran = arg
+        .akhiran
+        .clone()
+        .or_else(|| std::env::var("PHORON_NAMA_UJI").ok())
+        .unwrap_or_default();
+    // Berbeda dengan Windows, socket lain (`--pipe`/PHORON_PIPE) TIDAK
+    // menjadikan daemon ini daemon uji: di macOS itu cara sah memindahkan
+    // socket ke jalur pendek (batas sun_path 104 byte).
+    let uji = !akhiran.is_empty();
+    let soket = jalur_soket(arg.pipe.as_deref(), &akhiran);
+    // Paling awal: SIGTERM yang datang selagi menunggu kunci atau memuat
+    // Engine diingat di self-pipe dan ditangani begitu utas utama siap,
+    // bukan mematikan proses tanpa jalur rapi.
+    if let Err(e) = unix::pasang_sinyal() {
+        eprintln!("phorond: penangan sinyal tidak terpasang: {e}");
+    }
+
+    if let Some(pid) = arg.tunggu_pid {
+        unix::tunggu_pid(pid, unix::BATAS_TUNGGU_PID);
+    }
+    // Kunci DULU, baru socket basi dihapus (di dalam pipa::mulai): daemon
+    // kedua tidak pernah menyentuh socket milik daemon yang sedang hidup.
+    match unix::ambil_kunci(&unix::jalur_kunci(&soket)) {
+        Ok(true) => {}
+        // Daemon sudah berjalan. Tanpa UI untuk dimunculkan: cukup keluar.
+        Ok(false) => return,
+        Err(e) => {
+            eprintln!("phorond: kunci instans tidak bisa diambil: {e}");
+            std::process::exit(siklus::KELUAR_PIPE_GAGAL);
+        }
+    }
+    // Sisa daemon sebelumnya yang mati paksa (macOS tidak mematikan anak
+    // bersama induknya).
+    let _ = aman(phoron_inti::process_job::bersihkan_sisa);
+
+    let penyiar = Penyiar::baru();
+    let (pelaksana, nyala_otomatis) = buat_pelaksana(uji, &penyiar);
+    if let Err(e) = pipa::mulai(&soket, pelaksana.clone(), penyiar.clone()) {
+        eprintln!("phorond: socket {} tidak bisa dibuat: {e}", soket.display());
+        std::process::exit(siklus::KELUAR_PIPE_GAGAL);
+    }
+    mulai_nyalakan(&arg, &pelaksana, nyala_otomatis);
+    unix::jalankan(unix::Bersama { pelaksana, penyiar, soket, uji });
+}
+
+/// Pelaksana daemon dan setelan "nyalakan layanan saat Phoron dibuka".
+///
+/// Engine Rust sungguhan. Daemon uji (nama berakhiran) memakai pelaksana
+/// sementara kecuali diminta lain: Engine memindai folder bin sungguhan dan
+/// uji siklus hidup tidak membutuhkannya.
+fn buat_pelaksana(uji: bool, penyiar: &Penyiar) -> (Arc<dyn Pelaksana>, bool) {
+    let pakai_engine = !uji || std::env::var("PHORON_UJI_ENGINE").as_deref() == Ok("1");
+    let mut nyala_otomatis = false;
+    let dasar: Box<dyn Pelaksana> = if pakai_engine {
+        let e = pelaksana_engine::PelaksanaEngine::baru(penyiar.clone());
+        nyala_otomatis = e.mulai_otomatis();
+        Box::new(e)
+    } else {
+        Box::new(PelaksanaSementara::baru(penyiar.clone()))
+    };
+    let pelaksana: Arc<dyn Pelaksana> = if uji && std::env::var("PHORON_UJI_PELAKSANA").as_deref() == Ok("1") {
+        Arc::new(PelaksanaUji::bungkus(dasar))
+    } else {
+        Arc::from(dasar)
+    };
+    (pelaksana, nyala_otomatis)
+}
+
+/// Sesudah pipe/socket siap: `--nyalakan` (daemon pengganti) atau setelan
+/// nyala otomatis, masing-masing di utas sendiri.
+fn mulai_nyalakan(arg: &Argumen, pelaksana: &Arc<dyn Pelaksana>, nyala_otomatis: bool) {
+    if !arg.nyalakan.is_empty() {
+        let p = pelaksana.clone();
+        let daftar = arg.nyalakan.clone();
+        let _ = std::thread::Builder::new().name("nyalakan-awal".into()).spawn(move || {
+            if !siklus::gerbang_tertutup() {
+                let _ = aman(|| p.nyalakan_awal(&daftar));
+            }
+        });
+    }
+    // Setelan "nyalakan layanan saat Phoron dibuka". Tidak dipakai bila daemon
+    // ini pengganti ber-Administrator: daftar --nyalakan sudah menyebut persis
+    // apa yang tadi hidup. Penandanya --tunggu-pid, bukan daftar yang kosong:
+    // daftar memang kosong bila tadi tidak ada yang hidup, dan dulu pengganti
+    // lalu menyalakan semua layanan yang sengaja dimatikan pengguna.
+    if nyala_otomatis && arg.nyalakan.is_empty() && arg.tunggu_pid.is_none() {
+        let p = pelaksana.clone();
+        let _ = std::thread::Builder::new().name("nyala-otomatis".into()).spawn(move || {
+            if !siklus::gerbang_tertutup() {
+                let _ = pelaksana::tangani_aman(&*p, phoron_inti::protokol::Perintah::NyalakanSemua);
+            }
+        });
+    }
+}
+
+#[cfg(windows)]
 fn main() {
     pasang_panic_hook();
     let arg = urai_argumen(std::env::args().skip(1));
@@ -189,6 +366,7 @@ fn main() {
     }
 }
 
+#[cfg(windows)]
 fn jalankan(arg: Argumen) {
     if let Some(a) = &arg.akar {
         paths::set_root(a);
@@ -221,50 +399,13 @@ fn jalankan(arg: Argumen) {
     let _ = naikkan_level_shutdown();
 
     let penyiar = Penyiar::baru();
-    // Engine Rust sungguhan. Daemon uji (nama berakhiran) memakai pelaksana
-    // sementara kecuali diminta lain: Engine memindai folder bin sungguhan dan
-    // uji siklus hidup tidak membutuhkannya.
-    let pakai_engine = !nama.uji() || std::env::var("PHORON_UJI_ENGINE").as_deref() == Ok("1");
-    let mut nyala_otomatis = false;
-    let dasar: Box<dyn Pelaksana> = if pakai_engine {
-        let e = pelaksana_engine::PelaksanaEngine::baru(penyiar.clone());
-        nyala_otomatis = e.mulai_otomatis();
-        Box::new(e)
-    } else {
-        Box::new(PelaksanaSementara::baru(penyiar.clone()))
-    };
-    let pelaksana: Arc<dyn Pelaksana> = if nama.uji() && std::env::var("PHORON_UJI_PELAKSANA").as_deref() == Ok("1") {
-        Arc::new(PelaksanaUji::bungkus(dasar))
-    } else {
-        Arc::from(dasar)
-    };
+    let (pelaksana, nyala_otomatis) = buat_pelaksana(nama.uji(), &penyiar);
 
     if pipa::mulai(&nama.pipe, pelaksana.clone(), penyiar.clone()).is_err() {
         std::process::exit(siklus::KELUAR_PIPE_GAGAL);
     }
     awasi_sinyal_keluar(&nama.sinyal_keluar);
-    if !arg.nyalakan.is_empty() {
-        let p = pelaksana.clone();
-        let daftar = arg.nyalakan.clone();
-        let _ = std::thread::Builder::new().name("nyalakan-awal".into()).spawn(move || {
-            if !siklus::gerbang_tertutup() {
-                let _ = aman(|| p.nyalakan_awal(&daftar));
-            }
-        });
-    }
-    // Setelan "nyalakan layanan saat Phoron dibuka". Tidak dipakai bila daemon
-    // ini pengganti ber-Administrator: daftar --nyalakan sudah menyebut persis
-    // apa yang tadi hidup. Penandanya --tunggu-pid, bukan daftar yang kosong:
-    // daftar memang kosong bila tadi tidak ada yang hidup, dan dulu pengganti
-    // lalu menyalakan semua layanan yang sengaja dimatikan pengguna.
-    if nyala_otomatis && arg.nyalakan.is_empty() && arg.tunggu_pid.is_none() {
-        let p = pelaksana.clone();
-        let _ = std::thread::Builder::new().name("nyala-otomatis".into()).spawn(move || {
-            if !siklus::gerbang_tertutup() {
-                let _ = pelaksana::tangani_aman(&*p, phoron_inti::protokol::Perintah::NyalakanSemua);
-            }
-        });
-    }
+    mulai_nyalakan(&arg, &pelaksana, nyala_otomatis);
     let buka = !arg.baki && !nama.uji();
     baki::jalankan(baki::Bersama { pelaksana, penyiar, nama }, buka);
 }
@@ -292,6 +433,7 @@ mod uji {
         assert_eq!(a(&["--BAKI"]).baki, true);
     }
 
+    #[cfg(windows)]
     #[test]
     fn level_shutdown_tertinggi() {
         use windows_sys::Win32::System::Threading::GetProcessShutdownParameters;

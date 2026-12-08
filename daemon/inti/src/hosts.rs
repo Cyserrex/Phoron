@@ -43,6 +43,13 @@
 //! - HostsTool: nama situs dari SELURUH profil (berganti profil tidak boleh
 //!   minta admin lagi), tanpa localhost, kosong bila Virtual Host mati, satu
 //!   profil yang gagal tidak membatalkan sisanya.
+//!
+//! macOS (MAC.md): berkasnya `/private/etc/hosts` (root:wheel 0644, dijaga
+//! `atomic_file`), ber-LF, dan sesudah ditulis singgahan DNS dibersihkan
+//! (`dscacheutil -flushcache; killall -HUP mDNSResponder`). Tidak ada
+//! codepage ANSI: berkas bukan UTF-8 dibaca Latin-1 supaya tetap utuh byte
+//! demi byte. Hak root lewat pembantu sekali jalan ([`sinkron_lewat_admin`]),
+//! dan cadangan buatannya diserahkan kembali ke pemilik akar Phoron.
 
 use crate::atomic_file;
 use crate::model::Site;
@@ -80,10 +87,12 @@ pub struct IsiHosts {
     pub encoding: Encoding,
 }
 
+#[cfg(windows)]
 const CP_ACP: u32 = 0;
 
 // Fitur Win32_Globalization tidak ada di Cargo.toml; dua fungsi ini cukup
 // dinyatakan sendiri (kernel32 selalu tertaut).
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn MultiByteToWideChar(cp: u32, flags: u32, src: *const u8, n_src: i32, dst: *mut u16, n_dst: i32) -> i32;
@@ -99,6 +108,7 @@ extern "system" {
     ) -> i32;
 }
 
+#[cfg(windows)]
 fn ansi_ke_teks(b: &[u8]) -> String {
     if b.is_empty() {
         return String::new();
@@ -114,6 +124,7 @@ fn ansi_ke_teks(b: &[u8]) -> String {
     }
 }
 
+#[cfg(windows)]
 fn teks_ke_ansi(s: &str) -> Vec<u8> {
     if s.is_empty() {
         return Vec::new();
@@ -133,6 +144,29 @@ fn teks_ke_ansi(s: &str) -> Vec<u8> {
         b
     }
 }
+
+/// macOS tidak punya codepage ANSI sistem; /etc/hosts lazimnya ASCII/UTF-8.
+/// Berkas yang bukan UTF-8 sah dibaca sebagai Latin-1: tiap byte satu
+/// aksara U+0000..U+00FF, jadi ditulis balik BYTE DEMI BYTE sama (pelajaran
+/// "komentar ANSI jadi U+FFFD" di atas tetap berlaku).
+#[cfg(unix)]
+fn ansi_ke_teks(b: &[u8]) -> String {
+    b.iter().map(|&c| c as char).collect()
+}
+
+/// Kebalikan [`ansi_ke_teks`]; aksara di luar Latin-1 (hanya mungkin dari
+/// nama situs, yang sudah disaring ASCII) jadi '?'.
+#[cfg(unix)]
+fn teks_ke_ansi(s: &str) -> Vec<u8> {
+    s.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect()
+}
+
+/// Akhir baris berkas hosts: CRLF di Windows (konvensi berkas hosts
+/// Windows, seperti `AtomicFile.WriteAllLines`), LF di macOS.
+#[cfg(windows)]
+pub const EOL: &str = "\r\n";
+#[cfg(unix)]
+pub const EOL: &str = "\n";
 
 /// UTF-8 (dengan BOM bila ada) bila isinya UTF-8 yang sah, selain itu ANSI.
 pub fn deteksi_encoding(b: &[u8]) -> Encoding {
@@ -177,12 +211,13 @@ pub fn urai(b: &[u8]) -> IsiHosts {
     IsiHosts { baris: pecah_baris(teks), encoding }
 }
 
-/// Seperti `AtomicFile.WriteAllLines`: tiap baris diakhiri CRLF.
+/// Seperti `AtomicFile.WriteAllLines`: tiap baris diakhiri [`EOL`] (CRLF di
+/// Windows, LF di macOS).
 pub fn susun(baris: &[String], encoding: Encoding) -> Vec<u8> {
     let mut s = String::new();
     for l in baris {
         s.push_str(l);
-        s.push_str("\r\n");
+        s.push_str(EOL);
     }
     match encoding {
         Encoding::Ansi => teks_ke_ansi(&s),
@@ -228,8 +263,13 @@ pub enum GalatHosts {
 impl GalatHosts {
     pub fn pesan(&self) -> Pesan {
         match self {
+            #[cfg(windows)]
             GalatHosts::TidakBerhak => Pesan::baru(
                 "Berkas hosts tidak bisa ditulis - jalankan Phoron sebagai Administrator atau matikan \"Sinkronkan berkas hosts Windows\" di Pengaturan.",
+            ),
+            #[cfg(unix)]
+            GalatHosts::TidakBerhak => Pesan::baru(
+                "Berkas hosts tidak bisa ditulis - butuh izin administrator macOS, atau matikan \"Sinkronkan berkas hosts\" di Pengaturan.",
             ),
             GalatHosts::TidakTerbaca(e) => Pesan::dengan(
                 "Berkas hosts tidak bisa dibaca, jadi sengaja tidak ditulis ulang: {0} Menulisnya dari bacaan yang gagal akan membuang seluruh baris milik Anda.",
@@ -445,8 +485,29 @@ where
     pastikan_masuk_akal(&awal.baris, &baru)?;
     cadangkan(&awal.baris)?;
     atomic_file::write_all_bytes(&paths::hosts_file(), &susun(&baru, awal.encoding)).map_err(galat_tulis)?;
+    segarkan_dns();
     Ok(true)
 }
+
+/// macOS menyinggahkan hasil /etc/hosts (mDNSResponder): tanpa ini nama
+/// baru baru terjawab sesudah singgahan kedaluwarsa. Hanya untuk berkas
+/// hosts sistem (uji memakai berkas sementara), dan gagal diam-diam:
+/// `killall -HUP` butuh root, yang memang dimiliki pembantu `--sinkron-hosts`.
+#[cfg(unix)]
+fn segarkan_dns() {
+    use std::process::{Command, Stdio};
+    let f = paths::hosts_file();
+    if f != Path::new("/private/etc/hosts") && f != Path::new("/etc/hosts") {
+        return;
+    }
+    for (exe, args) in [("/usr/bin/dscacheutil", &["-flushcache"][..]), ("/usr/bin/killall", &["-HUP", "mDNSResponder"][..])] {
+        let _ = Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+}
+
+/// Windows membaca ulang berkas hosts sendiri.
+#[cfg(windows)]
+fn segarkan_dns() {}
 
 /// Kosongkan blok Phoron.
 pub fn clear() -> Result<bool, GalatHosts> {
@@ -478,8 +539,39 @@ pub fn sinkron_situs(auto_vhost: bool, situs: &[Site], peringatan: &mut Vec<Pesa
 pub fn folder_cadangan() -> PathBuf {
     let p = paths::data().join("hosts-backup");
     let _ = std::fs::create_dir_all(&p);
+    serahkan_ke_pemilik_akar(&p);
     p
 }
+
+/// macOS: pembantu `--sinkron-hosts` berjalan sebagai root (osascript),
+/// sehingga folder dan cadangan yang dibuatnya akan milik root - dan UI yang
+/// berjalan sebagai pengguna tidak bisa lagi memangkas atau memulihkannya.
+/// Kembalikan ke pemilik akar Phoron. Tanpa root: tidak ada yang perlu
+/// diubah. Gagal diam-diam (cadangannya sendiri sudah tertulis).
+#[cfg(unix)]
+fn serahkan_ke_pemilik_akar(p: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    if !crate::tulis::is_admin() {
+        return;
+    }
+    let Ok(m) = std::fs::metadata(paths::root()) else { return };
+    if m.uid() == 0 {
+        return;
+    }
+    let _ = std::os::unix::fs::lchown(p, Some(m.uid()), Some(m.gid()));
+    if p.is_dir() {
+        // `<akar>/data` bisa ikut baru dibuat pembantu.
+        if let Some(induk) = p.parent() {
+            if std::fs::metadata(induk).is_ok_and(|i| i.uid() == 0) {
+                let _ = std::os::unix::fs::lchown(induk, Some(m.uid()), Some(m.gid()));
+            }
+        }
+    }
+}
+
+/// Windows: pembantu ber-Administrator menulis sebagai pengguna yang sama.
+#[cfg(windows)]
+fn serahkan_ke_pemilik_akar(_p: &Path) {}
 
 #[derive(Debug, Clone)]
 pub struct Cadangan {
@@ -528,6 +620,7 @@ fn sama_isi(path: &Path, lines: &[String]) -> bool {
 /// Salin hosts ke cadangan byte demi byte. Atribut ReadOnly yang ikut tersalin
 /// dari hosts dilepas: cadangan milik Phoron, dan cadangan read-only tidak
 /// bisa dipangkas (di C# `File.Delete`-nya gagal diam-diam, cadangan menumpuk).
+#[cfg(windows)]
 fn salin_cadangan(hosts: &Path, tujuan: &Path) -> io::Result<()> {
     std::fs::copy(hosts, tujuan)?;
     let mut izin = std::fs::metadata(tujuan)?.permissions();
@@ -536,6 +629,21 @@ fn salin_cadangan(hosts: &Path, tujuan: &Path) -> io::Result<()> {
         izin.set_readonly(false);
         std::fs::set_permissions(tujuan, izin)?;
     }
+    Ok(())
+}
+
+/// macOS: sama, tetapi yang dibuka hanya izin tulis pemilik
+/// (`set_readonly(false)` di unix membuka tulis untuk semua orang), lalu
+/// cadangannya diserahkan ke pemilik akar bila ditulis pembantu root.
+#[cfg(unix)]
+fn salin_cadangan(hosts: &Path, tujuan: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::copy(hosts, tujuan)?;
+    let mode = std::fs::metadata(tujuan)?.permissions().mode();
+    if mode & 0o200 == 0 {
+        std::fs::set_permissions(tujuan, std::fs::Permissions::from_mode(mode | 0o200))?;
+    }
+    serahkan_ke_pemilik_akar(tujuan);
     Ok(())
 }
 
@@ -550,6 +658,7 @@ fn cadangkan(awal: &[String]) -> Result<(), GalatHosts> {
                 salin_cadangan(&hosts, &asli)?;
             } else {
                 atomic_file::write_all_bytes(&asli, &susun(awal, Encoding::Utf8))?;
+                serahkan_ke_pemilik_akar(&asli);
             }
             return Ok(());
         }
@@ -568,6 +677,7 @@ fn cadangkan(awal: &[String]) -> Result<(), GalatHosts> {
             salin_cadangan(&hosts, &tujuan)?;
         } else {
             atomic_file::write_all_bytes(&tujuan, &susun(awal, Encoding::Utf8))?;
+            serahkan_ke_pemilik_akar(&tujuan);
         }
         pangkas();
         Ok(())
@@ -596,7 +706,9 @@ pub fn pulihkan(cadangan: &Path) -> Result<(), GalatHosts> {
             cadangkan(&sekarang.baris)?;
         }
     }
-    atomic_file::write_all_bytes(&paths::hosts_file(), &susun(&isi.baris, isi.encoding)).map_err(galat_tulis)
+    atomic_file::write_all_bytes(&paths::hosts_file(), &susun(&isi.baris, isi.encoding)).map_err(galat_tulis)?;
+    segarkan_dns();
+    Ok(())
 }
 
 // ------------------------------------------------------------------ HostsTool
@@ -605,6 +717,66 @@ pub fn pulihkan(cadangan: &Path) -> Result<(), GalatHosts> {
 pub const KELUAR_BERHASIL: i32 = 0;
 pub const KELUAR_TIDAK_BERHAK: i32 = 2;
 pub const KELUAR_GALAT: i32 = 3;
+/// macOS, hanya dari [`sinkron_lewat_admin`]: pengguna menutup dialog sandi
+/// administrator (AppleScript galat -128). Bukan kode pembantu itu sendiri.
+pub const KELUAR_DIBATALKAN: i32 = 4;
+
+/// Penanda kode keluar pembantu di keluaran `do shell script`.
+#[cfg(any(unix, test))]
+const PENANDA_KELUAR: &str = "phoron-keluar:";
+
+/// macOS: jalankan pembantu `<phorond> --sinkron-hosts <akar>` sebagai root
+/// lewat `osascript -e 'do shell script "..." with administrator privileges'`
+/// (dialog sandi macOS; padanan runas/UAC Windows, MAC.md). Mengembalikan
+/// kode keluar pembantu (`KELUAR_BERHASIL/TIDAK_BERHAK/GALAT`) apa adanya,
+/// atau [`KELUAR_DIBATALKAN`] bila dialognya dibatalkan. `Err` bila osascript
+/// tidak bisa dijalankan atau gagal karena hal lain (mis. tanpa sesi GUI).
+///
+/// `do shell script` mengubah kode keluar bukan-nol jadi galat AppleScript
+/// yang hanya tampil sebagai teks, jadi kodenya dicetak sendiri sesudah
+/// pembantu selesai (`; echo phoron-keluar:$?`) dan perintahnya selalu
+/// berakhir 0. Jalur dikutip dua lapis: untuk /bin/sh ([`crate::tulis::kutip_sh`])
+/// lalu untuk literal string AppleScript ([`kutip_applescript`]).
+#[cfg(unix)]
+pub fn sinkron_lewat_admin(exe_phorond: &Path, akar: &Path) -> io::Result<i32> {
+    use crate::tulis::kutip_sh;
+    use std::process::{Command, Stdio};
+    let perintah = format!(
+        "{} --sinkron-hosts {}; echo {PENANDA_KELUAR}$?",
+        kutip_sh(&exe_phorond.to_string_lossy()),
+        kutip_sh(&akar.to_string_lossy())
+    );
+    let skrip = format!("do shell script \"{}\" with administrator privileges", kutip_applescript(&perintah));
+    let o = Command::new("/usr/bin/osascript")
+        .arg("-e")
+        .arg(&skrip)
+        .stdin(Stdio::null())
+        .output()?;
+    if let Some(k) = kode_dari_keluaran(&String::from_utf8_lossy(&o.stdout)) {
+        return Ok(k);
+    }
+    let galat = String::from_utf8_lossy(&o.stderr);
+    // "execution error: User canceled. (-128)"
+    if galat.contains("(-128)") {
+        return Ok(KELUAR_DIBATALKAN);
+    }
+    Err(io::Error::other(format!("osascript gagal ({}): {}", o.status, galat.trim())))
+}
+
+/// Literal string AppleScript: `\` dan `"` di-escape dengan `\`.
+#[cfg(any(unix, test))]
+fn kutip_applescript(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Kode keluar dari keluaran `do shell script` (penanda terakhir; baris
+/// baru di sana bisa berupa \r).
+#[cfg(any(unix, test))]
+fn kode_dari_keluaran(keluaran: &str) -> Option<i32> {
+    let i = keluaran.rfind(PENANDA_KELUAR)?;
+    let angka: String = keluaran[i + PENANDA_KELUAR.len()..].chars().take_while(char::is_ascii_digit).collect();
+    angka.parse().ok()
+}
 
 /// Nama host semua situs di SEMUA profil, tanpa localhost; kosong bila
 /// Virtual Host mati (tidak ada yang akan melayani nama itu).
@@ -642,7 +814,8 @@ pub fn daftarkan_semua() -> Result<Vec<String>, GalatHosts> {
 /// Isi pembantu `--sinkron-hosts`: dijalankan ber-Administrator lewat runas,
 /// menulis hosts, lalu keluar dengan kode ini. Entri hosts menetap, jadi
 /// sesudahnya Phoron boleh jalan sebagai pengguna biasa (autostart lewat
-/// kunci Run selalu tanpa Administrator).
+/// kunci Run selalu tanpa Administrator). macOS: dijalankan sebagai root
+/// lewat [`sinkron_lewat_admin`].
 pub fn sinkron_hosts_saja() -> i32 {
     if !crate::tulis::is_admin() {
         return KELUAR_TIDAK_BERHAK;
@@ -705,6 +878,8 @@ mod uji {
         selesai(&d);
     }
 
+    // Mengunci berkas dari pembaca (share_mode 0) hanya ada di Windows.
+    #[cfg(windows)]
     #[test]
     fn gagal_membaca_berarti_gagal_menulis() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -766,7 +941,7 @@ mod uji {
         assert_eq!(baris_berkas(&h), s(&["127.0.0.1 localhost"]));
         sync(["a.test"]).unwrap();
         let b = fs::read(&h).unwrap();
-        assert!(b.starts_with(b"127.0.0.1 localhost\r\n\r\n# === Phoron mulai ==="));
+        assert!(b.starts_with(format!("127.0.0.1 localhost{EOL}{EOL}# === Phoron mulai ===").as_bytes()));
         selesai(&d);
     }
 
@@ -831,7 +1006,8 @@ mod uji {
         assert!(!sync(std::iter::empty::<&str>()).unwrap());
         assert!(!h.exists());
         assert!(sync(["a.test"]).unwrap());
-        assert_eq!(fs::read(&h).unwrap(), b"\r\n# === Phoron mulai ===\r\n127.0.0.1\ta.test\r\n::1\ta.test\r\n# === Phoron selesai ===\r\n");
+        let harap = "\r\n# === Phoron mulai ===\r\n127.0.0.1\ta.test\r\n::1\ta.test\r\n# === Phoron selesai ===\r\n";
+        assert_eq!(fs::read(&h).unwrap(), harap.replace("\r\n", EOL).as_bytes());
         assert_eq!(fs::read(folder_cadangan().join(NAMA_ASLI)).unwrap(), b"");
         assert!(clear().unwrap());
         assert_eq!(fs::read(&h).unwrap(), b"");
@@ -943,7 +1119,7 @@ mod uji {
         st.auto_vhost = true;
         st.save().unwrap();
         for f in [r"www\blog", r"www\toko", r"lain\api"] {
-            fs::create_dir_all(d.join(f)).unwrap();
+            fs::create_dir_all(paths::gabung(&d, f)).unwrap();
         }
         let mut a = crate::model::Profile { name: "A".into(), ..Default::default() };
         crate::profile_store::save(&mut a).unwrap();
@@ -1030,6 +1206,45 @@ mod uji {
         assert!(sync(std::iter::empty::<&str>()).unwrap());
         let t = fs::read_to_string(&h).unwrap();
         assert!(!t.contains("tokoonline.test") && t.contains("server-kantor"), "{t}");
+        selesai(&d);
+    }
+
+    /// Perintah osascript: jalur berspasi/berkutip tetap satu argumen setelah
+    /// dua lapis kutip (AppleScript lalu /bin/sh), dan kode keluar terbaca
+    /// dari keluaran `do shell script` (baris baru jadi \r).
+    #[test]
+    fn kutip_osascript_dan_kode_keluar() {
+        use crate::tulis::kutip_sh;
+        let exe = r#"/Users/Nama "Saya"/Phoron's.app/phorond"#;
+        let perintah = format!("{} --sinkron-hosts {}", kutip_sh(exe), kutip_sh("/Users/x/Phoron"));
+        let a = kutip_applescript(&perintah);
+        assert!(!a.replace("\\\\", "").replace("\\\"", "").contains('"'), "kutip ganda lolos: {a}");
+        // Kebalikan escape AppleScript, lalu pemecah kata shell.
+        let balik = a.replace("\\\"", "\"").replace("\\\\", "\\");
+        assert_eq!(balik, perintah);
+        assert_eq!(crate::shell::pecah_argumen(&balik), [exe, "--sinkron-hosts", "/Users/x/Phoron"]);
+
+        assert_eq!(kode_dari_keluaran("phoron-keluar:0"), Some(KELUAR_BERHASIL));
+        assert_eq!(kode_dari_keluaran("baris lain\rphoron-keluar:2"), Some(KELUAR_TIDAK_BERHAK));
+        assert_eq!(kode_dari_keluaran("phoron-keluar:9\rphoron-keluar:3\r"), Some(KELUAR_GALAT));
+        assert_eq!(kode_dari_keluaran(""), None);
+        assert_eq!(kode_dari_keluaran("phoron-keluar:"), None);
+        assert!(![KELUAR_BERHASIL, KELUAR_TIDAK_BERHAK, KELUAR_GALAT].contains(&KELUAR_DIBATALKAN));
+    }
+
+    /// macOS: hosts bukan UTF-8 dibaca Latin-1 dan ditulis balik byte demi
+    /// byte; berkas hosts LF.
+    #[cfg(unix)]
+    #[test]
+    fn unix_latin1_utuh_dan_lf() {
+        let semua: Vec<u8> = (0x20u8..=0xFF).filter(|b| *b != 0x7F).collect();
+        assert_eq!(teks_ke_ansi(&ansi_ke_teks(&semua)), semua);
+        let (_g, d, h) = siapkan("hosts-unix");
+        fs::write(&h, b"# caf\xE9\n127.0.0.1 localhost\n").unwrap();
+        assert!(sync(["a.test"]).unwrap());
+        let b = fs::read(&h).unwrap();
+        assert!(b.starts_with(b"# caf\xE9\n127.0.0.1 localhost\n\n# === Phoron mulai ===\n"), "{b:?}");
+        assert!(!b.contains(&b'\r'));
         selesai(&d);
     }
 

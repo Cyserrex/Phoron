@@ -15,18 +15,35 @@
 //!
 //! Beda dari versi C#: PID diambil dari `GetExtendedTcpTable`, tabel yang
 //! sama yang dipakai `netstat`, tanpa menjalankan proses anak.
+//!
+//! macOS: libproc (`proc_pidinfo(PROC_PIDLISTFDS)` + `proc_pidfdinfo(
+//! PROC_PIDFDSOCKETINFO)`), cara yang sama dipakai `lsof`. Tanpa root hanya
+//! soket milik pengguna sendiri yang terbaca, jadi bila tak ada pemegang
+//! yang ketemu, port dicoba di-bind: gagal `AddrInUse` = terpakai oleh
+//! proses tak dikenal (PID 0).
 
 use crate::model::Profile;
 use crate::protokol::Pesan;
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
+#[cfg(windows)]
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
 };
+#[cfg(windows)]
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+pub(crate) use unix::jalur_proses;
+#[cfg(unix)]
+use unix::{nama_proses, pemegang};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Usage {
@@ -53,6 +70,7 @@ impl Usage {
 }
 
 /// Isi tabel listener untuk satu keluarga alamat: (port, pid).
+#[cfg(windows)]
 fn tabel(af: u32) -> Vec<(u16, u32)> {
     let mut ukuran: u32 = 0;
     let mut buf: Vec<u8> = Vec::new();
@@ -99,6 +117,7 @@ fn tabel(af: u32) -> Vec<(u16, u32)> {
     Vec::new()
 }
 
+#[cfg(windows)]
 fn pemegang(port: u16) -> Option<u32> {
     tabel(AF_INET as u32)
         .into_iter()
@@ -112,6 +131,7 @@ pub fn is_free(port: u16) -> bool {
 }
 
 /// Jalur exe sebuah proses; "" untuk proses yang tidak boleh kita buka.
+#[cfg(windows)]
 pub(crate) fn jalur_proses(pid: u32) -> String {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -131,6 +151,7 @@ pub(crate) fn jalur_proses(pid: u32) -> String {
 
 /// Nama proses dari daftar proses sistem - tetap ada walau jalurnya tertutup
 /// (proses milik SYSTEM atau berhak lebih tinggi).
+#[cfg(windows)]
 fn nama_proses(pid: u32) -> String {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -207,6 +228,7 @@ mod uji {
     use super::*;
     use std::net::TcpListener;
 
+    #[cfg(windows)]
     #[test]
     fn listener_sendiri_terdeteksi_dengan_pid_dan_nama() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -217,6 +239,21 @@ mod uji {
         let diri = std::env::current_exe().unwrap();
         assert_eq!(u.jalur.to_lowercase(), diri.to_string_lossy().to_lowercase());
         assert!(!u.process_name.is_empty() && !u.process_name.to_lowercase().ends_with(".exe"));
+        drop(l);
+        assert!(is_free(port));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_listener_sendiri_terdeteksi_dengan_pid_dan_nama() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let u = check(port);
+        assert!(u.in_use);
+        assert_eq!(u.pid, std::process::id());
+        let diri = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(std::fs::canonicalize(&u.jalur).unwrap(), diri);
+        assert!(!u.process_name.is_empty());
         drop(l);
         assert!(is_free(port));
     }

@@ -12,7 +12,7 @@
 //! - `mysql_native_password` (SHA1);
 //! - `caching_sha2_password`: fast auth, dan full auth TANPA TLS dengan
 //!   meminta kunci publik RSA server lalu mengenkripsi sandi (RSA-OAEP SHA1,
-//!   lewat CNG Windows);
+//!   lewat CNG Windows; di macOS crate `rsa` + `sha1`);
 //! - AuthSwitchRequest di antara keduanya.
 //!
 //! Plugin lain -> galat, pemanggil jatuh ke mysqladmin.
@@ -20,6 +20,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
+#[cfg(windows)]
 use windows_sys::Win32::Security::Cryptography::{
     BCryptCloseAlgorithmProvider, BCryptDestroyKey, BCryptEncrypt, BCryptHash, BCryptOpenAlgorithmProvider,
     CryptDecodeObjectEx, CryptImportPublicKeyInfoEx2, CryptStringToBinaryW, BCRYPT_ALG_HANDLE, BCRYPT_KEY_HANDLE,
@@ -36,11 +37,13 @@ const COM_QUERY: u8 = 0x03;
 const NATIVE: &str = "mysql_native_password";
 const SHA2: &str = "caching_sha2_password";
 
+#[cfg(windows)]
 fn lebar(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// SHA1/SHA256 lewat CNG. `alg` = "SHA1" atau "SHA256".
+#[cfg(windows)]
 fn hash(alg: &str, bagian: &[&[u8]]) -> Vec<u8> {
     let data: Vec<u8> = bagian.concat();
     let n = if alg == "SHA1" { 20 } else { 32 };
@@ -59,6 +62,31 @@ fn hash(alg: &str, bagian: &[&[u8]]) -> Vec<u8> {
         }
     }
     out
+}
+
+/// SHA1/SHA256 di macOS lewat crate `sha1`/`sha2` (murni Rust, tanpa
+/// unsafe). `alg` = "SHA1" atau "SHA256"; nama lain -> kosong, sama seperti
+/// CNG yang menolak algoritma tak dikenal.
+#[cfg(unix)]
+fn hash(alg: &str, bagian: &[&[u8]]) -> Vec<u8> {
+    use sha1::Digest;
+    match alg {
+        "SHA1" => {
+            let mut h = sha1::Sha1::new();
+            for b in bagian {
+                h.update(b);
+            }
+            h.finalize().to_vec()
+        }
+        "SHA256" => {
+            let mut h = sha2::Sha256::new();
+            for b in bagian {
+                h.update(b);
+            }
+            h.finalize().to_vec()
+        }
+        _ => Vec::new(),
+    }
 }
 
 fn xor(a: &[u8], b: &[u8]) -> Vec<u8> {
@@ -97,7 +125,26 @@ fn jawab(plugin: &str, sandi: &[u8], scramble: &[u8]) -> Result<Vec<u8>, String>
     }
 }
 
+/// Enkripsi RSA-OAEP(SHA1) dengan kunci publik PEM ("BEGIN PUBLIC KEY"),
+/// lewat crate `rsa`. Hanya enkripsi dengan kunci publik - celah waktu
+/// dekripsi crate itu (RUSTSEC-2023-0071) tidak menyentuh jalur ini. PEM
+/// PKCS#1 ("BEGIN RSA PUBLIC KEY") ikut diterima sebagai cadangan.
+#[cfg(unix)]
+fn rsa_oaep(pem: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
+    use rsa::pkcs1::DecodeRsaPublicKey;
+    use rsa::pkcs8::DecodePublicKey;
+    let teks = String::from_utf8_lossy(pem);
+    let teks = teks.trim_end_matches('\0').trim();
+    let kunci = rsa::RsaPublicKey::from_public_key_pem(teks)
+        .or_else(|_| rsa::RsaPublicKey::from_pkcs1_pem(teks))
+        .map_err(|_| "kunci publik server tidak terbaca".to_string())?;
+    kunci
+        .encrypt(&mut rsa::rand_core::OsRng, rsa::Oaep::new::<sha1::Sha1>(), data)
+        .map_err(|e| format!("enkripsi RSA gagal ({e})"))
+}
+
 /// Enkripsi RSA-OAEP(SHA1) dengan kunci publik PEM ("BEGIN PUBLIC KEY").
+#[cfg(windows)]
 fn rsa_oaep(pem: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
     let w: Vec<u16> = String::from_utf8_lossy(pem).trim_end_matches('\0').encode_utf16().collect();
     // SAFETY: setiap buffer berukuran sesuai yang dilaporkan API; memori dan

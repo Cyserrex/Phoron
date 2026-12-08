@@ -8,9 +8,12 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileAttributesW, ReplaceFileW, SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN,
     FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM,
@@ -31,10 +34,12 @@ pub fn write_all_text(path: &Path, isi: &str) -> io::Result<()> {
     write_all_bytes(path, isi.as_bytes())
 }
 
+#[cfg(windows)]
 pub(crate) fn lebar(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain(Some(0)).collect()
 }
 
+#[cfg(windows)]
 pub fn write_all_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if path.as_os_str().is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "path kosong"));
@@ -116,6 +121,86 @@ pub fn write_all_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     hasil
 }
 
+/// macOS: tulis ke berkas sementara di folder yang sama, `fsync`
+/// (F_FULLFSYNC lewat `sync_all`), lalu `rename` - atomik di APFS/HFS+.
+///
+/// - Tujuan berupa symlink diikuti: yang diganti berkas aslinya, bukan
+///   symlink-nya ditimpa berkas biasa (`/etc/hosts` -> `/private/etc/hosts`).
+/// - Mode dan pemilik tujuan dipertahankan (hosts = root:wheel 0644).
+///   Mengganti pemilik hanya berhasil bila kita root (pembantu hosts);
+///   selain itu kegagalannya didiamkan - berkas milik kita sendiri memang
+///   tidak perlu diganti pemiliknya.
+/// - Folder di-fsync sesudah rename supaya penggantian nama itu sendiri
+///   bertahan saat listrik padam.
+#[cfg(unix)]
+pub fn write_all_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    if path.as_os_str().is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "path kosong"));
+    }
+    let path = ikuti_symlink(path);
+    let path = path.as_path();
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(akhiran_tmp());
+    let tmp = PathBuf::from(tmp);
+    let lama = fs::metadata(path).ok();
+
+    let hasil = (|| -> io::Result<()> {
+        {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(lama.as_ref().map(|m| m.mode() & 0o7777).unwrap_or(0o666))
+                .open(&tmp)?;
+            if let Some(m) = &lama {
+                // mode() di atas masih dipotong umask; setel ulang persis.
+                fs::set_permissions(&tmp, fs::Permissions::from_mode(m.mode() & 0o7777))?;
+                // SAFETY: geteuid/getegid tidak pernah gagal.
+                let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+                if m.uid() != uid || m.gid() != gid {
+                    let _ = std::os::unix::fs::chown(&tmp, Some(m.uid()), Some(m.gid()));
+                }
+            }
+            f.write_all(bytes)?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, path)?;
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            if let Ok(d) = fs::File::open(dir) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
+    })();
+
+    if tmp.exists() {
+        let _ = fs::remove_file(&tmp);
+    }
+    hasil
+}
+
+/// Ikuti rantai symlink sampai berkas biasa (atau jalur yang belum ada).
+/// Dibatasi 16 langkah supaya symlink melingkar tidak menggantung.
+#[cfg(unix)]
+fn ikuti_symlink(path: &Path) -> PathBuf {
+    let mut p = path.to_path_buf();
+    for _ in 0..16 {
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => match fs::read_link(&p) {
+                Ok(t) if t.is_absolute() => p = t,
+                Ok(t) => p = p.parent().map(|d| d.join(&t)).unwrap_or(t),
+                Err(_) => break,
+            },
+            _ => break,
+        }
+    }
+    p
+}
+
 /// Pindahkan berkas yang isinya tidak masuk akal ke samping, dan kembalikan
 /// nama barunya. Dipakai sebelum menimpa berkas yang terbaca cacat: menimpanya
 /// begitu saja membuang sisa setelan yang masih selamat.
@@ -193,6 +278,26 @@ mod uji {
         let b = karantina(&f, "rusak").unwrap();
         assert_ne!(a, b);
         assert!(!f.exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_mode_dipertahankan_dan_symlink_diikuti() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = sandbox("unix-mode");
+        let asli = d.join("asli");
+        fs::write(&asli, "lama").unwrap();
+        fs::set_permissions(&asli, fs::Permissions::from_mode(0o640)).unwrap();
+        let tautan = d.join("tautan");
+        std::os::unix::fs::symlink("asli", &tautan).unwrap();
+
+        write_all_text(&tautan, "baru").unwrap();
+        assert!(fs::symlink_metadata(&tautan).unwrap().file_type().is_symlink(), "symlink tertimpa");
+        assert_eq!(fs::read_to_string(&asli).unwrap(), "baru");
+        assert_eq!(fs::metadata(&asli).unwrap().permissions().mode() & 0o7777, 0o640);
+        // Tidak ada sisa berkas sementara.
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
         fs::remove_dir_all(&d).unwrap();
     }
 }

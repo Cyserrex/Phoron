@@ -42,11 +42,15 @@ fn catat_berubah(path: &Path) {
     let beranda = beranda_folder();
     let a = path.to_string_lossy().to_lowercase();
     let b = beranda.to_string_lossy().to_lowercase();
-    if a.starts_with(&(b.trim_end_matches('\\').to_string() + "\\")) {
+    // MAIN_SEPARATOR = '\' di Windows (perilaku lama), '/' di macOS.
+    let pemisah = std::path::MAIN_SEPARATOR;
+    if a.starts_with(&(b.trim_end_matches(pemisah).to_string() + &pemisah.to_string())) {
         return;
     }
     let nama = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if nama == "my.ini" {
+    // macOS: config MySQL boleh bernama my.cnf (`--defaults-file`, MAC.md).
+    let db = nama == "my.ini" || (cfg!(unix) && nama == "my.cnf");
+    if db {
         VERSI_DB.fetch_add(1, Ordering::AcqRel);
     } else {
         VERSI_WEB.fetch_add(1, Ordering::AcqRel);
@@ -55,11 +59,12 @@ fn catat_berubah(path: &Path) {
 
 /// Tulis hanya bila isinya berubah; kembalikan true bila ditulis.
 ///
-/// Akhir baris dinormalkan ke CRLF seperti versi C#. Pembacaan pembanding boleh
+/// Akhir baris dinormalkan ke CRLF seperti versi C# (macOS: LF, lihat
+/// MAC.md). Pembacaan pembanding boleh
 /// gagal (berkas sedang dipegang httpd): anggap berubah dan tulis - lebih baik
 /// menulis sekali tanpa perlu daripada menggagalkan seluruh penerapan config.
 pub fn write_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
-    let isi = content.replace("\r\n", "\n").replace('\n', "\r\n");
+    let isi = akhir_baris(content);
     if let Ok(lama) = std::fs::read(path) {
         if lama == isi.as_bytes() {
             return Ok(false);
@@ -70,9 +75,36 @@ pub fn write_if_changed(path: &Path, content: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// Normalkan akhir baris berkas tulis: CRLF di Windows.
+#[cfg(windows)]
+pub fn akhir_baris(content: &str) -> String {
+    content.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+/// Normalkan akhir baris berkas tulis: LF di macOS (berkas konfigurasi unix).
+#[cfg(unix)]
+pub fn akhir_baris(content: &str) -> String {
+    content.replace("\r\n", "\n")
+}
+
 /// Proses ini berjalan dengan hak Administrator (token ter-elevasi).
+#[cfg(windows)]
 pub fn is_admin() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+}
+
+/// macOS: proses ini berjalan sebagai root.
+#[cfg(unix)]
+pub fn is_admin() -> bool {
+    // SAFETY: geteuid tidak pernah gagal dan tanpa argumen.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// Kutip satu kata untuk shell POSIX (`/bin/sh`, juga [`crate::shell::pecah_argumen`]):
+/// dibungkus kutip tunggal, kutip tunggal di dalamnya jadi `'\''`. Apa pun
+/// isinya (spasi, `$`, `"`, `\`, baris baru) sampai utuh sebagai SATU argumen.
+pub fn kutip_sh(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 #[cfg(test)]
@@ -85,12 +117,39 @@ mod uji {
         let f = d.join("etc").join("httpd.conf");
         let v0 = versi_konfig_web();
         assert!(write_if_changed(&f, "a\nb\n").unwrap());
+        #[cfg(windows)]
         assert_eq!(std::fs::read(&f).unwrap(), b"a\r\nb\r\n");
+        #[cfg(unix)]
+        assert_eq!(std::fs::read(&f).unwrap(), b"a\nb\n");
         assert!(!write_if_changed(&f, "a\r\nb\r\n").unwrap());
         assert!(versi_konfig_web() > v0);
         let db0 = versi_konfig_db();
         assert!(write_if_changed(&d.join("my.ini"), "x").unwrap());
         assert!(versi_konfig_db() > db0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn kutip_sh_utuh_lewat_pemecah_kata() {
+        assert_eq!(kutip_sh("a b"), "'a b'");
+        assert_eq!(kutip_sh("it's"), r"'it'\''s'");
+        for s in ["/Users/Nama Saya/Phoron", "a'b\"c$d`e\\f", "", "baris\nbaru", "''"] {
+            assert_eq!(crate::shell::pecah_argumen(&format!("x {} y", kutip_sh(s))), ["x", s, "y"], "{s:?}");
+        }
+    }
+
+    /// Berkas beranda tidak menaikkan versi (tidak perlu restart); my.cnf
+    /// macOS dihitung config basis data.
+    #[cfg(unix)]
+    #[test]
+    fn unix_beranda_dikecualikan_dan_my_cnf_basis_data() {
+        let (_g, d) = paths::sandbox_uji("tulis-unix");
+        let (w0, db0) = (versi_konfig_web(), versi_konfig_db());
+        assert!(write_if_changed(&beranda_folder().join("index.php"), "<?php").unwrap());
+        assert_eq!(versi_konfig_web(), w0, "berkas beranda dianggap config web");
+        assert!(write_if_changed(&paths::etc_mysql().join("my.cnf"), "[mysqld]").unwrap());
+        assert!(versi_konfig_db() > db0);
+        assert_eq!(versi_konfig_web(), w0);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

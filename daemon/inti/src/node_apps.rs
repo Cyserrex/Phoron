@@ -51,9 +51,25 @@ impl NodeApp {
         if self.path.is_empty() {
             return "(tanpa nama)".into();
         }
-        let t = self.path.trim_end_matches('\\');
-        t.rsplit('\\').next().unwrap_or(t).to_string()
+        let t = tanpa_ujung(&self.path);
+        #[cfg(windows)]
+        return t.rsplit('\\').next().unwrap_or(t).to_string();
+        // macOS: jalur '/Users/x/web/toko' dulu dikembalikan utuh.
+        #[cfg(unix)]
+        return t.rsplit(['\\', '/']).next().unwrap_or(t).to_string();
     }
+}
+
+/// Jalur proyek tanpa pemisah di ujungnya: '\\' saja di Windows (perilaku
+/// lama), '/' juga di macOS.
+#[cfg(windows)]
+fn tanpa_ujung(s: &str) -> &str {
+    s.trim_end_matches('\\')
+}
+
+#[cfg(unix)]
+fn tanpa_ujung(s: &str) -> &str {
+    s.trim_end_matches(['\\', '/'])
 }
 
 const KEPALA: &str =
@@ -81,7 +97,7 @@ pub fn load_all() -> Vec<NodeApp> {
 pub fn save_all(apps: &[NodeApp]) -> std::io::Result<()> {
     let mut ini = Ini::baru();
     for a in apps.iter().filter(|a| !a.path.trim().is_empty()) {
-        let s = a.path.trim_end_matches('\\');
+        let s = tanpa_ujung(&a.path);
         ini.set(s, "nama", &a.name);
         ini.set(s, "skrip", &a.script);
         ini.set(s, "manager", &a.manager);

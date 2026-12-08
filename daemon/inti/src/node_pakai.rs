@@ -49,8 +49,15 @@ fn berkas() -> PathBuf {
 }
 
 /// C#: `folder.Trim().TrimEnd('\\')`.
+#[cfg(windows)]
 fn kunci(folder: &str) -> &str {
     folder.trim().trim_end_matches('\\')
+}
+
+/// macOS: '/a/b/' dan '/a/b' proyek yang sama.
+#[cfg(unix)]
+fn kunci(folder: &str) -> &str {
+    folder.trim().trim_end_matches(['\\', '/'])
 }
 
 /// Huruf besar per aksara seperti `OrdinalIgnoreCase` (untuk mengurutkan seksi).

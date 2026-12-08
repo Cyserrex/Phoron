@@ -23,6 +23,27 @@ pub const VERSI_PROTOKOL: u32 = 2;
 
 pub const NAMA_PIPE: &str = r"\\.\pipe\phoron";
 
+/// Alamat tempat daemon mendengarkan, dengan akhiran uji opsional.
+///
+/// Windows: nama pipe `\\.\pipe\phoron<akhiran>` (sama dengan [`NAMA_PIPE`]).
+#[cfg(windows)]
+pub fn alamat_daemon(akhiran: Option<&str>) -> String {
+    format!("{NAMA_PIPE}{}", akhiran.unwrap_or(""))
+}
+
+/// Alamat tempat daemon mendengarkan, dengan akhiran uji opsional.
+///
+/// macOS: Unix domain socket. Isi env `PHORON_PIPE` (jalur penuh) menang bila
+/// diset; selain itu `<akar>/tmp/phorond<akhiran>.sock`. Framing JSON per
+/// baris tetap sama dengan pipe Windows (lihat MAC.md).
+#[cfg(unix)]
+pub fn alamat_daemon(akhiran: Option<&str>) -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("PHORON_PIPE").filter(|p| !p.is_empty()) {
+        return std::path::PathBuf::from(p);
+    }
+    crate::paths::tmp().join(format!("phorond{}.sock", akhiran.unwrap_or("")))
+}
+
 /// Batas satu baris. Baris lebih panjang ditolak, bukan ditampung: klien yang
 /// rusak tidak boleh bisa menghabiskan memori daemon.
 pub const BATAS_BARIS: usize = 4 * 1024 * 1024;
@@ -320,6 +341,26 @@ mod uji {
             pesan: Pesan::dengan("Menghentikan {0}", &["httpd"]),
         }));
         assert!(matches!(urai::<DariDaemon>(&k).unwrap(), DariDaemon::Kabar(_)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn alamat_daemon_windows_sama_dengan_nama_pipe() {
+        assert_eq!(alamat_daemon(None), NAMA_PIPE);
+        assert_eq!(alamat_daemon(Some("-uji7")), r"\\.\pipe\phoron-uji7");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn alamat_daemon_unix_di_tmp_akar() {
+        // PHORON_PIPE yang diset dari luar menang; uji ini hanya bermakna
+        // tanpa env itu.
+        if std::env::var_os("PHORON_PIPE").is_some() {
+            return;
+        }
+        let (_g, d) = crate::paths::sandbox_uji("alamat");
+        assert_eq!(alamat_daemon(None), d.join("tmp").join("phorond.sock"));
+        assert_eq!(alamat_daemon(Some("-uji7")), d.join("tmp").join("phorond-uji7.sock"));
     }
 
     #[test]

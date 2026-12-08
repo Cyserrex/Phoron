@@ -1,0 +1,43 @@
+[package]
+name = "phoron_mac"
+description = "UI Phoron untuk macOS: menu bar + jendela (Rust + Slint)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+# Workspace sendiri, seperti prototipe-ui: CI Windows (`cargo test` di daemon/)
+# tidak ikut mengompilasi Slint. Dibangun di runner macOS (lihat
+# daemon/mac/README.md dan README.md di folder ini).
+[workspace]
+
+[[bin]]
+name = "Phoron"
+path = "src/main.rs"
+
+[dependencies]
+phoron_inti = { path = "../inti" }
+serde_json = "1.0.154"
+slint = "1.19.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+# Backend winit Slint dipakai langsung (versinya HARUS sama persis dengan
+# slint di atas) hanya untuk dua setelan macOS yang tidak ada di
+# slint::BackendSelector: tanpa menu aplikasi bawaan (Cmd+Q-nya memanggil
+# terminate: dan melewati "keluar ke daemon") dan activation policy
+# Accessory (tanpa ikon Dock walau dijalankan di luar Phoron.app).
+i-slint-backend-winit = { version = "=1.19.1", features = ["muda"] }
+# 0.26 memakai muda 0.21, sama dengan Slint 1.19: dua salinan muda di satu
+# biner akan mendaftarkan kelas Objective-C bernama sama dua kali.
+tray-icon = "0.26"
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

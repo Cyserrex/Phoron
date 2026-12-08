@@ -22,7 +22,11 @@ pub fn emas() -> PathBuf {
 /// Folder kerja kosong untuk satu uji, di `target\tmp`: jalur panjang biasa,
 /// bukan nama pendek 8.3 seperti yang kadang dipakai `%TEMP%`.
 pub fn kerja(nama: &str) -> PathBuf {
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR").replace('/', "\\")).join(format!("emas-{nama}"));
+    // Windows: garis miring cargo diseragamkan jadi '\' (jalur di emas ber-'\').
+    // macOS: '\' bukan pemisah, jadi jalurnya dipakai apa adanya.
+    let tmp = env!("CARGO_TARGET_TMPDIR");
+    let tmp = if cfg!(windows) { tmp.replace('/', "\\") } else { tmp.to_string() };
+    let d = PathBuf::from(tmp).join(format!("emas-{nama}"));
     hapus(&d);
     fs::create_dir_all(&d).unwrap();
     d
@@ -181,7 +185,8 @@ pub fn pasang_kerangka(nyata: &Path) -> Vec<String> {
             "P" | "T" => sisa.rsplit_once(' ').unwrap(),
             _ => (sisa, ""),
         };
-        let f = nyata.join(rel);
+        // Per bagian: di Windows sama dengan join, di macOS '\' tetap pemisah.
+        let f = rel.split(['\\', '/']).filter(|b| !b.is_empty()).fold(nyata.to_path_buf(), |p, b| p.join(b));
         if jenis == "D" {
             fs::create_dir_all(&f).unwrap();
             continue;

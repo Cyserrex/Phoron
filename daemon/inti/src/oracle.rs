@@ -56,10 +56,40 @@ fn arsitektur_php(php: &BinPackage) -> String {
     if php.arch.is_empty() { arsitektur(&php.main_exe) } else { php.arch.clone() }
 }
 
+/// Berkas client yang dicari di tiap folder, dan pemisah daftar foldernya.
+#[cfg(windows)]
+const BERKAS_CLIENT: &str = "oci.dll";
+#[cfg(windows)]
+const PEMISAH: char = ';';
+
+/// macOS: Instant Client membawa `libclntsh.dylib` (taut ke
+/// `libclntsh.dylib.<mayor>.<minor>`); dyld menemukannya lewat
+/// DYLD_LIBRARY_PATH (MAC.md), jadi folder client diharapkan ada di sana
+/// atau di PATH (petunjuk pemasangan Oracle untuk macOS menyuruh menambahkan
+/// foldernya ke PATH untuk sqlplus).
+#[cfg(unix)]
+const BERKAS_CLIENT: &str = "libclntsh.dylib";
+#[cfg(unix)]
+const PEMISAH: char = ':';
+
+#[cfg(windows)]
 fn path_env(path: Option<&str>) -> String {
     match path {
         Some(p) => p.to_string(),
         None => std::env::var("PATH").unwrap_or_default(),
+    }
+}
+
+/// macOS: DYLD_LIBRARY_PATH lebih dulu (itulah yang dibaca dyld), lalu PATH.
+#[cfg(unix)]
+fn path_env(path: Option<&str>) -> String {
+    match path {
+        Some(p) => p.to_string(),
+        None => {
+            let dyld = std::env::var("DYLD_LIBRARY_PATH").unwrap_or_default();
+            let path = std::env::var("PATH").unwrap_or_default();
+            format!("{dyld}:{path}")
+        }
     }
 }
 
@@ -74,14 +104,14 @@ pub fn periksa(php: Option<&BinPackage>, path: Option<&str>) -> Hasil {
     h.arsitektur_php = arsitektur_php(php);
 
     let daftar = path_env(path);
-    let folder = std::iter::once(php.path.as_str()).chain(daftar.split(';'));
+    let folder = std::iter::once(php.path.as_str()).chain(daftar.split(PEMISAH));
 
     let mut pertama: Option<(String, String)> = None;
     for d in folder {
         if d.trim().is_empty() {
             continue;
         }
-        let calon = gabung(d.trim(), "oci.dll");
+        let calon = gabung(d.trim(), BERKAS_CLIENT);
         if !Path::new(&calon).is_file() {
             continue;
         }
@@ -103,7 +133,24 @@ pub fn periksa(php: Option<&BinPackage>, path: Option<&str>) -> Hasil {
         h.arsitektur = a;
     }
     h.layak = false;
-    h.pesan = Some(match &h.jalur_dll {
+    #[cfg(unix)]
+    let pesan = match &h.jalur_dll {
+        Some(j) => Pesan::dengan(
+            "Oracle Instant Client yang ada di komputer ini ({0}) berarsitektur {1}, \
+             sedangkan PHP {2} berarsitektur {3}. Keduanya HARUS sama, dan tidak ada client \
+             {3} lain di DYLD_LIBRARY_PATH atau PATH. Pasang Instant Client {3} untuk macOS \
+             lalu tambahkan foldernya ke DYLD_LIBRARY_PATH, atau pakai PHP {1}.",
+            &[j, &h.arsitektur, &php.version, &h.arsitektur_php],
+        ),
+        None => Pesan::baru(
+            "Oracle Instant Client (libclntsh.dylib) tidak ditemukan di DYLD_LIBRARY_PATH \
+             maupun PATH, jadi oci8 dan pdo_oci tidak akan bisa dimuat. Pasang Instant \
+             Client untuk macOS yang sesuai arsitektur PHP, lalu tambahkan foldernya ke \
+             DYLD_LIBRARY_PATH.",
+        ),
+    };
+    #[cfg(windows)]
+    let pesan = match &h.jalur_dll {
         Some(j) => Pesan::dengan(
             "Oracle Instant Client yang ada di komputer ini ({0}) berarsitektur {1}, \
              sedangkan PHP {2} berarsitektur {3}. Keduanya HARUS sama, dan tidak ada client \
@@ -121,7 +168,8 @@ pub fn periksa(php: Option<&BinPackage>, path: Option<&str>) -> Hasil {
              bisa dimuat. Pasang Instant Client yang sesuai arsitektur PHP, lalu tambahkan \
              foldernya ke PATH Windows.",
         ),
-    });
+    };
+    h.pesan = Some(pesan);
     h
 }
 
@@ -149,11 +197,11 @@ pub fn folder_untuk<S: AsRef<str>>(php: Option<&BinPackage>, ekstensi: &[S], pat
     }
     let arch_php = arsitektur_php(php);
     let daftar = path_env(path);
-    for d in daftar.split(';') {
+    for d in daftar.split(PEMISAH) {
         if d.trim().is_empty() {
             continue;
         }
-        let calon = gabung(d.trim(), "oci.dll");
+        let calon = gabung(d.trim(), BERKAS_CLIENT);
         if !Path::new(&calon).is_file() || !arsitektur_sepadan(&arsitektur(&calon), &arch_php) {
             continue;
         }
@@ -165,8 +213,31 @@ pub fn folder_untuk<S: AsRef<str>>(php: Option<&BinPackage>, ekstensi: &[S], pat
     None
 }
 
+/// macOS: dylib tidak membawa VERSIONINFO. Versi mayor Instant Client
+/// tertulis di nama berkas aslinya: `libclntsh.dylib` adalah taut ke
+/// `libclntsh.dylib.19.1` (atau `.12.1`, `.23.1`). Tautnya diikuti; nama
+/// tanpa nomor bernilai 0, setara berkas Windows tanpa VERSIONINFO.
+#[cfg(unix)]
+pub fn versi_mayor_berkas(jalur: &str) -> Option<u32> {
+    if !Path::new(jalur).is_file() {
+        return None;
+    }
+    let asli = std::fs::canonicalize(jalur).ok()?;
+    let nama = asli.file_name()?.to_string_lossy().into_owned();
+    Some(mayor_dari_nama(&nama))
+}
+
+/// "libclntsh.dylib.19.1" -> 19; tanpa nomor sesudah ".dylib." -> 0.
+#[cfg(unix)]
+fn mayor_dari_nama(nama: &str) -> u32 {
+    let Some((_, sisa)) = nama.split_once(".dylib.") else { return 0 };
+    let angka: String = sisa.chars().take_while(char::is_ascii_digit).collect();
+    angka.parse().unwrap_or(0)
+}
+
 /// `FileVersionInfo.FileMajorPart`: bagian mayor versi berkas dari sumber daya
 /// VERSIONINFO. Berkas tanpa sumber daya versi bernilai 0, seperti .NET.
+#[cfg(windows)]
 pub fn versi_mayor_berkas(jalur: &str) -> Option<u32> {
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW, VS_FIXEDFILEINFO,
@@ -206,6 +277,7 @@ mod uji {
     use std::fs;
 
     /// Berkas PE terkecil yang cukup untuk dibaca `arsitektur`.
+    #[cfg(windows)]
     fn pe(jalur: &Path, mesin: u16) {
         let mut b = vec![0u8; 0x100];
         b[0] = b'M';
@@ -230,6 +302,7 @@ mod uji {
         assert!(!adalah_ekstensi_oracle("pdo_mysql"));
     }
 
+    #[cfg(windows)]
     #[test]
     fn seluruh_path_ditelusuri_bukan_berhenti_di_yang_pertama() {
         let d = std::env::temp_dir().join(format!("phoron-rs-oracle-{}", std::process::id()));
@@ -259,6 +332,7 @@ mod uji {
         let _ = fs::remove_dir_all(&d);
     }
 
+    #[cfg(windows)]
     #[test]
     fn client_dicari_menurut_versi_ekstensi() {
         let p = php(Path::new(r"Z:\tidak-ada"));
@@ -273,5 +347,50 @@ mod uji {
         // DLL sistem punya versi: kernel32 pasti >= 6.
         let k32 = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()) + r"\System32\kernel32.dll";
         assert!(versi_mayor_berkas(&k32).unwrap() >= 6);
+    }
+
+    /// Mach-O tipis terkecil yang cukup untuk dibaca `arsitektur`.
+    #[cfg(unix)]
+    fn macho(jalur: &Path, cpu: u32) {
+        let mut b = 0xFEED_FACFu32.to_le_bytes().to_vec();
+        b.extend_from_slice(&cpu.to_le_bytes());
+        b.extend_from_slice(&[0u8; 24]);
+        fs::create_dir_all(jalur.parent().unwrap()).unwrap();
+        fs::write(jalur, b).unwrap();
+    }
+
+    /// Instant Client macOS: libclntsh.dylib (taut ke berkas bernomor versi)
+    /// dicari di seluruh daftar folder, arsitekturnya dari Mach-O, dan versi
+    /// mayornya dari nama berkas asli.
+    #[cfg(unix)]
+    #[test]
+    fn instant_client_macos_dari_libclntsh() {
+        use std::os::unix::fs::symlink;
+        let (_g, d) = crate::paths::folder_uji("oracle-mac");
+        let mut p = php(&d.join("php"));
+        p.arch = "arm64".into();
+        macho(&d.join("ic-intel/libclntsh.dylib.19.1"), 0x0100_0007);
+        symlink("libclntsh.dylib.19.1", d.join("ic-intel/libclntsh.dylib")).unwrap();
+        macho(&d.join("ic-arm/libclntsh.dylib.23.1"), 0x0100_000C);
+        symlink("libclntsh.dylib.23.1", d.join("ic-arm/libclntsh.dylib")).unwrap();
+        let intel = d.join("ic-intel").to_string_lossy().into_owned();
+        let arm = d.join("ic-arm").to_string_lossy().into_owned();
+
+        let h = periksa(Some(&p), Some(&format!("{intel}::{arm}")));
+        assert!(h.layak, "client arm64 di belakang tetap ditemukan");
+        assert_eq!(h.arsitektur, "arm64");
+        let h = periksa(Some(&p), Some(&intel));
+        assert!(!h.layak && h.ada());
+        assert_eq!(h.pesan.unwrap().args[1], "x86_64");
+        let h = periksa(Some(&p), Some(""));
+        assert!(!h.layak && !h.ada() && h.pesan.is_some());
+
+        assert_eq!(versi_mayor_berkas(&format!("{arm}/libclntsh.dylib")), Some(23));
+        assert_eq!(versi_mayor_berkas(&format!("{intel}/libclntsh.dylib")), Some(19));
+        assert_eq!(versi_mayor_berkas(&format!("{arm}/tidak-ada.dylib")), None);
+        assert_eq!(mayor_dari_nama("libclntsh.dylib"), 0);
+        assert_eq!(folder_untuk(Some(&p), &["oci8_19"], Some(&format!("{intel}:{arm}"))), Some(arm.clone()));
+        assert_eq!(folder_untuk(Some(&p), &["oci8_19"], Some(&intel)), None, "arsitektur beda");
+        assert_eq!(folder_untuk(Some(&p), &["mbstring"], Some(&arm)), None);
     }
 }

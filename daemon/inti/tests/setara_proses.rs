@@ -7,6 +7,9 @@
 //! Emasnya BEKU sejak Core C# dihapus (1.43); mengubahnya dengan sengaja:
 //! `tests/emas/README.md`, "Memperbarui emas".
 
+// Portabel: yang diuji murni olahan teks (log_file tetap menulis CRLF di
+// macOS, pengenalan keluaran Node), dan emas proses tidak memuat jalur.
+
 mod bantu;
 
 use phoron_inti::{log_file, node_runner};

@@ -67,6 +67,8 @@ pub enum ItemMenu {
 }
 
 impl ItemMenu {
+    // Menu baki hanya ada di daemon Windows (menu bar macOS milik UI).
+    #[cfg_attr(unix, allow(dead_code))]
     pub fn biasa(teks: &str, perintah: Perintah) -> ItemMenu {
         ItemMenu::Perintah { teks: teks.into(), perintah, aktif: true, tercentang: false }
     }
@@ -80,6 +82,8 @@ pub trait Pelaksana: Send + Sync + 'static {
     /// utas utama SETIAP kali menu dibuka, jadi isinya selalu segar (proyek
     /// Node, situs terakhir, profil). Harus cepat: jangan menyentuh cakram
     /// atau jaringan di sini, baca dari keadaan yang sudah ada di memori.
+    // Menu baki hanya ada di daemon Windows (menu bar macOS milik UI).
+    #[cfg_attr(unix, allow(dead_code))]
     fn menu_baki(&self) -> Vec<ItemMenu> {
         vec![
             ItemMenu::biasa("Nyalakan semua", Perintah::NyalakanSemua),
@@ -94,6 +98,8 @@ pub trait Pelaksana: Send + Sync + 'static {
 
     /// Teks menu bawaan daemon ("Buka Phoron", "Keluar") dalam bahasa
     /// antarmuka pengguna. `kunci` = teks Indonesia.
+    // macOS: tanpa baki dan tanpa MulaiUlangAdmin, jadi tidak dipanggil.
+    #[cfg_attr(unix, allow(dead_code))]
     fn teks(&self, kunci: &str) -> String {
         kunci.to_string()
     }
@@ -102,6 +108,8 @@ pub trait Pelaksana: Send + Sync + 'static {
     /// ber-Administrator (`MulaiUlangAdmin`). Bentuk tiap butir bebas milik
     /// Engine (mis. "web", "db", "node:<path>"), asal tanpa karakter `|`
     /// (pemisah di baris perintah; tidak mungkin muncul di jalur Windows).
+    // macOS: tanpa baki dan tanpa MulaiUlangAdmin, jadi tidak dipanggil.
+    #[cfg_attr(unix, allow(dead_code))]
     fn layanan_hidup(&self) -> Vec<String> {
         Vec::new()
     }

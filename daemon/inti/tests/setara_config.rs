@@ -13,6 +13,9 @@
 //! dengan yang dipakai C# - lalu seluruh berkas dibandingkan byte demi byte
 //! dengan csharp\<kasus>.
 
+// Berkas emas ditulis Core C# di Windows (CRLF, jalur Windows); khusus Windows.
+#![cfg(windows)]
+
 mod bantu;
 
 use phoron_inti::config::{self, Kolam, Opsi};

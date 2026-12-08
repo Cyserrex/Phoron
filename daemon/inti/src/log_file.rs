@@ -47,8 +47,23 @@ pub const SIMPAN_LAMA: u32 = 3;
 /// berjalan, dan pembantu ber-admin tidak menulis log.
 static KUNCI: Mutex<()> = Mutex::new(());
 
+#[cfg(windows)]
 const ERROR_SHARING_VIOLATION: i32 = 32;
+#[cfg(windows)]
 const ERROR_LOCK_VIOLATION: i32 = 33;
+
+/// Berkas dipegang sesaat oleh pembaca lain (pelanggaran berbagi Windows).
+#[cfg(windows)]
+fn dipegang_sesaat(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION))
+}
+
+/// macOS tidak punya kunci berbagi: pembaca tidak pernah menghalangi
+/// penulis, dan kode galat 32/33 di sana berarti hal lain (EPIPE/EDOM).
+#[cfg(unix)]
+fn dipegang_sesaat(_e: &std::io::Error) -> bool {
+    false
+}
 
 /// Tambahkan satu baris ke berkas log, memutar berkas lebih dulu bila sudah
 /// mencapai batas. Tidak pernah gagal ke pemanggil.
@@ -68,7 +83,7 @@ pub fn tambah(path: &Path, baris: &str) {
         let hasil = OpenOptions::new().append(true).create(true).open(path).and_then(|mut f| f.write_all(&isi));
         match hasil {
             Ok(()) => return,
-            Err(e) if matches!(e.raw_os_error(), Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)) => {
+            Err(e) if dipegang_sesaat(&e) => {
                 // Dipegang sesaat oleh pembaca lain; sebentar lagi biasanya lepas.
                 std::thread::sleep(Duration::from_millis(15));
             }
@@ -189,6 +204,9 @@ mod uji {
         let _ = fs::remove_dir_all(&d);
     }
 
+    // share_mode hanya ada di Windows; di macOS berkas yang sedang dibuka
+    // tetap bisa ditulis dan digeser, jadi kasus ini tidak muncul.
+    #[cfg(windows)]
     #[test]
     fn menulis_saat_berkas_dibuka_pembaca() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -202,6 +220,9 @@ mod uji {
         let _ = fs::remove_dir_all(&d);
     }
 
+    // share_mode hanya ada di Windows; di macOS berkas yang sedang dibuka
+    // tetap bisa ditulis dan digeser, jadi kasus ini tidak muncul.
+    #[cfg(windows)]
     #[test]
     fn rotasi_gagal_tetap_menulis() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -216,6 +237,26 @@ mod uji {
         drop(pembaca);
         tambah(&f, "sekarang berputar");
         assert_eq!(fs::read_to_string(&f).unwrap(), "sekarang berputar\r\n");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// macOS: pembaca yang memegang berkas tidak menghalangi penulisan maupun
+    /// rotasi. Pembaca tetap memegang isi lama (inode yang sama, kini `.1`).
+    #[cfg(unix)]
+    #[test]
+    fn unix_pembaca_tidak_menghalangi_rotasi() {
+        use std::io::Read;
+        let (_f, d) = folder("pembaca-unix");
+        let f = d.join("phoron.log");
+        fs::write(&f, vec![b'a'; BATAS_BYTES as usize]).unwrap();
+        let mut pembaca = fs::File::open(&f).unwrap();
+        tambah(&f, "sesudah putaran");
+        assert_eq!(fs::read_to_string(&f).unwrap(), "sesudah putaran\r\n");
+        assert_eq!(panjang(&ke(&f, 1)), BATAS_BYTES);
+        let mut awal = [0u8; 4];
+        pembaca.read_exact(&mut awal).unwrap();
+        assert_eq!(&awal, b"aaaa");
+        drop(pembaca);
         let _ = fs::remove_dir_all(&d);
     }
 

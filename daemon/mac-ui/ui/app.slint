@@ -1,0 +1,1199 @@
+// UI Phoron untuk macOS: jendela utama bersidebar dan jendela Pengaturan.
+// Hanya tampilan: semua data diisi dari Rust (src/aplikasi.rs), semua aksi
+// dikirim balik lewat callback. Menu bar (ikon + menu) dibuat di Rust dengan
+// crate tray-icon, bukan di sini.
+
+import { Button, ComboBox, LineEdit, ListView, Palette, ScrollView, Switch } from "std-widgets.slint";
+
+// status: 0 berhenti, 1 menyalakan, 2 jalan, 3 mematikan, 4 gagal
+export struct Kartu {
+    judul: string,
+    versi: string,
+    sub: string,
+    status: int,
+    status-teks: string,
+}
+
+export struct SitusBaris {
+    nama: string,
+    url: string,
+    folder: string,
+    // "Aktif" / "Belum" (nama .test di /etc/hosts)
+    hosts: string,
+    di-hosts: bool,
+}
+
+export struct NodeBaris {
+    nama: string,
+    rinci: string,
+    url: string,
+    berjalan: bool,
+}
+
+export struct ProfilBaris {
+    nama: string,
+    rinci: string,
+    aktif: bool,
+}
+
+export struct PaketBaris {
+    jenis: string,
+    versi: string,
+    jalur: string,
+}
+
+global Gaya {
+    out property <length> sisi: 210px;
+    out property <string> mono: "Menlo";
+    out property <brush> redup: Palette.foreground.transparentize(45%);
+    out property <brush> garis: Palette.border;
+}
+
+component Titik inherits Rectangle {
+    in property <int> status;
+    in property <length> ukuran: 10px;
+    width: ukuran;
+    height: ukuran;
+    border-radius: ukuran / 2;
+    background: status == 2 ? #1f9d55
+        : status == 4 ? #d64545
+        : (status == 1 || status == 3) ? #d9a21b
+        : #9a9ca1;
+}
+
+component Panel inherits Rectangle {
+    background: Palette.alternate-background;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Gaya.garis;
+}
+
+component Judul inherits Text {
+    font-size: 11px;
+    font-weight: 600;
+    color: Gaya.redup;
+}
+
+component Redup inherits Text {
+    font-size: 12px;
+    color: Gaya.redup;
+    wrap: word-wrap;
+}
+
+component Mono inherits Text {
+    font-family: Gaya.mono;
+    font-size: 11px;
+}
+
+component KartuLayanan inherits VerticalLayout {
+    in property <Kartu> data;
+    spacing: 3px;
+    Judul { text: data.judul; }
+    Text { text: data.versi; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+    Redup { text: data.sub; font-size: 11px; }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Titik { status: data.status; ukuran: 8px; y: (parent.height - self.height) / 2; }
+        Redup { text: data.status-teks; font-size: 11px; }
+    }
+}
+
+component ItemSisi inherits Rectangle {
+    in property <string> teks;
+    in property <bool> aktif;
+    callback klik;
+    height: 28px;
+    border-radius: 6px;
+    background: aktif ? Palette.foreground.transparentize(86%)
+        : sentuh.has-hover ? Palette.foreground.transparentize(94%) : transparent;
+    sentuh := TouchArea {
+        clicked => { root.klik(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        Text {
+            text: root.teks;
+            vertical-alignment: center;
+            font-weight: root.aktif ? 600 : 400;
+        }
+    }
+}
+
+// Baris daftar yang bisa dipilih (situs, Node, profil, paket).
+component BarisPilih inherits Rectangle {
+    in property <bool> terpilih;
+    callback klik;
+    callback klik-ganda;
+    min-height: 30px;
+    background: terpilih ? Palette.selection-background.transparentize(75%)
+        : sentuh.has-hover ? Palette.foreground.transparentize(95%) : transparent;
+    sentuh := TouchArea {
+        clicked => { root.klik(); }
+        double-clicked => { root.klik-ganda(); }
+    }
+    @children
+}
+
+component Garis inherits Rectangle {
+    height: 1px;
+    background: Gaya.garis;
+}
+
+// Pintasan papan ketik yang sama di semua jendela. Di macOS `control`
+// pada KeyboardModifiers Slint adalah tombol Command.
+component Pintasan inherits FocusScope {
+    callback keluar;
+    callback pengaturan;
+    callback tutup;
+    callback halaman(int);
+    focus-on-click: false;
+    capture-key-pressed(e) => {
+        if (!e.modifiers.control) {
+            return reject;
+        }
+        if (e.text == "q" || e.text == "Q") {
+            root.keluar();
+            return accept;
+        }
+        if (e.text == ",") {
+            root.pengaturan();
+            return accept;
+        }
+        if (e.text == "w" || e.text == "W") {
+            root.tutup();
+            return accept;
+        }
+        // Command+1..7: pindah halaman sidebar.
+        if (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4"
+            || e.text == "5" || e.text == "6" || e.text == "7") {
+            root.halaman(e.text.to-float() - 1);
+            return accept;
+        }
+        reject
+    }
+}
+
+export component Utama inherits Window {
+    title: "Phoron";
+    preferred-width: 1080px;
+    preferred-height: 720px;
+    min-width: 860px;
+    min-height: 560px;
+    default-font-size: 13px;
+
+    // 0 ikut sistem, 1 terang, 2 gelap
+    in property <int> tema;
+    in property <string> versi-teks;
+    in property <int> halaman;
+
+    // --- keadaan umum
+    in property <bool> tersambung;
+    in property <bool> sibuk;
+    in property <int> status-ringkas;
+    in property <string> ringkas: "Menyambung ke daemon...";
+    in property <string> ringkas-rinci;
+    in property <bool> ada-yang-hidup;
+    in property <[string]> profil-nama;
+    in-out property <int> profil-index;
+    in property <[Kartu]> kartu;
+    in property <string> peringatan;
+    in property <[string]> log;
+
+    // --- beranda
+    in property <[NodeBaris]> node;
+    // Beranda: beberapa proyek pertama saja (urutan sama dengan `node`).
+    in property <[NodeBaris]> node-beranda;
+    in property <string> node-ringkas;
+    in property <[SitusBaris]> situs-terakhir;
+
+    // --- situs
+    in property <[SitusBaris]> situs;
+    in property <int> situs-pilih: -1;
+    in property <string> situs-catatan;
+    in property <string> situs-akar;
+    in property <bool> situs-belum-hosts;
+    in-out property <string> situs-cari;
+
+    // --- node
+    in property <int> node-pilih: -1;
+    in property <string> node-judul;
+    in property <string> node-info;
+    in property <[string]> node-keluaran;
+
+    // --- basis data
+    in property <Kartu> db-kartu;
+    in property <string> db-host;
+    in property <string> db-port;
+    in property <string> db-pengguna;
+    in property <string> db-perintah;
+    in property <bool> db-dipakai;
+
+    // --- profil
+    in property <[ProfilBaris]> profil;
+    in property <int> profil-pilih: -1;
+    in property <[string]> php-pilihan;
+    in-out property <int> php-idx;
+    in property <[string]> web-pilihan;
+    in-out property <int> web-idx;
+    in property <[string]> db-pilihan;
+    in-out property <int> db-idx;
+    in property <string> profil-info;
+
+    // --- versi
+    in property <[PaketBaris]> paket;
+    in property <string> paket-petunjuk;
+
+    // --- log
+    in property <[string]> log-berkas;
+    in-out property <int> log-idx;
+    in property <[string]> log-isi;
+    in property <string> log-info;
+
+    callback pilih-halaman(int);
+    callback ganti-profil(int, bool);
+    callback daya(bool);
+    callback buka-url(string);
+    callback buka-pengaturan();
+    callback keluar();
+    callback tutup();
+
+    callback situs-dipilih(int);
+    callback situs-buka(int);
+    callback situs-finder(int);
+    callback situs-terminal(int);
+    callback situs-cari-ubah(string);
+    callback daftarkan-hosts();
+    callback segarkan();
+
+    callback node-dipilih(int);
+    callback node-jalankan(int);
+    callback node-hentikan(int);
+    callback node-tambah();
+    callback node-hapus(int);
+    callback node-finder(int);
+
+    callback db-daya(bool);
+
+    callback profil-dipilih(int);
+    callback profil-simpan(int, int, int, int);
+    callback profil-aktifkan(int);
+
+    callback pindai-ulang();
+    callback log-dipilih(int);
+    callback log-finder();
+
+    init => {
+        Palette.color-scheme = root.tema == 1 ? ColorScheme.light : root.tema == 2 ? ColorScheme.dark : ColorScheme.unknown;
+        pintasan.focus();
+    }
+    changed tema => {
+        Palette.color-scheme = root.tema == 1 ? ColorScheme.light : root.tema == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
+
+    pintasan := Pintasan {
+        keluar => { root.keluar(); }
+        pengaturan => { root.buka-pengaturan(); }
+        tutup => { root.tutup(); }
+        halaman(i) => { root.pilih-halaman(i); }
+
+        HorizontalLayout {
+            // ------------------------------------------------ sidebar
+            Rectangle {
+                width: Gaya.sisi;
+                background: Palette.foreground.transparentize(95%);
+                VerticalLayout {
+                    padding: 10px;
+                    padding-top: 16px;
+                    spacing: 2px;
+                    ItemSisi { teks: "Beranda"; aktif: root.halaman == 0; klik => { root.pilih-halaman(0); } }
+                    ItemSisi { teks: "Situs"; aktif: root.halaman == 1; klik => { root.pilih-halaman(1); } }
+                    ItemSisi { teks: "Node / TS"; aktif: root.halaman == 2; klik => { root.pilih-halaman(2); } }
+                    ItemSisi { teks: "Basis data"; aktif: root.halaman == 3; klik => { root.pilih-halaman(3); } }
+                    Rectangle { height: 14px; }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-bottom: 4px;
+                        Judul { text: "Lingkungan"; }
+                    }
+                    ItemSisi { teks: "Profil"; aktif: root.halaman == 4; klik => { root.pilih-halaman(4); } }
+                    ItemSisi { teks: "Versi"; aktif: root.halaman == 5; klik => { root.pilih-halaman(5); } }
+                    ItemSisi { teks: "Log"; aktif: root.halaman == 6; klik => { root.pilih-halaman(6); } }
+                    Rectangle { vertical-stretch: 1; }
+                    HorizontalLayout {
+                        padding: 8px;
+                        Redup { text: root.versi-teks; font-size: 11px; }
+                    }
+                }
+            }
+            Rectangle { width: 1px; background: Gaya.garis; }
+
+            // ------------------------------------------------ isi
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                // Kepala halaman
+                HorizontalLayout {
+                    height: 52px;
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 10px;
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        font-size: 15px;
+                        font-weight: 600;
+                        text: root.halaman == 0 ? "Beranda"
+                            : root.halaman == 1 ? "Situs"
+                            : root.halaman == 2 ? "Node / TS"
+                            : root.halaman == 3 ? "Basis data"
+                            : root.halaman == 4 ? "Profil"
+                            : root.halaman == 5 ? "Versi"
+                            : "Log";
+                    }
+                    if root.halaman == 0: HorizontalLayout {
+                        horizontal-stretch: 0;
+                        spacing: 8px;
+                        Redup { text: "Profil"; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            ComboBox {
+                                width: 240px;
+                                enabled: root.tersambung && !root.sibuk;
+                                model: root.profil-nama;
+                                current-index <=> root.profil-index;
+                                selected => { root.ganti-profil(root.profil-index, false); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: root.ada-yang-hidup ? "Hentikan semua" : "Nyalakan semua";
+                                primary: !root.ada-yang-hidup;
+                                enabled: root.tersambung && !root.sibuk;
+                                clicked => { root.daya(!root.ada-yang-hidup); }
+                            }
+                        }
+                    }
+                    if root.halaman == 1: HorizontalLayout {
+                        horizontal-stretch: 0;
+                        spacing: 8px;
+                        Redup { text: "Cari"; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            LineEdit {
+                                width: 180px;
+                                placeholder-text: "nama situs";
+                                text <=> root.situs-cari;
+                                edited(t) => { root.situs-cari-ubah(t); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button { text: "Segarkan"; clicked => { root.segarkan(); } }
+                        }
+                    }
+                    if root.halaman == 2: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Tambah folder...";
+                            enabled: root.tersambung && !root.sibuk;
+                            clicked => { root.node-tambah(); }
+                        }
+                    }
+                    if root.halaman == 5: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Pindai ulang";
+                            enabled: root.tersambung && !root.sibuk;
+                            clicked => { root.pindai-ulang(); }
+                        }
+                    }
+                    if root.halaman == 6: HorizontalLayout {
+                        horizontal-stretch: 0;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            ComboBox {
+                                min-width: 260px;
+                                model: root.log-berkas;
+                                current-index <=> root.log-idx;
+                                selected => { root.log-dipilih(root.log-idx); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button { text: "Segarkan"; clicked => { root.log-dipilih(root.log-idx); } }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button { text: "Tampilkan di Finder"; clicked => { root.log-finder(); } }
+                        }
+                    }
+                }
+                Garis { }
+
+                // ============================================ Beranda
+                // Beranda menggulir bila jendela pendek: Aktivitas mengisi sisa
+                // tinggi, tetapi tidak kurang dari min-height-nya.
+                if root.halaman == 0: gulir-beranda := ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    content-height: max(isi-beranda.min-height, self.visible-height);
+                    isi-beranda := VerticalLayout {
+                        width: gulir-beranda.visible-width;
+                        height: gulir-beranda.content-height;
+                        padding: 20px;
+                        spacing: 16px;
+
+                        Panel {
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 12px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    Titik { status: root.status-ringkas; ukuran: 12px; y: (parent.height - self.height) / 2; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        Text { text: root.ringkas; font-size: 15px; font-weight: 600; }
+                                        Redup { text: root.ringkas-rinci; }
+                                    }
+                                }
+                                if root.kartu.length > 0: Garis { }
+                                if root.kartu.length > 0: HorizontalLayout {
+                                    spacing: 20px;
+                                    for k in root.kartu: KartuLayanan { data: k; horizontal-stretch: 1; }
+                                }
+                            }
+                        }
+
+                        if root.peringatan != "": Rectangle {
+                            background: #d9a21b.transparentize(85%);
+                            border-color: #d9a21b;
+                            border-width: 1px;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 4px;
+                                Text { text: "Perhatian"; font-weight: 600; }
+                                Text { text: root.peringatan; wrap: word-wrap; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "Proyek Node"; font-size: 17px; font-weight: 600; }
+                            Redup { text: root.node-ringkas; vertical-alignment: center; horizontal-stretch: 1; }
+                            Button { text: "Kelola proyek"; clicked => { root.pilih-halaman(2); } }
+                        }
+                        if root.node.length == 0: Redup {
+                            text: "Belum ada proyek Node terdaftar. Tambahkan lewat halaman Node / TS.";
+                        }
+                        if root.node-beranda.length > 0: HorizontalLayout {
+                            spacing: 12px;
+                            for n[i] in root.node-beranda: Panel {
+                                horizontal-stretch: 1;
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    padding-left: 14px;
+                                    spacing: 10px;
+                                    Titik { status: n.berjalan ? 2 : 0; ukuran: 8px; y: (parent.height - self.height) / 2; }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        Text { text: n.nama; font-weight: 600; overflow: elide; }
+                                        if n.url == "": Redup { text: n.rinci; wrap: no-wrap; overflow: elide; }
+                                        if n.url != "": Text {
+                                            text: n.url;
+                                            font-size: 12px;
+                                            overflow: elide;
+                                            color: Palette.accent-background;
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.buka-url(n.url); }
+                                            }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Button {
+                                            text: n.berjalan ? "Hentikan" : "Jalankan";
+                                            primary: !n.berjalan;
+                                            enabled: root.tersambung;
+                                            clicked => {
+                                                if (n.berjalan) {
+                                                    root.node-hentikan(i);
+                                                } else {
+                                                    root.node-jalankan(i);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if root.situs-terakhir.length > 0: Judul { text: "Situs PHP terakhir"; font-size: 12px; }
+                        if root.situs-terakhir.length > 0: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for s in root.situs-terakhir: Rectangle {
+                                border-radius: 13px;
+                                background: Palette.accent-background.transparentize(85%);
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-top: 5px;
+                                    padding-bottom: 5px;
+                                    Text { text: s.nama; color: Palette.accent-background; }
+                                }
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.buka-url(s.url); }
+                                }
+                            }
+                        }
+
+                        Panel {
+                            vertical-stretch: 1;
+                            min-height: 200px;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                Text { text: "Aktivitas"; font-weight: 600; }
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    background: Palette.background;
+                                    border-radius: 6px;
+                                    VerticalLayout {
+                                        padding: 4px;
+                                        ListView {
+                                            for baris in root.log: HorizontalLayout {
+                                                padding-left: 8px;
+                                                padding-right: 8px;
+                                                Mono { text: baris; wrap: word-wrap; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ============================================ Situs
+                if root.halaman == 1: VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 18px;
+                    spacing: 14px;
+
+                    if root.situs-belum-hosts: Rectangle {
+                        background: #d9a21b.transparentize(85%);
+                        border-color: #d9a21b;
+                        border-width: 1px;
+                        border-radius: 10px;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 14px;
+                            spacing: 12px;
+                            Text {
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                text: "Ada situs yang namanya belum terdaftar di /etc/hosts. macOS akan meminta sandi akun Mac untuk menuliskannya.";
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: "Daftarkan...";
+                                    primary: true;
+                                    enabled: root.tersambung && !root.sibuk;
+                                    clicked => { root.daftarkan-hosts(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Panel {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            Text { text: "Folder proyek"; font-weight: 600; }
+                            Mono { text: root.situs-akar; font-size: 12px; wrap: word-wrap; }
+                        }
+                    }
+
+                    Panel {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            HorizontalLayout {
+                                padding: 8px;
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 12px;
+                                Judul { text: "Situs"; width: 170px; }
+                                Judul { text: "Alamat"; horizontal-stretch: 1; }
+                                Judul { text: "hosts"; width: 60px; }
+                                Judul { text: "Folder"; horizontal-stretch: 1; }
+                            }
+                            Garis { }
+                            ListView {
+                                vertical-stretch: 1;
+                                for s[i] in root.situs: BarisPilih {
+                                    terpilih: i == root.situs-pilih;
+                                    klik => { root.situs-dipilih(i); }
+                                    klik-ganda => { root.situs-buka(i); }
+                                    HorizontalLayout {
+                                        padding: 7px;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 12px;
+                                        Text { text: s.nama; width: 170px; font-weight: 600; overflow: elide; }
+                                        Text {
+                                            text: s.url != "" ? s.url : "(tidak terjangkau)";
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                            color: s.url != "" ? Palette.accent-background : Gaya.redup;
+                                        }
+                                        Text {
+                                            text: s.hosts;
+                                            width: 60px;
+                                            color: s.di-hosts ? #1f9d55 : #b07a00;
+                                        }
+                                        Text { text: s.folder; horizontal-stretch: 1; overflow: elide; color: Gaya.redup; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.situs-catatan != "": Redup { text: root.situs-catatan; }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Button {
+                            text: "Buka di browser";
+                            enabled: root.situs-pilih >= 0;
+                            clicked => { root.situs-buka(root.situs-pilih); }
+                        }
+                        Button {
+                            text: "Tampilkan di Finder";
+                            enabled: root.situs-pilih >= 0;
+                            clicked => { root.situs-finder(root.situs-pilih); }
+                        }
+                        Button {
+                            text: "Buka di Terminal";
+                            enabled: root.situs-pilih >= 0;
+                            clicked => { root.situs-terminal(root.situs-pilih); }
+                        }
+                        Button {
+                            text: "Daftarkan .test ke hosts";
+                            enabled: root.tersambung && !root.sibuk;
+                            clicked => { root.daftarkan-hosts(); }
+                        }
+                    }
+                }
+
+                // ============================================ Node / TS
+                if root.halaman == 2: HorizontalLayout {
+                    vertical-stretch: 1;
+                    padding: 18px;
+                    spacing: 14px;
+
+                    Panel {
+                        width: 250px;
+                        VerticalLayout {
+                            padding: 6px;
+                            if root.node.length == 0: Redup {
+                                text: "Belum ada proyek. Tekan \"Tambah folder...\" lalu pilih folder yang berisi package.json.";
+                            }
+                            ListView {
+                                vertical-stretch: 1;
+                                for n[i] in root.node: BarisPilih {
+                                    terpilih: i == root.node-pilih;
+                                    klik => { root.node-dipilih(i); }
+                                    HorizontalLayout {
+                                        padding: 8px;
+                                        spacing: 10px;
+                                        Titik { status: n.berjalan ? 2 : 0; ukuran: 8px; y: (parent.height - self.height) / 2; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            Text { text: n.nama; font-weight: 600; overflow: elide; }
+                                            Redup { text: n.rinci; font-size: 11px; wrap: no-wrap; overflow: elide; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 10px;
+                        if root.node-pilih < 0: Redup { text: "Pilih proyek di kiri."; }
+                        if root.node-pilih >= 0: VerticalLayout {
+                            spacing: 10px;
+                            vertical-stretch: 1;
+                            Text { text: root.node-judul; font-size: 17px; font-weight: 600; }
+                            Mono { text: root.node-info; font-size: 12px; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Button {
+                                    text: "Jalankan";
+                                    primary: true;
+                                    enabled: root.tersambung && !root.node[root.node-pilih].berjalan;
+                                    clicked => { root.node-jalankan(root.node-pilih); }
+                                }
+                                Button {
+                                    text: "Hentikan";
+                                    enabled: root.tersambung && root.node[root.node-pilih].berjalan;
+                                    clicked => { root.node-hentikan(root.node-pilih); }
+                                }
+                                Button {
+                                    text: "Buka alamat";
+                                    enabled: root.node[root.node-pilih].url != "";
+                                    clicked => { root.buka-url(root.node[root.node-pilih].url); }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Button {
+                                    text: "Tampilkan di Finder";
+                                    clicked => { root.node-finder(root.node-pilih); }
+                                }
+                                Button {
+                                    text: "Hapus dari daftar";
+                                    enabled: root.tersambung && !root.node[root.node-pilih].berjalan;
+                                    clicked => { root.node-hapus(root.node-pilih); }
+                                }
+                            }
+                            Panel {
+                                vertical-stretch: 1;
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 6px;
+                                    Text { text: "Keluaran"; font-weight: 600; }
+                                    Rectangle {
+                                        vertical-stretch: 1;
+                                        background: Palette.background;
+                                        border-radius: 6px;
+                                        VerticalLayout {
+                                            padding: 4px;
+                                            ListView {
+                                                for baris in root.node-keluaran: HorizontalLayout {
+                                                    padding-left: 8px;
+                                                    padding-right: 8px;
+                                                    Mono { text: baris; wrap: word-wrap; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ============================================ Basis data
+                if root.halaman == 3: VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 20px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    Panel {
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+                            KartuLayanan { data: root.db-kartu; horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: root.db-kartu.status == 2 || root.db-kartu.status == 1 ? "Hentikan MySQL" : "Nyalakan MySQL";
+                                    enabled: root.tersambung && !root.sibuk && root.db-dipakai;
+                                    clicked => { root.db-daya(!(root.db-kartu.status == 2 || root.db-kartu.status == 1)); }
+                                }
+                            }
+                        }
+                    }
+
+                    if !root.db-dipakai: Redup {
+                        text: "Profil aktif tidak memakai MySQL. Pilih versi MySQL di halaman Profil.";
+                    }
+
+                    Panel {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 8px;
+                            Text { text: "Info sambung"; font-weight: 600; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Redup { text: "Host"; width: 90px; }
+                                Mono { text: root.db-host; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Redup { text: "Port"; width: 90px; }
+                                Mono { text: root.db-port; font-size: 12px; }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Redup { text: "Pengguna"; width: 90px; }
+                                Mono { text: root.db-pengguna; font-size: 12px; }
+                            }
+                            Redup { text: "Perintah dari Terminal (bisa diseleksi dan disalin):"; }
+                            LineEdit {
+                                read-only: true;
+                                text: root.db-perintah;
+                                font-size: 12px;
+                            }
+                        }
+                    }
+                }
+
+                // ============================================ Profil
+                if root.halaman == 4: HorizontalLayout {
+                    vertical-stretch: 1;
+                    padding: 18px;
+                    spacing: 14px;
+
+                    Panel {
+                        width: 300px;
+                        VerticalLayout {
+                            padding: 6px;
+                            ListView {
+                                vertical-stretch: 1;
+                                for p[i] in root.profil: BarisPilih {
+                                    terpilih: i == root.profil-pilih;
+                                    klik => { root.profil-dipilih(i); }
+                                    HorizontalLayout {
+                                        padding: 8px;
+                                        spacing: 8px;
+                                        Text { text: p.aktif ? "✓" : ""; width: 14px; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            Text { text: p.nama; font-weight: 600; overflow: elide; }
+                                            Redup { text: p.rinci; font-size: 11px; wrap: no-wrap; overflow: elide; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 12px;
+                        alignment: start;
+                        if root.profil-pilih < 0: Redup { text: "Pilih profil di kiri."; }
+                        if root.profil-pilih >= 0: VerticalLayout {
+                            spacing: 12px;
+                            Text { text: root.profil[root.profil-pilih].nama; font-size: 17px; font-weight: 600; }
+                            Redup { text: root.profil-info; }
+                            Panel {
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: "PHP"; width: 110px; vertical-alignment: center; }
+                                        ComboBox { model: root.php-pilihan; current-index <=> root.php-idx; horizontal-stretch: 1; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: "Web server"; width: 110px; vertical-alignment: center; }
+                                        ComboBox { model: root.web-pilihan; current-index <=> root.web-idx; horizontal-stretch: 1; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        Text { text: "Basis data"; width: 110px; vertical-alignment: center; }
+                                        ComboBox { model: root.db-pilihan; current-index <=> root.db-idx; horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Button {
+                                    text: "Simpan";
+                                    primary: true;
+                                    enabled: root.tersambung && !root.sibuk;
+                                    clicked => { root.profil-simpan(root.profil-pilih, root.php-idx, root.web-idx, root.db-idx); }
+                                }
+                                Button {
+                                    text: "Jadikan aktif";
+                                    enabled: root.tersambung && !root.sibuk && !root.profil[root.profil-pilih].aktif;
+                                    clicked => { root.profil-aktifkan(root.profil-pilih); }
+                                }
+                            }
+                            Redup {
+                                text: "Pilihan versi diambil dari paket yang terdeteksi daemon (halaman Versi). Sesudah disimpan, config profil aktif ditulis ulang; layanan yang sedang hidup perlu dinyalakan ulang.";
+                            }
+                        }
+                    }
+                }
+
+                // ============================================ Versi
+                if root.halaman == 5: VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 18px;
+                    spacing: 14px;
+                    if root.paket-petunjuk != "": Panel {
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 6px;
+                            Text { text: "Petunjuk"; font-weight: 600; }
+                            Mono { text: root.paket-petunjuk; font-size: 12px; wrap: word-wrap; }
+                        }
+                    }
+                    Panel {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            HorizontalLayout {
+                                padding: 8px;
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 12px;
+                                Judul { text: "Jenis"; width: 90px; }
+                                Judul { text: "Versi"; width: 200px; }
+                                Judul { text: "Lokasi"; horizontal-stretch: 1; }
+                            }
+                            Garis { }
+                            ListView {
+                                vertical-stretch: 1;
+                                for p in root.paket: HorizontalLayout {
+                                    padding: 7px;
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 12px;
+                                    Text { text: p.jenis; width: 90px; font-weight: 600; }
+                                    Text { text: p.versi; width: 200px; overflow: elide; }
+                                    Mono { text: p.jalur; horizontal-stretch: 1; overflow: elide; color: Gaya.redup; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ============================================ Log
+                if root.halaman == 6: VerticalLayout {
+                    vertical-stretch: 1;
+                    padding: 18px;
+                    spacing: 8px;
+                    Redup { text: root.log-info; }
+                    Panel {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            padding: 4px;
+                            ListView {
+                                for baris in root.log-isi: HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    Mono { text: baris; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Satu baris Pengaturan: judul + keterangan di kiri, kontrol di kanan.
+component BarisSetelan inherits HorizontalLayout {
+    in property <string> judul;
+    in property <string> ket;
+    padding: 10px;
+    padding-left: 14px;
+    padding-right: 14px;
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        Text { text: root.judul; wrap: word-wrap; }
+        if root.ket != "": Redup { text: root.ket; font-size: 11px; }
+    }
+    @children
+}
+
+export component Pengaturan inherits Window {
+    title: "Pengaturan";
+    preferred-width: 640px;
+    preferred-height: 720px;
+    min-width: 520px;
+    min-height: 480px;
+    default-font-size: 13px;
+
+    in property <int> tema;
+    in property <bool> tersambung;
+    in-out property <bool> buka-saat-login;
+    in-out property <bool> nyala-otomatis;
+    in-out property <bool> alamat-test;
+    in-out property <bool> akses-jaringan;
+    in-out property <bool> mysql-cepat;
+    in-out property <string> sumber-paket;
+    in property <string> brew-terdeteksi;
+    in property <string> pesan;
+    in property <string> akar;
+
+    callback ubah-tema(int);
+    callback ubah-login(bool);
+    callback ubah-setelan(string, bool);
+    callback simpan-sumber(string);
+    callback pakai-brew();
+    callback keluar();
+    callback tutup();
+
+    init => {
+        Palette.color-scheme = root.tema == 1 ? ColorScheme.light : root.tema == 2 ? ColorScheme.dark : ColorScheme.unknown;
+        pintasan.focus();
+    }
+    changed tema => {
+        Palette.color-scheme = root.tema == 1 ? ColorScheme.light : root.tema == 2 ? ColorScheme.dark : ColorScheme.unknown;
+    }
+
+    pintasan := Pintasan {
+        keluar => { root.keluar(); }
+        tutup => { root.tutup(); }
+        pengaturan => { }
+        halaman(i) => { }
+
+        gulir := ScrollView {
+            // Lebar isi = lebar yang terlihat, supaya teks keterangan
+            // membungkus alih-alih menggulir mendatar.
+            content-width: gulir.visible-width;
+            content-height: isi.preferred-height;
+            isi := VerticalLayout {
+                width: gulir.visible-width;
+                padding: 22px;
+                spacing: 8px;
+                alignment: start;
+
+                Judul { text: "Tampilan"; }
+                Panel {
+                    BarisSetelan {
+                        judul: "Tema";
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Button { text: "Ikut sistem"; primary: root.tema == 0; clicked => { root.ubah-tema(0); } }
+                            Button { text: "Terang"; primary: root.tema == 1; clicked => { root.ubah-tema(1); } }
+                            Button { text: "Gelap"; primary: root.tema == 2; clicked => { root.ubah-tema(2); } }
+                        }
+                    }
+                }
+
+                Rectangle { height: 6px; }
+                Judul { text: "Mulai dan menu bar"; }
+                Panel {
+                    VerticalLayout {
+                        BarisSetelan {
+                            judul: "Buka Phoron saat login";
+                            ket: "Lewat LaunchAgent di ~/Library/LaunchAgents. Phoron mulai di menu bar tanpa jendela. Tidak butuh sandi admin.";
+                            Switch {
+                                checked <=> root.buka-saat-login;
+                                toggled => { root.ubah-login(self.checked); }
+                            }
+                        }
+                        Garis { }
+                        BarisSetelan {
+                            judul: "Nyalakan layanan otomatis saat Phoron dibuka";
+                            Switch {
+                                checked <=> root.nyala-otomatis;
+                                enabled: root.tersambung;
+                                toggled => { root.ubah-setelan("auto_start_services", self.checked); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 6px; }
+                Judul { text: "Situs dan jaringan"; }
+                Panel {
+                    VerticalLayout {
+                        BarisSetelan {
+                            judul: "Beri tiap folder proyek alamat .test";
+                            ket: "Nama didaftarkan ke /etc/hosts; macOS meminta sandi akun saat mendaftarkan.";
+                            Switch {
+                                checked <=> root.alamat-test;
+                                enabled: root.tersambung;
+                                toggled => { root.ubah-setelan("auto_vhost", self.checked); }
+                            }
+                        }
+                        Garis { }
+                        BarisSetelan {
+                            judul: "Bisa dibuka dari perangkat lain di jaringan";
+                            ket: "Mati: web server hanya mendengar 127.0.0.1. Nyala: Firewall macOS bisa bertanya sekali.";
+                            Switch {
+                                checked <=> root.akses-jaringan;
+                                enabled: root.tersambung;
+                                toggled => { root.ubah-setelan("akses_jaringan", self.checked); }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { height: 6px; }
+                Judul { text: "Basis data"; }
+                Panel {
+                    BarisSetelan {
+                        judul: "Mode cepat MySQL";
+                        ket: "Commit tidak menunggu fsync: INSERT jauh lebih cepat, tetapi sekitar 1 detik transaksi terakhir bisa hilang bila Mac mati mendadak. Untuk pengembangan saja.";
+                        Switch {
+                            checked <=> root.mysql-cepat;
+                            enabled: root.tersambung;
+                            toggled => { root.ubah-setelan("mysql_cepat", self.checked); }
+                        }
+                    }
+                }
+
+                Rectangle { height: 6px; }
+                Judul { text: "Paket"; }
+                Panel {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        Text { text: "Sumber paket"; }
+                        Redup {
+                            text: "Folder yang dipindai untuk PHP, Apache, Nginx, dan MySQL, dipisah \";\". Untuk Homebrew isi dengan prefix-nya (hasil `brew --prefix`).";
+                            font-size: 11px;
+                        }
+                        LineEdit {
+                            text <=> root.sumber-paket;
+                            font-size: 12px;
+                            accepted(t) => { root.simpan-sumber(t); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Button {
+                                text: "Simpan";
+                                enabled: root.tersambung;
+                                clicked => { root.simpan-sumber(root.sumber-paket); }
+                            }
+                            Button {
+                                text: root.brew-terdeteksi != "" ? "Pakai Homebrew (" + root.brew-terdeteksi + ")" : "Homebrew tidak ditemukan";
+                                enabled: root.tersambung && root.brew-terdeteksi != "";
+                                clicked => { root.pakai-brew(); }
+                            }
+                        }
+                    }
+                }
+
+                if root.pesan != "": Text {
+                    text: root.pesan;
+                    wrap: word-wrap;
+                    color: #d64545;
+                }
+                Redup {
+                    text: "Setelan disimpan daemon ke " + root.akar + "/phoron.ini.";
+                    font-size: 11px;
+                }
+            }
+        }
+    }
+}

@@ -96,12 +96,50 @@ pub fn hari_dari_sipil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+#[cfg(windows)]
 fn lokal() -> windows_sys::Win32::Foundation::SYSTEMTIME {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
     t
+}
+
+/// Waktu lokal dengan nama medan seperti SYSTEMTIME, supaya pemformat di
+/// bawah sama untuk kedua OS.
+#[cfg(unix)]
+#[allow(non_snake_case)]
+struct WaktuLokal {
+    wYear: i32,
+    wMonth: i32,
+    wDay: i32,
+    wHour: i32,
+    wMinute: i32,
+    wSecond: i32,
+}
+
+/// `localtime_r` (aman-utas, zona dari TZ / /etc/localtime). Bila gagal,
+/// jatuh ke UTC dari jam sistem supaya nama berkas tetap terbentuk.
+#[cfg(unix)]
+fn lokal() -> WaktuLokal {
+    let detik = Saat::sekarang().detik;
+    let t = detik as libc::time_t;
+    // SAFETY: tm milik kita, localtime_r hanya menulis ke sana.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { !libc::localtime_r(&t, &mut tm).is_null() };
+    if ok {
+        return WaktuLokal {
+            wYear: tm.tm_year + 1900,
+            wMonth: tm.tm_mon + 1,
+            wDay: tm.tm_mday,
+            wHour: tm.tm_hour,
+            wMinute: tm.tm_min,
+            wSecond: tm.tm_sec,
+        };
+    }
+    let (y, mo, d) = sipil_dari_hari(detik.div_euclid(86_400));
+    let s = detik.rem_euclid(86_400) as i32;
+    WaktuLokal { wYear: y as i32, wMonth: mo as i32, wDay: d as i32, wHour: s / 3600, wMinute: (s / 60) % 60, wSecond: s % 60 }
 }
 
 /// `DateTime.Now.ToString("yyyyMMdd-HHmmss")` - waktu lokal, untuk nama berkas.
@@ -140,6 +178,41 @@ mod uji {
         assert_eq!(a.ke_o(), "2026-11-27T07:50:29.5000000Z");
         assert!(Saat::urai_o("kemarin").is_none());
         assert!(Saat::urai_o("").is_none());
+    }
+
+    #[test]
+    fn cap_lokal_berbentuk_benar() {
+        let c = cap_lokal_berkas();
+        assert_eq!(c.len(), 15, "{c}");
+        assert_eq!(&c[8..9], "-");
+        assert!(c.chars().filter(|x| *x != '-').all(|x| x.is_ascii_digit()));
+        let l = lokal_detik();
+        assert_eq!(l.len(), 19, "{l}");
+    }
+
+    /// macOS: waktu lokal = UTC + selisih zona dari localtime_r (tm_gmtoff).
+    /// Dicoba ulang bila detiknya berganti di antara dua bacaan.
+    #[cfg(unix)]
+    #[test]
+    fn unix_lokal_sama_dengan_utc_ditambah_selisih_zona() {
+        for _ in 0..3 {
+            let detik = Saat::sekarang().detik;
+            let t = detik as libc::time_t;
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            assert!(!unsafe { libc::localtime_r(&t, &mut tm) }.is_null());
+            let l = detik + tm.tm_gmtoff as i64;
+            let (y, m, d) = sipil_dari_hari(l.div_euclid(86_400));
+            let s = l.rem_euclid(86_400) as i32;
+            let w = lokal();
+            if Saat::sekarang().detik != detik {
+                continue;
+            }
+            assert_eq!(
+                (w.wYear as i64, w.wMonth as u32, w.wDay as u32, w.wHour, w.wMinute, w.wSecond),
+                (y, m, d, s / 3600, (s / 60) % 60, s % 60)
+            );
+            return;
+        }
     }
 
     #[test]

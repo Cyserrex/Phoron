@@ -37,6 +37,13 @@ pub fn set_root(p: impl Into<PathBuf>) {
 
 fn cari_akar() -> PathBuf {
     if let Ok(env) = std::env::var("PHORON_HOME") {
+        // macOS: PHORON_HOME adalah cara utama menunjuk akar (lihat MAC.md),
+        // jadi foldernya dibuat bila belum ada. Windows tetap mensyaratkan
+        // folder yang sudah ada.
+        #[cfg(unix)]
+        if !env.is_empty() {
+            let _ = std::fs::create_dir_all(&env);
+        }
         if !env.is_empty() && Path::new(&env).is_dir() {
             return PathBuf::from(env);
         }
@@ -53,7 +60,34 @@ fn cari_akar() -> PathBuf {
         }
         dir = d.parent();
     }
+    #[cfg(unix)]
+    if let Some(bawaan) = akar_bawaan_unix() {
+        return bawaan;
+    }
     dasar
+}
+
+/// Akar bawaan macOS: `~/Phoron` (tanpa spasi dan pendek - jalur socket
+/// MySQL dibatasi 104 byte). Exe di `Phoron.app/Contents/MacOS` tidak
+/// mungkin menemukan penanda di atasnya, jadi tanpa ini akarnya folder
+/// bundel aplikasi. `None` bila HOME tidak diketahui atau folder gagal dibuat.
+#[cfg(unix)]
+fn akar_bawaan_unix() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty())?;
+    let a = Path::new(&home).join("Phoron");
+    let _ = std::fs::create_dir_all(&a);
+    a.is_dir().then_some(a)
+}
+
+/// Gabungkan jalur relatif bergaya Windows (`etc\apache2`) ke `dasar`, per
+/// bagian. Di Windows hasilnya sama persis dengan `dasar.join(nama)`; di
+/// macOS garis miring terbalik menjadi pemisah folder, bukan bagian nama.
+pub fn gabung(dasar: &Path, nama: &str) -> PathBuf {
+    let mut p = dasar.to_path_buf();
+    for bagian in nama.split(['\\', '/']).filter(|b| !b.is_empty()) {
+        p.push(bagian);
+    }
+    p
 }
 
 /// Folder di bawah akar; dibuat kalau belum ada.
@@ -72,7 +106,7 @@ fn sub(nama: &str) -> PathBuf {
     if let Some(p) = peta.get(&kunci) {
         return p.clone();
     }
-    let p = akar.join(nama);
+    let p = gabung(&akar, nama);
     let _ = std::fs::create_dir_all(&p);
     // Hanya disinggahkan kalau foldernya memang jadi ada: kegagalan (cakram
     // penuh, hak akses) harus dicoba lagi di panggilan berikutnya.
@@ -101,14 +135,27 @@ pub fn fwd(p: &str) -> String {
     p.replace('\\', "/")
 }
 
-/// Berkas hosts Windows. Bisa disetel supaya uji tidak pernah menyentuh
+/// Berkas hosts sistem. Bisa disetel supaya uji tidak pernah menyentuh
 /// berkas sistem mesin yang sedang dipakai.
 pub fn hosts_file() -> PathBuf {
     if let Some(h) = HOSTS.read().unwrap().as_ref() {
         return h.clone();
     }
+    hosts_sistem()
+}
+
+#[cfg(windows)]
+fn hosts_sistem() -> PathBuf {
     let sistem = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     Path::new(&sistem).join(r"System32\drivers\etc\hosts")
+}
+
+/// macOS: `/etc` adalah symlink ke `/private/etc`. Jalur aslinya yang dipakai
+/// supaya penulisan atomik (berkas sementara + rename) terjadi di folder
+/// yang sama dengan berkasnya.
+#[cfg(unix)]
+fn hosts_sistem() -> PathBuf {
+    PathBuf::from("/private/etc/hosts")
 }
 
 pub fn set_hosts_file(p: Option<PathBuf>) {
@@ -185,6 +232,13 @@ mod uji {
         set_root(&d2);
         assert_eq!(logs(), d2.join("logs"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gabung_per_bagian() {
+        let d = Path::new("akar");
+        assert_eq!(gabung(d, r"etc\apache2\sites-enabled"), d.join("etc").join("apache2").join("sites-enabled"));
+        assert_eq!(gabung(d, "logs"), d.join("logs"));
     }
 
     #[test]

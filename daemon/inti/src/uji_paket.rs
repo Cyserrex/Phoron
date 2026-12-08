@@ -2,6 +2,11 @@
 //! hanya boleh DIBACA. Uji memotret waktu ubah setiap berkas dan folder di
 //! folder paket yang dipakainya sebelum menyalakan apa pun, lalu memastikan
 //! tidak ada yang baru atau berubah sesudahnya.
+//!
+//! macOS: yang dijaga folder paket di Cellar Homebrew
+//! (`/opt/homebrew/Cellar/<formula>/<versi>`). `<prefix>/var` dan
+//! `<prefix>/etc` sengaja TIDAK dijaga - `brew services` boleh menulis di sana
+//! kapan saja, dan Phoron hanya membacanya.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

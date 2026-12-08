@@ -17,7 +17,7 @@ fn berkas(p: &Path, t: &str) {
 fn php_palsu(akar: &Path, nama: &str, versi: &str, ts: bool, ext: &[&str], ini_dev: &str) -> BinPackage {
     let dir = akar.join(nama);
     for e in ext {
-        berkas(&dir.join(format!(r"ext\php_{e}.dll")), "");
+        berkas(&paths::gabung(&dir, &format!(r"ext\php_{e}.dll")), "");
     }
     berkas(&dir.join("php-cgi.exe"), "");
     if !ini_dev.is_empty() {
@@ -34,9 +34,9 @@ fn php_palsu(akar: &Path, nama: &str, versi: &str, ts: bool, ext: &[&str], ini_d
 
 fn apache_palsu(akar: &Path, versi: &str, conf: &str) -> BinPackage {
     let dir = akar.join(format!("httpd-{versi}"));
-    berkas(&dir.join(r"conf\httpd.conf"), conf);
+    berkas(&paths::gabung(&dir, r"conf\httpd.conf"), conf);
     for m in ["rewrite", "headers", "ssl", "proxy", "proxy_fcgi"] {
-        berkas(&dir.join(format!(r"modules\mod_{m}.so")), "");
+        berkas(&paths::gabung(&dir, &format!(r"modules\mod_{m}.so")), "");
     }
     BinPackage::baru(BinKind::Apache, &format!("httpd-{versi}"), &jalur(&dir), versi)
 }
@@ -60,6 +60,7 @@ fn teks_pesan_disisipi_sekali() {
     assert_eq!(teks(&p), "a {1} b x {2}");
 }
 
+#[cfg(windows)]
 #[test]
 fn httpd_conf_dari_bawaan_vendor() {
     let (_g, d) = paths::sandbox_uji("cfg-httpd");
@@ -97,6 +98,7 @@ fn httpd_conf_dari_bawaan_vendor() {
 /// Log bawaan vendor (relatif ke ServerRoot = folder paket di bin) tidak
 /// boleh tersalin: Apache akan menulis ke folder paket, apa pun setelan log
 /// rinci. Yang tersisa hanya log milik Phoron di folder logs.
+#[cfg(windows)]
 #[test]
 fn log_vendor_tidak_tersalin() {
     let (_g, d) = paths::sandbox_uji("cfg-logvendor");
@@ -135,6 +137,7 @@ fn log_vendor_tidak_tersalin() {
 /// Bawaan: web server hanya di 127.0.0.1. "Bisa diakses dari jaringan"
 /// membukanya ke semua antarmuka - kecuali di uji yang menyalakan server
 /// sungguhan. MySQL selalu lokal.
+#[cfg(windows)]
 #[test]
 fn dengar_lokal_kecuali_akses_jaringan() {
     let (_g, d) = paths::sandbox_uji("cfg-dengar");
@@ -158,6 +161,7 @@ fn dengar_lokal_kecuali_akses_jaringan() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn fastcgi_ditentukan_dll_dan_versi_apache() {
     let (_g, d) = paths::sandbox_uji("cfg-fcgi");
@@ -256,10 +260,12 @@ fn ssl_dan_vhost() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 const INI_DASAR: &str = "[PHP]\r\nshort_open_tag = On\r\nmemory_limit = 128M\r\n;extension_dir = \"ext\"\r\n\
 extension=mbstring\r\n;extension=curl\r\nzend_extension=php_xdebug.dll\r\n[Date]\r\n;date.timezone =\r\n\
 [Session]\r\nsession.save_path = \"/tmp\"\r\n[Lain]\r\nmemory_limit = 64M\r\n";
 
+#[cfg(windows)]
 #[test]
 fn php_ini_dari_dasar_dengan_penimpaan() {
     let (_g, d) = paths::sandbox_uji("cfg-phpini");
@@ -301,6 +307,7 @@ fn php_ini_dari_dasar_dengan_penimpaan() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn ekstensi_disaring_dan_bentuk_lama() {
     let (_g, d) = paths::sandbox_uji("cfg-ext");
@@ -340,6 +347,7 @@ extension_dir=ext\nextension = \"gd\"\nextension=mbstring\nextension= ;kosong\n"
     assert_eq!(extension_value(&p, "gd"), "gd");
 }
 
+#[cfg(windows)]
 #[test]
 fn kolam_php_per_situs() {
     let (_g, d) = paths::sandbox_uji("cfg-kolam");
@@ -393,6 +401,7 @@ fn kolam_php_per_situs() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn nginx_params_dan_hash() {
     let (_g, d) = paths::sandbox_uji("cfg-nginx");
@@ -427,6 +436,7 @@ fn nginx_params_dan_hash() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn folder_data_mysql_tidak_dipakai_bersama() {
     let (_g, d) = paths::sandbox_uji("cfg-mysql");
@@ -482,6 +492,7 @@ fn folder_data_mysql_tidak_dipakai_bersama() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn tanpa_php_ini_contoh_dan_folder_luar_bin() {
     let (_g, d) = paths::sandbox_uji("cfg-luar");
@@ -572,6 +583,7 @@ fn web_server_kosong_atau_hilang_dikeluhkan_dengan_benar() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn fastcgi_alamat_script_filename_dan_modul_proxy() {
     let (_g, d) = paths::sandbox_uji("cfg-fcgi2");
@@ -602,6 +614,7 @@ fn fastcgi_alamat_script_filename_dan_modul_proxy() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn opcache_dan_xdebug_lewat_zend_extension() {
     let (_g, d) = paths::sandbox_uji("cfg-opcache");
@@ -647,6 +660,7 @@ fn opcache_dan_xdebug_lewat_zend_extension() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn ekstensi_bentuk_dll_menurut_versi() {
     let p = |v: &str| BinPackage::baru(BinKind::Php, "p", "p", v);
@@ -656,6 +670,7 @@ fn ekstensi_bentuk_dll_menurut_versi() {
     assert_eq!(extension_value(&p("8.3.12"), "curl"), "curl");
 }
 
+#[cfg(windows)]
 #[test]
 fn warisan_php_ini_php_lama_dan_keluaran_phoron() {
     let (_g, d) = paths::sandbox_uji("cfg-warisan");
@@ -710,6 +725,7 @@ fn warisan_php_ini_php_lama_dan_keluaran_phoron() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn php_ini_ke_folder_php_cadangan_sekali_dan_baku_tidak_menyentuh() {
     let (_g, d) = paths::sandbox_uji("cfg-kefolder");
@@ -743,6 +759,7 @@ fn php_ini_ke_folder_php_cadangan_sekali_dan_baku_tidak_menyentuh() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[cfg(windows)]
 #[test]
 fn kolam_tidak_menyentuh_situs_lain_dan_profil_tetap_mod_php() {
     let (_g, d) = paths::sandbox_uji("cfg-kolam2");
@@ -783,8 +800,8 @@ fn kolam_tidak_menyentuh_situs_lain_dan_profil_tetap_mod_php() {
 #[test]
 fn nginx_log_akses_beranda_dan_include_ada() {
     let (_g, d) = paths::sandbox_uji("cfg-nginx2");
-    let ng = BinPackage::baru(BinKind::Nginx, "nginx-1.27", &jalur(&d.join(r"bin\nginx")), "1.27.0");
-    berkas(&d.join(r"bin\nginx\conf\mime.types"), "types {}\n");
+    let ng = BinPackage::baru(BinKind::Nginx, "nginx-1.27", &jalur(&paths::gabung(&d, r"bin\nginx")), "1.27.0");
+    berkas(&paths::gabung(&d, r"bin\nginx\conf\mime.types"), "types {}\n");
     let php = php_palsu(&d.join("bin"), "php-8.3.12", "8.3.12", false, &[], "");
     let mut p = profil(&d);
     p.web_server = "nginx".into();
@@ -822,7 +839,7 @@ fn folder_php_ini_paket_kembar_terpisah() {
     crate::bin::tandai_kembar(&mut v);
     assert_ne!(folder_php_ini(&v[0], false), folder_php_ini(&v[1], false), "php.ini kembar dipakai bersama");
     // Paket yang selama ini dipakai tidak berpindah folder php.ini.
-    assert_eq!(folder_php_ini(&v[0], false), jalur(&d.join(r"etc\php\php")));
+    assert_eq!(folder_php_ini(&v[0], false), jalur(&paths::gabung(&d, r"etc\php\php")));
     assert_eq!(folder_php_ini(&v[1], true), r"C:\xampp\php");
     let _ = fs::remove_dir_all(&d);
 }
@@ -846,7 +863,7 @@ fn folder_data_kembar_saat_urutan_bin_berubah() {
     let (dm, cm) = (v[0].clone(), v[1].clone());
     assert_ne!(mysql_data_dir(&dm), mysql_data_dir(&cm));
 
-    let lama = jalur(&d.join(r"data\mysql"));
+    let lama = jalur(&paths::gabung(&d, r"data\mysql"));
     fs::create_dir_all(&lama).unwrap();
     assert_eq!(mysql_data_dir(&dm), lama, "folder lama tanpa penanda milik paket yang dulu memakainya");
     assert_ne!(mysql_data_dir(&cm), lama, "... dan TIDAK dipakai kembarannya");
@@ -868,6 +885,7 @@ fn folder_data_kembar_saat_urutan_bin_berubah() {
 /// (`pemilik_pindah` == false): folder itu milik instalasi MySQL lain yang
 /// tidak dipindai, jadi tidak diambil alih dan catatan pemiliknya tidak
 /// ditimpa. Pemilik yang sudah tidak ada = paket yang sama, hanya pindah.
+#[cfg(windows)]
 #[test]
 fn folder_data_milik_mysql_lain_yang_masih_ada_tidak_diambil_alih() {
     let (_g, d) = paths::sandbox_uji("cfg-mysql-masih-ada");
@@ -932,8 +950,8 @@ fn folder_data_milik_mysql_lain_yang_masih_ada_tidak_diambil_alih() {
 fn profil_bernginx_tanpa_versi_dengan_apache_terisi() {
     let (_g, d) = paths::sandbox_uji("cfg-nginx-kosong");
     let ap = apache_palsu(&d.join("bin"), "2.4.57", CONF);
-    let ng_dir = d.join(r"bin\nginx-1.27.1");
-    berkas(&ng_dir.join(r"conf\fastcgi_params"), "fastcgi_param QUERY_STRING $query_string;\n");
+    let ng_dir = paths::gabung(&d, r"bin\nginx-1.27.1");
+    berkas(&paths::gabung(&ng_dir, r"conf\fastcgi_params"), "fastcgi_param QUERY_STRING $query_string;\n");
     berkas(&ng_dir.join("nginx.exe"), "");
     let ng = BinPackage::baru(BinKind::Nginx, "nginx-1.27.1", &jalur(&ng_dir), "1.27.1");
     let s = [situs_uji(&d, "toko")];
@@ -962,4 +980,245 @@ fn profil_bernginx_tanpa_versi_dengan_apache_terisi() {
     let k: Vec<String> = r.peringatan.iter().map(teks).collect();
     assert!(k.iter().any(|x| x.contains("Nginx")) && !k.iter().any(|x| x.contains("Apache")), "{k:?}");
     let _ = fs::remove_dir_all(&d);
+}
+
+// ---------------------------------------------------------------------------
+// macOS: tata letak Homebrew palsu di sandbox. Prefix `<d>/brew` berisi
+// Cellar/<formula>/<versi> dan etc/ seperti aslinya; php palsu berupa skrip sh
+// yang menjawab `-n -m` dan `-n -i` supaya modul bawaan ikut teruji.
+
+#[cfg(unix)]
+const CONF_BREW: &str = "ServerRoot \"/opt/homebrew/opt/httpd\"\nListen 8080\n\
+LoadModule mpm_prefork_module lib/httpd/modules/mod_mpm_prefork.so\n\
+#LoadModule rewrite_module lib/httpd/modules/mod_rewrite.so\n\
+<IfModule unixd_module>\nUser _www\nGroup _www\n</IfModule>\n\
+DocumentRoot \"/opt/homebrew/var/www\"\nErrorLog \"/opt/homebrew/var/log/httpd/error_log\"\n\
+#Include /opt/homebrew/etc/httpd/extra/httpd-ssl.conf\n";
+
+#[cfg(unix)]
+fn kanonik(p: &Path) -> String {
+    jalur(&fs::canonicalize(p).unwrap())
+}
+
+#[cfg(unix)]
+fn httpd_brew(b: &Path) -> BinPackage {
+    let cel = b.join("Cellar/httpd/2.4.62");
+    berkas(&cel.join("bin/httpd"), "");
+    for m in ["rewrite", "headers", "ssl", "socache_shmcb", "proxy", "proxy_fcgi", "mpm_prefork"] {
+        berkas(&cel.join(format!("lib/httpd/modules/mod_{m}.so")), "");
+    }
+    berkas(&b.join("etc/httpd/original/httpd.conf"), CONF_BREW);
+    // httpd.conf di sebelahnya sudah disunting: yang pristine harus menang.
+    berkas(&b.join("etc/httpd/httpd.conf"), "Listen 9999\n");
+    let mut p = BinPackage::baru(BinKind::Apache, "httpd-2.4.62", &kanonik(&cel), "2.4.62");
+    p.main_exe = format!("{}/bin/httpd", p.path);
+    p
+}
+
+/// PHP Homebrew palsu: bin/php (skrip), bin/php-cgi, opcache.so dan
+/// xdebug.so di lib/php/20230831, redis.so di folder pecl prefix, dan
+/// php.ini "yang dipakai" di etc/php/8.3.
+#[cfg(unix)]
+fn php_brew(b: &Path, ini: &str) -> BinPackage {
+    use std::os::unix::fs::PermissionsExt;
+    let cel = b.join("Cellar/php/8.3.12_1");
+    let skrip = "#!/bin/sh\ncase \"$2\" in\n\
+-m) printf '[PHP Modules]\\nCore\\ncurl\\nmbstring\\nmysqli\\nPDO\\npdo_mysql\\n\\n[Zend Modules]\\n\\n' ;;\n\
+-i) printf 'phpinfo()\\nPHP Extension => 20230831\\nextension_dir => /tidak-ada/pecl/20230831 => /tidak-ada/pecl/20230831\\n' ;;\n\
+esac\n";
+    berkas(&cel.join("bin/php"), skrip);
+    fs::set_permissions(cel.join("bin/php"), fs::Permissions::from_mode(0o755)).unwrap();
+    berkas(&cel.join("bin/php-cgi"), "");
+    berkas(&cel.join("lib/php/20230831/opcache.so"), "");
+    berkas(&cel.join("lib/php/20230831/xdebug.so"), "");
+    berkas(&b.join("lib/php/pecl/20230831/redis.so"), "");
+    // API lain tidak boleh ikut.
+    berkas(&b.join("lib/php/pecl/20220829/apcu.so"), "");
+    berkas(&b.join("etc/php/8.3/php.ini"), ini);
+    let mut p = BinPackage::baru(BinKind::Php, "php-8.3.12", &kanonik(&cel), "8.3.12");
+    p.main_exe = format!("{}/bin/php", p.path);
+    p
+}
+
+#[cfg(unix)]
+const INI_BREW: &str = "[PHP]\nshort_open_tag = On\nmemory_limit = 128M\n\
+extension_dir = \"/opt/homebrew/lib/php/pecl/20230831\"\nextension=xdebug.so\n\
+zend_extension=\"/opt/homebrew/opt/php/lib/php/20230831/opcache.so\"\nextension=mbstring\n";
+
+#[cfg(unix)]
+#[test]
+fn mac_httpd_conf_dari_etc_homebrew() {
+    let (_g, d) = paths::sandbox_uji("cfg-mac-httpd");
+    fs::create_dir_all(d.join("www")).unwrap();
+    let b = d.join("brew");
+    let ap = httpd_brew(&b);
+    let php = php_brew(&b, INI_BREW);
+    assert_eq!(crate::bin::prefiks_homebrew(&ap.path), Some(fs::canonicalize(&b).unwrap()));
+    let r = build(&profil(&d), Some(&php), Some(&ap), None, None, &[], &Opsi::default(), Vec::new()).unwrap();
+    let h = isi(r.httpd_conf.as_ref().unwrap());
+    assert!(!h.contains('\r'), "akhir baris LF di macOS");
+    assert!(h.contains(&format!("ServerRoot \"{}\"\nListen 127.0.0.1:80\n", ap.path)), "{h}");
+    assert_eq!(h.matches("\nListen ").count(), 1, "Listen hanya sekali");
+    assert!(!h.contains("9999"), "conf pristine (original/) didahulukan");
+    assert!(h.contains("# User _www   # dinonaktifkan Phoron"));
+    assert!(h.contains("# Group _www   # dinonaktifkan Phoron"));
+    assert!(h.contains("# DocumentRoot \"/opt/homebrew/var/www\"   # dinonaktifkan Phoron"));
+    assert!(h.contains("# ErrorLog \"/opt/homebrew/var/log/httpd/error_log\"   # dinonaktifkan Phoron"));
+    assert!(h.contains("#Include /opt/homebrew/etc/httpd/extra/httpd-ssl.conf"));
+    assert!(!h.contains("AcceptFilter"), "AcceptFilter khas Windows");
+    // LoadModule relatif ke ServerRoot (folder Cellar), hanya yang ada .so-nya.
+    assert!(h.contains("\nLoadModule rewrite_module lib/httpd/modules/mod_rewrite.so\n"));
+    assert!(modul_aktif(&h, "proxy") && modul_aktif(&h, "proxy_fcgi"), "PHP macOS selalu FastCGI");
+    assert!(!modul_aktif(&h, "deflate"), "modul tanpa .so tidak dimuat");
+    assert!(h.contains(&format!("PidFile \"{}\"", jalur(&paths::tmp().join("httpd.pid")))));
+    // PHP lewat FastCGI ke php-cgi profil.
+    assert!(r.php_fastcgi && pakai_fastcgi(Some(&php)));
+    let mp = isi(&paths::etc_apache().join("mod_php.conf"));
+    assert!(mp.contains("SetHandler \"proxy:fcgi://127.0.0.1:9123/\"") && mp.contains(setel_nama_berkas_fcgi()));
+    assert!(!mp.contains("LoadModule php"));
+    let k: Vec<String> = r.peringatan.iter().map(teks).collect();
+    assert!(!k.iter().any(|x| x.contains("php-cgi")), "php-cgi ada di bin/: {k:?}");
+
+    // php-cgi hilang: dikeluhkan dengan nama unix-nya.
+    fs::remove_file(format!("{}/bin/php-cgi", php.path)).unwrap();
+    let r = build(&profil(&d), Some(&php), Some(&ap), None, None, &[], &Opsi::default(), Vec::new()).unwrap();
+    assert!(r.peringatan.iter().any(|w| w.kunci == "php-cgi tidak ada di {0}; PHP tidak akan jalan lewat Apache."));
+}
+
+#[cfg(unix)]
+#[test]
+fn mac_php_ini_modul_bawaan_dan_so_mutlak() {
+    let (_g, d) = paths::sandbox_uji("cfg-mac-phpini");
+    let b = d.join("brew");
+    let php = php_brew(&b, INI_BREW);
+    let lib = format!("{}/lib/php/20230831", php.path);
+    let pecl = format!("{}/lib/php/pecl/20230831", kanonik(&b));
+    assert_eq!(
+        available_extensions(Some(&php)),
+        vec!["core", "curl", "mbstring", "mysqli", "opcache", "pdo", "pdo_mysql", "redis", "xdebug"]
+    );
+    assert!(ada_opcache(Some(&php)));
+    assert_eq!(extension_value(&php, "redis"), format!("\"{pecl}/redis.so\""));
+    assert_eq!(extension_value(&php, "mbstring"), "mbstring");
+
+    // Profil tanpa daftar: diambil alih dari php.ini yang dipakai Homebrew.
+    let mut r = Hasil::default();
+    let dir = write_php_ini(&profil(&d), &php, &mut r, false, true).unwrap();
+    assert_eq!(dir, jalur(&d.join("etc").join("php").join("php-8.3.12")));
+    let t = isi(&Path::new(&dir).join("php.ini"));
+    assert!(!t.contains('\r'), "akhir baris LF di macOS");
+    assert!(t.contains("\nshort_open_tag = On\n"), "php.ini etc/php/8.3 jadi dasar");
+    assert!(t.contains(&format!("\nextension_dir = \"{lib}\"\n")), "{t}");
+    assert!(t.contains("\n;extension=xdebug.so\n"), "baris ekstensi dasar dimatikan");
+    assert_eq!(r.ekstensi_diambil, Some(vec!["xdebug".to_string(), "opcache".into(), "mbstring".into()]));
+    assert!(t.contains(&format!("\nzend_extension = \"{lib}/xdebug.so\"\n")));
+    assert!(t.contains(&format!("\nzend_extension = \"{lib}/opcache.so\"\n")));
+    assert!(t.contains("\n; mbstring: bawaan build ini, selalu aktif\n"));
+    assert_eq!(baris_muat(&t, "extension", "mbstring"), 0, "modul bawaan tidak dimuat ulang");
+    assert!(r.peringatan.is_empty(), "{:?}", r.peringatan.iter().map(teks).collect::<Vec<_>>());
+    assert_eq!(nilai_ini(&t, "opcache.revalidate_freq").as_deref(), Some("0"));
+
+    // Daftar profil: bawaan dilewati, pecl dengan jalur mutlak, yang tidak ada
+    // diperingatkan; opcache tetap dimuat terpisah.
+    let mut p = profil(&d);
+    p.php_extensions = vec!["mbstring".into(), "redis".into(), "intl".into(), "apcu".into()];
+    let mut r = Hasil::default();
+    let dir = write_php_ini(&p, &php, &mut r, false, true).unwrap();
+    let t = isi(&Path::new(&dir).join("php.ini"));
+    assert!(t.contains(&format!("\nextension = \"{pecl}/redis.so\"\n")));
+    assert!(!t.contains("apcu.so"), "pecl ber-API lain tidak dimuat");
+    assert!(t.contains(&format!("; --- opcache (setelan Phoron, bukan daftar ekstensi profil) ---\nzend_extension = \"{lib}/opcache.so\"\n")));
+    let k: Vec<String> = r.peringatan.iter().map(teks).collect();
+    assert!(k.iter().any(|x| x.contains("bukan bawaan php-8.3.12") && x.contains("intl, apcu")), "{k:?}");
+    assert_eq!(ekstensi_disarankan(Some(&php)), vec!["xdebug", "opcache", "mbstring"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn mac_ekstensi_aktif_dari_so_dan_jalur_mutlak() {
+    let t = "extension=xdebug.so\nzend_extension=\"/opt/homebrew/opt/php/lib/php/20230831/opcache.so\"\nextension=redis\n";
+    assert_eq!(ekstensi_aktif(t), vec!["xdebug", "opcache", "redis"]);
+    assert_eq!(urai_modul_php("[PHP Modules]\nCore\nPDO\n\n[Zend Modules]\nZend OPcache\nXdebug\n"), vec!["core", "pdo", "opcache", "xdebug"]);
+    let i = urai_info_php("PHP Extension => 20240924\nextension_dir => /a => /b\n");
+    assert_eq!((i.api.as_str(), i.ext_dir.as_str()), ("20240924", "/a"));
+}
+
+#[cfg(unix)]
+#[test]
+fn mac_my_ini_socket_dan_pid_di_akar_phoron() {
+    let (_g, d) = paths::sandbox_uji("cfg-mac-mysql");
+    let m = BinPackage::baru(BinKind::MySql, "mysql@8.0-8.0.40", &jalur(&d.join("Cellar/mysql@8.0/8.0.40")), "8.0.40");
+    let t = isi(&write_my_ini(&Profile { mysql_port: 3307, ..Profile::default() }, &m, false).unwrap());
+    assert!(!t.contains('\r'), "akhir baris LF di macOS");
+    let sock = soket_mysql("mysql.sock");
+    assert!(sock.as_os_str().len() <= BATAS_SOKET);
+    assert!(t.contains(&format!("[client]\nport=3307\ndefault-character-set=utf8mb4\nsocket=\"{}\"\n", jalur(&sock))));
+    assert!(t.contains(&format!("\nsocket=\"{}\"\nloose-mysqlx_socket=\"{}\"\npid-file=\"{}\"\n",
+        jalur(&sock), jalur(&soket_mysql("mysqlx.sock")), jalur(&paths::tmp().join("mysql.pid")))));
+    assert!(t.contains("\nbind-address=127.0.0.1\nloose-mysqlx_bind_address=127.0.0.1\n"));
+    for opsi_windows in ["named-pipe", "shared-memory", "enable-named-pipe", "console"] {
+        assert!(!t.contains(opsi_windows), "{opsi_windows}");
+    }
+    assert!(soket_mysql("mysql.sock").starts_with(paths::tmp()) || sock.starts_with("/tmp/phoron-"));
+
+    // Akar Phoron yang terlalu dalam: socket pindah ke /tmp/phoron-<uid>.
+    paths::set_root(d.join("a".repeat(60)).join("b".repeat(60)));
+    let jauh = soket_mysql("mysql.sock");
+    assert!(jauh.starts_with("/tmp") && jauh.ends_with("mysql.sock"), "{}", jauh.display());
+    assert!(jauh.as_os_str().len() <= BATAS_SOKET);
+    paths::set_root(&d);
+}
+
+/// Folder socket cadangan harus benar milik kita: symlink (mis. dipasang
+/// pengguna lain di /tmp) ditolak, folder sendiri dirapikan ke 0700.
+#[cfg(unix)]
+#[test]
+fn mac_folder_soket_menolak_symlink() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_g, d) = paths::sandbox_uji("cfg-mac-soket");
+    let asli = d.join("asli");
+    fs::create_dir_all(&asli).unwrap();
+    fs::set_permissions(&asli, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(super::folder_soket_aman(&asli));
+    assert_eq!(fs::metadata(&asli).unwrap().permissions().mode() & 0o777, 0o700);
+    let tautan = d.join("tautan");
+    std::os::unix::fs::symlink(&asli, &tautan).unwrap();
+    assert!(!super::folder_soket_aman(&tautan), "symlink diterima");
+    assert!(super::folder_soket_aman(&d.join("baru")));
+}
+
+#[cfg(unix)]
+#[test]
+fn mac_nginx_berkas_vendor_dari_etc_homebrew() {
+    let (_g, d) = paths::sandbox_uji("cfg-mac-nginx");
+    let b = d.join("brew");
+    let cel = b.join("Cellar/nginx/1.27.2");
+    berkas(&cel.join("bin/nginx"), "");
+    berkas(&b.join("etc/nginx/mime.types"), "types {}\n");
+    berkas(&b.join("etc/nginx/fastcgi_params"), "fastcgi_param QUERY_STRING $query_string;\n");
+    let ng = BinPackage::baru(BinKind::Nginx, "nginx-1.27.2", &kanonik(&cel), "1.27.2");
+    let mut p = profil(&d);
+    p.web_server = "nginx".into();
+    p.nginx_id = ng.id.clone();
+    let php = php_brew(&b, INI_BREW);
+    let r = build(&p, Some(&php), None, None, Some(&ng), &[], &Opsi::default(), Vec::new()).unwrap();
+    let n = isi(r.nginx_conf.as_ref().unwrap());
+    let etc = kanonik(&b.join("etc/nginx"));
+    assert!(n.contains(&format!("include \"{etc}/mime.types\";")), "{n}");
+    assert!(n.contains(&format!("include        \"{etc}/fastcgi_params\";")));
+    assert!(!n.lines().any(|b| b.trim_start().starts_with("daemon")), "daemon off lewat argumen -g");
+    assert!(!n.contains('\r'));
+    assert!(r.peringatan.is_empty(), "{:?}", r.peringatan.iter().map(teks).collect::<Vec<_>>());
+
+    // Paket tanpa berkas vendor: Phoron menulis keduanya, include tetap sah.
+    let lepas = d.join("bin").join("nginx-1.27.2");
+    berkas(&lepas.join("sbin/nginx"), "");
+    let ng2 = BinPackage::baru(BinKind::Nginx, "nginx-1.27.2", &jalur(&lepas), "1.27.2");
+    let r = build(&p, Some(&php), None, None, Some(&ng2), &[], &Opsi::default(), Vec::new()).unwrap();
+    let n = isi(r.nginx_conf.as_ref().unwrap());
+    for b in n.lines().map(str::trim).filter(|b| b.starts_with("include ")) {
+        let j = b.split('"').nth(1).unwrap();
+        assert!(Path::new(j).is_file(), "berkas include tidak ada: {j}");
+        assert!(j.starts_with(&jalur(&paths::etc_nginx())), "{j}");
+    }
 }

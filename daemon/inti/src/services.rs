@@ -138,12 +138,32 @@
 //! - Nginx dijalankan dengan awalan (`-p`) folder Phoron (`tmp\nginx`), bukan
 //!   folder paket: logs\error.log dan temp\*_temp-nya dulu menulisi bin.
 //! - Init MySQL bisa dibatalkan (C# tidak memberi token pembatalan).
+//!
+//! macOS (MAC.md, "Pohon proses"):
+//! - Tiap anak dilahirkan sebagai pemimpin grup proses barunya sendiri
+//!   (`process_job`), dan dicatat di `tmp/proses/<pid>.pid` supaya daemon
+//!   berikutnya bisa membersihkan sisa daemon yang mati paksa.
+//! - Mematikan = SIGTERM ke grup, tunggu [`TENGGANG_TERM`], baru SIGKILL.
+//!   Begitu pemimpin grup keluar, pengawas menyapu anggota grup yang tersisa
+//!   dengan SIGKILL: anak php-cgi/httpd yatim tetap memegang port.
+//! - httpd dijalankan dengan `-D FOREGROUND`, nginx dengan `-g "daemon off;"`:
+//!   keduanya bercabang ke latar di unix, dan induk yang keluar kode 0 akan
+//!   dilaporkan "berhenti seketika".
+//! - mysqld: `--defaults-file` sebagai argumen PERTAMA, tanpa `--console`
+//!   (khusus Windows); stop rapi = SIGTERM ke PID yang sudah dipastikan
+//!   bernama mysqld/mariadbd.
+//! - PATH anak diperkaya bin+sbin Homebrew (daemon dari launchd/GUI hanya
+//!   punya /usr/bin:/bin:/usr/sbin:/sbin), dan `PHP_INI_SCAN_DIR` dikosongkan
+//!   supaya conf.d Homebrew tidak ikut dimuat di samping php.ini Phoron.
+//! - Proses yang mati karena sinyal tidak punya kode keluar: yang dilaporkan
+//!   nama sinyalnya ("kode SIGKILL"), bukan -1.
 
 use crate::config;
 use crate::model::{BinPackage, Profile, ServiceKind, ServiceState};
 use crate::protokol::{Pesan, StatusLayanan};
 use crate::{log_file, port, process_job, shell};
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -155,14 +175,34 @@ mod db;
 mod web;
 
 #[cfg(test)]
-mod uji;
+pub(crate) mod uji;
 
 pub use db::{init_berhasil, minta_mysql_berhenti, mysql_error_log, penanda_init, tabel_sistem_ada};
 
+/// Bendera CreateProcess; diabaikan `process_job` di macOS.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Nama proses yang memang dijalankan Phoron - untuk mengenali sisa.
+#[cfg(windows)]
 pub const PROSES_KITA: &[&str] = &["httpd", "mysqld", "nginx", "php-cgi"];
+
+/// Nama proses yang memang dijalankan Phoron - untuk mengenali sisa.
+/// MariaDB Homebrew menjalankan `mariadbd`.
+#[cfg(unix)]
+pub const PROSES_KITA: &[&str] = &["httpd", "mysqld", "mariadbd", "nginx", "php-cgi"];
+
+/// Nama proses server MySQL/MariaDB (dari daftar port, tanpa .exe).
+fn nama_mysqld(nama: &str) -> bool {
+    #[cfg(windows)]
+    return nama.eq_ignore_ascii_case("mysqld");
+    #[cfg(unix)]
+    return nama.eq_ignore_ascii_case("mysqld") || nama.eq_ignore_ascii_case("mariadbd");
+}
+
+/// "logs\<nama>" (Windows) atau "logs/<nama>" untuk teks pesan.
+fn log_rel(nama: &str) -> String {
+    format!("logs{}{nama}", std::path::MAIN_SEPARATOR)
+}
 
 /// Kabar dari pengelola layanan.
 #[derive(Debug, Clone, PartialEq)]
@@ -204,6 +244,8 @@ struct Proses {
     dalam_start: AtomicBool,
     keluar: AtomicBool,
     kode: AtomicI32,
+    /// Sinyal yang mematikannya (unix); 0 = keluar sendiri dengan `kode`.
+    sinyal: AtomicI32,
     tunggu: Mutex<()>,
     cv: Condvar,
 }
@@ -215,6 +257,16 @@ impl Proses {
 
     fn kode(&self) -> i32 {
         self.kode.load(Ordering::SeqCst)
+    }
+
+    fn sinyal(&self) -> i32 {
+        self.sinyal.load(Ordering::SeqCst)
+    }
+
+    /// Kode keluar untuk pesan: angka, atau nama sinyal (unix) bila proses
+    /// dimatikan sinyal.
+    fn kode_teks(&self) -> String {
+        teks_kode(self.kode(), self.sinyal())
     }
 
     /// Tunggu proses berakhir paling lama `batas`; benar bila sudah berakhir.
@@ -238,6 +290,7 @@ impl Proses {
     /// di tengah start): anak itu yatim dan tetap memegang port. Karena itu
     /// keturunan yang masih hidup dicari lagi sesudahnya - induk yang sudah
     /// mati tetap tercatat sebagai induk mereka.
+    #[cfg(windows)]
     fn bunuh(&self) {
         if self.keluar() {
             return;
@@ -255,8 +308,31 @@ impl Proses {
         }
     }
 
-    fn tandai_keluar(&self, kode: i32) {
+    /// Matikan grup prosesnya: SIGTERM, tunggu [`TENGGANG_TERM`], baru paksa
+    /// (`kill_tree` = SIGKILL ke akar, keturunan, dan grupnya). Tidak ada
+    /// balapan potret seperti di Windows: cucu yang lahir kapan pun ada di
+    /// grup yang sama.
+    #[cfg(unix)]
+    fn bunuh(&self) {
+        if self.keluar() {
+            return;
+        }
+        term_grup(self.pid);
+        self.paksa_bila_hidup(TENGGANG_TERM);
+    }
+
+    /// Sesudah SIGTERM: tunggu paling lama `batas`, lalu SIGKILL bila masih
+    /// hidup.
+    #[cfg(unix)]
+    fn paksa_bila_hidup(&self, batas: Duration) {
+        if !self.tunggu_keluar(batas) {
+            shell::kill_tree(self.pid);
+        }
+    }
+
+    fn tandai_keluar(&self, kode: i32, sinyal: i32) {
         self.kode.store(kode, Ordering::SeqCst);
+        self.sinyal.store(sinyal, Ordering::SeqCst);
         let _g = kunci(&self.tunggu);
         self.keluar.store(true, Ordering::SeqCst);
         self.cv.notify_all();
@@ -435,6 +511,7 @@ pub fn penting(baris: &str) -> bool {
 
 /// Lingkungan anak: folder PHP di depan PATH supaya exec() dari skrip memakai
 /// versi ini, dan PHPRC ke folder php.ini yang benar-benar ditulis.
+#[cfg(windows)]
 pub fn env_for(php: Option<&BinPackage>, folder_php_ini: Option<&str>) -> HashMap<String, String> {
     let mut env = HashMap::new();
     if let Some(php) = php {
@@ -444,6 +521,223 @@ pub fn env_for(php: Option<&BinPackage>, folder_php_ini: Option<&str>) -> HashMa
         env.insert("PHPRC".to_string(), rc);
     }
     env
+}
+
+/// Lingkungan anak (macOS): bin/sbin paket PHP di depan PATH yang diperkaya
+/// Homebrew, PHPRC ke folder php.ini yang benar-benar ditulis, dan
+/// `PHP_INI_SCAN_DIR` kosong - PHP Homebrew memindai
+/// `<prefix>/etc/php/<versi>/conf.d` (ext-*.ini) di samping php.ini, dan
+/// ekstensi yang dimuat dua kali membuat "Module already loaded". Nilai
+/// kosong = tidak ada folder yang dipindai (dokumentasi php.ini).
+#[cfg(unix)]
+pub fn env_for(php: Option<&BinPackage>, folder_php_ini: Option<&str>) -> HashMap<String, String> {
+    let mut env = HashMap::new();
+    if let Some(php) = php {
+        let akar = Path::new(&php.path);
+        let mut depan: Vec<PathBuf> =
+            [akar.join("bin"), akar.join("sbin")].into_iter().filter(|d| d.is_dir()).collect();
+        if depan.is_empty() {
+            depan.push(akar.to_path_buf());
+        }
+        env.insert("PATH".to_string(), path_diperkaya(&depan));
+        let rc = folder_php_ini.map(str::to_string).unwrap_or_else(|| config::folder_php_ini(php, false));
+        env.insert("PHPRC".to_string(), rc);
+        env.insert("PHP_INI_SCAN_DIR".to_string(), String::new());
+    }
+    env
+}
+
+/// Prefix Homebrew yang ada di mesin ini: `$HOMEBREW_PREFIX`, lalu
+/// /opt/homebrew (Apple Silicon) dan /usr/local (Intel). Urutan itu juga
+/// urutan di PATH.
+#[cfg(unix)]
+pub(crate) fn prefix_homebrew() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    let env = std::env::var_os("HOMEBREW_PREFIX").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
+    for p in env.into_iter().chain([PathBuf::from("/opt/homebrew"), PathBuf::from("/usr/local")]) {
+        if p.join("bin").is_dir() && !v.contains(&p) {
+            v.push(p);
+        }
+    }
+    v
+}
+
+/// PATH untuk anak: `depan` (urut), lalu bin+sbin Homebrew, lalu PATH
+/// daemon, tanpa duplikat. Daemon yang dilahirkan launchd atau aplikasi GUI
+/// hanya mewarisi /usr/bin:/bin:/usr/sbin:/sbin - tanpa ini php, node, npm,
+/// dan composer Homebrew tidak ditemukan skrip maupun `exec()` PHP.
+#[cfg(unix)]
+pub(crate) fn path_diperkaya(depan: &[PathBuf]) -> String {
+    let mut semua: Vec<String> = depan.iter().map(|d| d.to_string_lossy().into_owned()).collect();
+    for p in prefix_homebrew() {
+        semua.push(p.join("bin").to_string_lossy().into_owned());
+        semua.push(p.join("sbin").to_string_lossy().into_owned());
+    }
+    let lama = std::env::var("PATH").unwrap_or_default();
+    semua.extend(lama.split(':').map(str::to_string));
+    if lama.is_empty() {
+        // Lingkungan kosong sama sekali: bawaan launchd.
+        semua.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(str::to_string));
+    }
+    let mut hasil: Vec<String> = Vec::new();
+    for d in semua {
+        if !d.is_empty() && !hasil.contains(&d) {
+            hasil.push(d);
+        }
+    }
+    hasil.join(":")
+}
+
+/// Exe pertama yang bisa dijalankan bernama `nama` di PATH `path` (dipisah
+/// ':'), seperti execvp tetapi tanpa menjalankan apa pun.
+#[cfg(unix)]
+pub(crate) fn cari_di_path(nama: &str, path: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    path.split(':')
+        .filter(|d| !d.is_empty())
+        .map(|d| Path::new(d).join(nama))
+        .find(|f| f.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+}
+
+/// Jalur exe di dalam folder paket (macOS): calon pertama yang ada, relatif
+/// terhadap akar paket. Tidak ada satu pun -> calon pertama, supaya galat
+/// spawn menyebut jalur yang diharapkan.
+#[cfg(unix)]
+pub(crate) fn exe_paket(akar: &str, calon: &[&str]) -> String {
+    let a = Path::new(akar);
+    let ada = calon.iter().map(|c| a.join(c)).find(|p| p.is_file());
+    ada.unwrap_or_else(|| a.join(calon.first().copied().unwrap_or_default())).to_string_lossy().into_owned()
+}
+
+/// Kode keluar dan sinyal pembunuh dari hasil `wait`. Di Windows sinyal
+/// selalu 0; di unix proses yang dimatikan sinyal tidak punya kode
+/// (`ExitStatus::code()` = None) - kodenya -1 dan sinyalnya dicatat.
+pub(crate) fn urai_status(s: Option<std::process::ExitStatus>) -> (i32, i32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sinyal) = s.and_then(|s| s.signal()) {
+            return (-1, sinyal);
+        }
+    }
+    (s.and_then(|s| s.code()).unwrap_or(-1), 0)
+}
+
+/// Kode keluar untuk pesan ("1", atau "SIGKILL" untuk proses yang dimatikan
+/// sinyal).
+pub(crate) fn teks_kode(kode: i32, sinyal: i32) -> String {
+    #[cfg(unix)]
+    if sinyal != 0 {
+        return nama_sinyal(sinyal);
+    }
+    let _ = sinyal;
+    kode.to_string()
+}
+
+#[cfg(unix)]
+fn nama_sinyal(n: i32) -> String {
+    let nama = match n {
+        libc::SIGHUP => "SIGHUP",
+        libc::SIGINT => "SIGINT",
+        libc::SIGQUIT => "SIGQUIT",
+        libc::SIGILL => "SIGILL",
+        libc::SIGABRT => "SIGABRT",
+        libc::SIGBUS => "SIGBUS",
+        libc::SIGFPE => "SIGFPE",
+        libc::SIGKILL => "SIGKILL",
+        libc::SIGSEGV => "SIGSEGV",
+        libc::SIGPIPE => "SIGPIPE",
+        libc::SIGALRM => "SIGALRM",
+        libc::SIGTERM => "SIGTERM",
+        libc::SIGUSR1 => "SIGUSR1",
+        libc::SIGUSR2 => "SIGUSR2",
+        _ => return format!("sinyal {n}"),
+    };
+    nama.to_string()
+}
+
+/// Berapa lama grup proses layanan diberi kesempatan keluar rapi sesudah
+/// SIGTERM sebelum SIGKILL. httpd (TERM = berhenti sekarang, anaknya ikut
+/// dihentikan), nginx (TERM = fast shutdown), dan php-cgi (induk mematikan
+/// pekerjanya) biasanya selesai jauh di bawah ini.
+#[cfg(unix)]
+pub(crate) const TENGGANG_TERM: Duration = Duration::from_secs(3);
+
+/// PID yang boleh diberi sinyal: bukan 0/1, muat di pid_t, bukan grup daemon
+/// sendiri.
+#[cfg(unix)]
+fn pid_aman(pid: u32) -> bool {
+    // SAFETY: getpgrp tidak pernah gagal.
+    pid > 1 && pid <= i32::MAX as u32 && pid as i32 != unsafe { libc::getpgrp() }
+}
+
+/// SIGTERM ke grup proses `pid` bila ia pemimpin grupnya sendiri (anak Phoron
+/// selalu - lihat `process_job`), selain itu ke prosesnya saja. Hanya untuk
+/// proses yang masih kita pegang (belum di-wait), jadi PID-nya belum bisa
+/// didaur ulang.
+///
+/// Catatan php-cgi: dengan PHP_FCGI_CHILDREN ia memanggil setsid() supaya
+/// pekerjanya satu grup; sebagai pemimpin grup panggilan itu gagal (EPERM)
+/// dan diabaikan php-cgi, jadi grupnya tetap grup yang kita buat.
+#[cfg(unix)]
+pub(crate) fn term_grup(pid: u32) {
+    if !pid_aman(pid) {
+        return;
+    }
+    let p = pid as libc::pid_t;
+    // SAFETY: getpgid membaca tabel proses; kill/killpg hanya mengirim sinyal.
+    unsafe {
+        if libc::getpgid(p) == p {
+            libc::killpg(p, libc::SIGTERM);
+        } else {
+            libc::kill(p, libc::SIGTERM);
+        }
+    }
+}
+
+/// Dipanggil pengawas TEPAT sesudah pemimpin grup `pid` di-wait: anggota grup
+/// yang tersisa (anak php-cgi/httpd yang yatim karena induknya dibunuh dari
+/// luar) disapu dengan SIGKILL - mereka tetap memegang port, dan php-cgi
+/// pengganti tidak bisa mengikatnya. Grup yang sudah kosong -> ESRCH. PID
+/// grup tidak didaur ulang selama grup itu masih beranggota.
+///
+/// Ditunggu sebentar (paling lama 1 detik) sampai grupnya benar-benar habis:
+/// pemanggil sesudahnya menganggap port-nya sudah lepas.
+#[cfg(unix)]
+pub(crate) fn sapu_grup(pid: u32) {
+    if !pid_aman(pid) {
+        return;
+    }
+    let pg = pid as libc::pid_t;
+    // SAFETY: killpg hanya mengirim sinyal; sinyal 0 hanya memeriksa.
+    if unsafe { libc::killpg(pg, libc::SIGKILL) } != 0 {
+        return; // ESRCH: grup sudah kosong
+    }
+    let mulai = Instant::now();
+    while mulai.elapsed() < Duration::from_secs(1) && unsafe { libc::killpg(pg, 0) } == 0 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Matikan sekumpulan proses. Di unix semuanya diberi SIGTERM DULU lalu
+/// ditunggu bersama (satu tenggang, bukan satu per kolam); Windows membunuh
+/// pohonnya satu per satu seperti biasa.
+fn bunuh_semua<'a>(daftar: impl IntoIterator<Item = &'a Arc<Proses>>) {
+    #[cfg(windows)]
+    for p in daftar {
+        p.bunuh();
+    }
+    #[cfg(unix)]
+    {
+        let hidup: Vec<&Arc<Proses>> = daftar.into_iter().filter(|p| !p.keluar()).collect();
+        for p in &hidup {
+            term_grup(p.pid);
+        }
+        let mulai = Instant::now();
+        for p in &hidup {
+            p.paksa_bila_hidup(TENGGANG_TERM.saturating_sub(mulai.elapsed()));
+        }
+    }
 }
 
 /// Boleh menyalakan ulang php-cgi lagi? Mencatat saat ini bila boleh.
@@ -462,11 +756,28 @@ const BANGKIT_MAKS_PER_MENIT: usize = 3;
 /// (DBG_TERMINATE_PROCESS). Terukur di phoron.log 16-11 s/d 01-12-2026: setiap
 /// kali laptop dimatikan, kolam PHP "berhenti sendiri (kode 1073807364)" lalu
 /// dinyalakan ulang - padahal sesinya sedang berakhir.
+#[cfg(windows)]
 const KODE_AKHIR_SESI: i32 = 0x4001_0004;
 
 /// Proses itu dimatikan Windows karena sesi berakhir, bukan mati sendiri.
+#[cfg(windows)]
 fn dimatikan_akhir_sesi(kode: i32) -> bool {
     kode == KODE_AKHIR_SESI
+}
+
+#[cfg(windows)]
+fn akhir_sesi(p: &Proses) -> bool {
+    dimatikan_akhir_sesi(p.kode())
+}
+
+/// macOS: saat log out/matikan launchd mengirim SIGTERM (lalu SIGKILL) ke
+/// proses sesi itu; SIGHUP datang dari terminal yang ditutup. Yang mati
+/// karena keduanya tidak dibangkitkan - padanan kode akhir sesi Windows.
+/// SIGKILL dan crash (SIGSEGV dst.) tetap dinyalakan ulang. Konsekuensinya:
+/// `kill <pid>` (bawaan TERM) dari pengguna juga tidak dibangkitkan.
+#[cfg(unix)]
+fn akhir_sesi(p: &Proses) -> bool {
+    matches!(p.sinyal(), libc::SIGTERM | libc::SIGHUP)
 }
 
 impl Layanan {
@@ -748,19 +1059,17 @@ impl Layanan {
     /// Laporkan web server atau mysqld yang mati sendiri (rujukannya sudah
     /// dilepas pemanggil).
     fn lapor_mati(&self, jenis: ServiceKind, p: &Arc<Proses>) {
-        let kode = p.kode().to_string();
+        let kode = p.kode_teks();
         match jenis {
             ServiceKind::Web => {
                 self.stop_fastcgi();
-                let log = if p.tag == "nginx" { "nginx-error.log" } else { "apache-error.log" };
-                let kunci_pesan = format!("{{0}} berhenti sendiri (kode {{1}}). Lihat logs\\{log}.");
+                let log = log_rel(if p.tag == "nginx" { "nginx-error.log" } else { "apache-error.log" });
+                let kunci_pesan = format!("{{0}} berhenti sendiri (kode {{1}}). Lihat {log}.");
                 self.gagal(ServiceKind::Web, Pesan::dengan(&kunci_pesan, &[&p.tag, &kode]));
             }
             ServiceKind::Db => {
-                self.gagal(
-                    ServiceKind::Db,
-                    Pesan::dengan("MySQL berhenti sendiri (kode {0}). Lihat logs\\mysql-error.log.", &[&kode]),
-                );
+                let kunci_pesan = format!("MySQL berhenti sendiri (kode {{0}}). Lihat {}.", log_rel("mysql-error.log"));
+                self.gagal(ServiceKind::Db, Pesan::dengan(&kunci_pesan, &[&kode]));
             }
         }
     }
@@ -823,6 +1132,17 @@ impl Layanan {
         }
     }
 
+    /// macOS: lepaskan grup `pid` dari job yang sama dengan [`Self::lahir`]
+    /// sesudah pemimpinnya di-wait, supaya pgid yang kelak didaur ulang
+    /// tidak ikut ditembak saat job ditutup.
+    #[cfg(unix)]
+    fn lepas_job(&self, pid: u32) {
+        match &self.inti.job {
+            Some(j) => j.lepas(pid),
+            None => process_job::lepas(pid),
+        }
+    }
+
     /// Perintah singkat yang menjadi bagian start (uji config, init MySQL):
     /// terikat ke job - daemon yang mati ikut mematikannya - dan pohonnya
     /// dibunuh begitu stop membatalkan start giliran `g`.
@@ -837,7 +1157,29 @@ impl Layanan {
         jenis: ServiceKind,
         g: u64,
     ) -> std::io::Result<shell::RunResult> {
-        shell::run_batal(exe, args, Some(kerja_di), batas_ms, env, None, &|c| self.lahir(c), &|| self.batal(jenis, g))
+        #[cfg(windows)]
+        return shell::run_batal(exe, args, Some(kerja_di), batas_ms, env, None, &|c| self.lahir(c), &|| {
+            self.batal(jenis, g)
+        });
+        // macOS: dicatat di pidfile selama berjalan, supaya init yang
+        // tertinggal daemon yang mati paksa ikut dibersihkan.
+        #[cfg(unix)]
+        {
+            let pid = std::cell::Cell::new(0u32);
+            let lahir = |c: &mut Command| -> std::io::Result<Child> {
+                let a = self.lahir(c)?;
+                let _ = process_job::catat_pidfile(a.id());
+                pid.set(a.id());
+                Ok(a)
+            };
+            let batal = || self.batal(jenis, g);
+            let hasil = shell::run_batal(exe, args, Some(kerja_di), batas_ms, env, None, &lahir, &batal);
+            if pid.get() > 0 {
+                process_job::hapus_pidfile(pid.get());
+                self.lepas_job(pid.get());
+            }
+            hasil
+        }
     }
 
     /// Jalankan satu layanan, terikat ke job sebelum sempat jalan. Keluarannya
@@ -855,9 +1197,12 @@ impl Layanan {
         dalam_start: bool,
     ) -> Result<Arc<Proses>, Pesan> {
         let mut cmd = Command::new(exe);
+        #[cfg(windows)]
         if !args.is_empty() {
             cmd.raw_arg(args);
         }
+        #[cfg(unix)]
+        cmd.args(shell::pecah_argumen(args));
         if Path::new(kerja_di).is_dir() {
             cmd.current_dir(kerja_di);
         }
@@ -874,6 +1219,10 @@ impl Layanan {
                 return Err(Pesan::dengan("Tidak bisa menjalankan {0}: {1}", &[&nama, &e.to_string()]));
             }
         };
+        // macOS: tanpa Job Object, sisa daemon yang mati paksa dikenali lewat
+        // pidfile ini (process_job::bersihkan_sisa saat daemon mulai).
+        #[cfg(unix)]
+        let _ = process_job::catat_pidfile(anak.id());
         let p = Arc::new(Proses {
             pid: anak.id(),
             tag: tag.to_string(),
@@ -881,6 +1230,7 @@ impl Layanan {
             dalam_start: AtomicBool::new(dalam_start),
             keluar: AtomicBool::new(false),
             kode: AtomicI32::new(0),
+            sinyal: AtomicI32::new(0),
             tunggu: Mutex::new(()),
             cv: Condvar::new(),
         });
@@ -900,8 +1250,16 @@ impl Layanan {
         let diri = self.clone();
         let pw = p.clone();
         std::thread::spawn(move || {
-            let kode = anak.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-            pw.tandai_keluar(kode);
+            let (kode, sinyal) = urai_status(anak.wait().ok());
+            // Sebelum ditandai keluar: siapa pun yang melihat `keluar` boleh
+            // menganggap grupnya sudah bersih.
+            #[cfg(unix)]
+            {
+                sapu_grup(pw.pid);
+                process_job::hapus_pidfile(pw.pid);
+                diri.lepas_job(pw.pid);
+            }
+            pw.tandai_keluar(kode, sinyal);
             // Kuras keluaran dulu supaya sebab kematiannya tercatat sebelum
             // laporannya, tapi jangan menunggu pipa yang dipegang cucu.
             let _ = rx.recv_timeout(Duration::from_secs(2));
@@ -968,9 +1326,9 @@ impl Layanan {
                 // php-cgi yang dimatikan Windows karena sesi berakhir bukan
                 // crash; melahirkan penggantinya di sesi yang sedang dibongkar
                 // gagal dengan popup "php-cgi.exe 0xc0000142".
-                if self.web_state() == ServiceState::Jalan && !dimatikan_akhir_sesi(p.kode()) {
+                if self.web_state() == ServiceState::Jalan && !akhir_sesi(p) {
                     if let Some(r) = &p.resep {
-                        self.bangkitkan(r.clone(), p.kode());
+                        self.bangkitkan(r.clone(), p.kode_teks());
                     }
                 }
             }
@@ -991,9 +1349,7 @@ impl Layanan {
             g.bangkit.clear();
             (g.web.take(), g.fcgi.take(), g.db.take(), std::mem::take(&mut g.kolam), g.db_paket.clone(), g.db_port)
         };
-        for p in w.iter().chain(f.iter()).chain(kolam.iter()) {
-            p.bunuh();
-        }
+        bunuh_semua(w.iter().chain(f.iter()).chain(kolam.iter()));
         if w.is_some() {
             web::hapus_berkas_pid();
         }
@@ -1034,7 +1390,7 @@ impl Layanan {
         for u in self.sisa_proses(profile, https) {
             let pid = u.pid.to_string();
             let port_s = u.port.to_string();
-            if u.process_name.eq_ignore_ascii_case("mysqld") {
+            if nama_mysqld(&u.process_name) {
                 self.say(Pesan::dengan("Meminta mysqld (PID {0}) berhenti dengan rapi...", &[&pid]));
                 // Urutan sama dengan stop biasa (`matikan_mysql_rapi`): event,
                 // SHUTDOWN lewat protokol, mysqladmin - dengan akun halaman
@@ -1074,13 +1430,22 @@ impl Layanan {
                 std::thread::sleep(Duration::from_millis(700));
             }
             // Port yang MASIH terpakai sesudah dibunuh hampir selalu berarti
-            // proses itu dijalankan Phoron ber-hak Administrator.
+            // proses itu dijalankan Phoron ber-hak Administrator (macOS:
+            // milik root atau pengguna lain, mis. `sudo brew services`).
             if !port::is_free(u.port) {
+                #[cfg(windows)]
                 let kunci_pesan = if crate::tulis::is_admin() {
                     "{0} (PID {1}) di port {2} tidak bisa dihentikan."
                 } else {
                     "{0} (PID {1}) di port {2} tidak bisa dihentikan - proses itu kemungkinan dijalankan \
                      Phoron ber-hak Administrator. Jalankan ulang Phoron sebagai Administrator, lalu coba lagi."
+                };
+                #[cfg(unix)]
+                let kunci_pesan = if crate::tulis::is_admin() {
+                    "{0} (PID {1}) di port {2} tidak bisa dihentikan."
+                } else {
+                    "{0} (PID {1}) di port {2} tidak bisa dihentikan - proses itu kemungkinan milik root atau \
+                     pengguna lain (mis. dijalankan lewat sudo). Hentikan dari Terminal: sudo kill {1}"
                 };
                 gagal.push(Pesan::dengan(kunci_pesan, &[&u.process_name, &pid, &port_s]));
             }

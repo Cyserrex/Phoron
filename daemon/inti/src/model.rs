@@ -145,7 +145,8 @@ impl BinPackage {
         if !self.arch.is_empty() {
             bits.push(self.arch.clone());
         }
-        if self.kind == BinKind::Php {
+        // macOS: PHP selalu dilayani lewat FastCGI, jadi TS/NTS tidak bermakna.
+        if self.kind == BinKind::Php && cfg!(windows) {
             bits.push(if self.thread_safe { "TS" } else { "NTS" }.into());
         }
         bits.join(" · ")
@@ -264,7 +265,11 @@ mod uji {
         p.compiler = "vs16".into();
         p.arch = "x64".into();
         p.thread_safe = true;
+        #[cfg(windows)]
         assert_eq!(p.label(), "8.3.12 · VS16 · x64 · TS");
+        // macOS: PHP selalu FastCGI, label tanpa TS/NTS.
+        #[cfg(unix)]
+        assert_eq!(p.label(), "8.3.12 · VS16 · x64");
         assert_eq!(p.nilai_simpan(), "php-8");
         p.kembar = true;
         assert_eq!(p.nilai_simpan(), r"C:\php");

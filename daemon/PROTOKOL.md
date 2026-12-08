@@ -168,3 +168,69 @@ Bedakan jawaban dan kabar dari ada tidaknya kunci `id`.
   keluar; daemon tetap.
 - Menu baki "Buka Phoron" menjalankan `Phoron.exe` (atau memajukan jendelanya).
 - Autostart Windows menunjuk `phorond.exe --baki`.
+
+## macOS
+
+Protokol aplikasi (v2, framing JSON per baris, semua perintah dan kabar di
+atas) TIDAK berubah. Yang berbeda hanya transport dan siklus hidup
+(`phorond/src/soket_unix.rs`, `phorond/src/unix.rs`; rancangan di
+`daemon/MAC.md`).
+
+- Transport: Unix domain socket di `phoron_inti::protokol::alamat_daemon()`,
+  bawaan `<akar>/tmp/phorond.sock` (akar bawaan `~/Phoron`). Env
+  `PHORON_PIPE` atau `phorond --pipe <jalur>` mengganti jalur socket UTUH
+  (bukan nama). Jalur harus < 104 byte (batas `sun_path`); karena itu akar
+  sebaiknya pendek. Berbeda dengan Windows, socket lain TIDAK menjadikan
+  daemon itu daemon uji; hanya `--pipe-uji <akhiran>`/`PHORON_NAMA_UJI` yang
+  begitu (`<akar>/tmp/phorond<akhiran>.sock`).
+- Keamanan: socket di-chmod 0600 tepat sesudah bind, dan setiap sambungan
+  diperiksa `getpeereid`: hanya uid yang sama dengan daemon, atau root, yang
+  dilayani; lainnya ditutup tanpa jawaban. Tanpa `umask` (berlaku untuk
+  seluruh proses).
+- Batas sama dengan Windows: `halo` wajib dalam 10 detik, satu tulisan yang
+  tidak maju 5 detik (`SO_SNDTIMEO`) atau antrean kabar penuh = klien
+  diputus, baris > 4 MiB ditolak. SIGPIPE diabaikan (runtime Rust +
+  `SO_NOSIGPIPE`), jadi klien yang pergi tiba-tiba tidak mematikan daemon.
+- Sisi klien: `UnixStream::connect(jalur)`. `ENOENT`/`ECONNREFUSED` = daemon
+  tidak berjalan (UI lalu menjalankan `phorond --akar ~/Phoron` saudara di
+  `Phoron.app/Contents/MacOS`, terlepas dengan `setsid`, dan menyambung
+  ulang). Baca dan tulis boleh dari dua utas (`try_clone`); tidak ada
+  padanan `PipeOptions.Asynchronous`.
+- Instans tunggal: `flock(LOCK_EX|LOCK_NB)` pada berkas di samping socket
+  (`phorond.sock` -> `phorond.lock`), berisi PID pemegang. Kunci diambil
+  DULU, baru socket basi (sisa daemon yang mati paksa) dihapus lalu bind;
+  daemon kedua tidak pernah menyentuh socket daemon yang hidup dan langsung
+  keluar dengan kode 0. Kernel melepas kunci saat proses berakhir, juga bila
+  mati paksa.
+- Keluar rapi: perintah `keluar`, atau sinyal `SIGTERM` (launchd, `kill`,
+  `kill -TERM $(cat <akar>/tmp/phorond.lock)`), `SIGINT` (Ctrl+C), dan
+  `SIGHUP`. Semuanya menempuh jalur keluar tunggal yang sama dengan Windows:
+  gerbang ditutup -> `sebelum_keluar` (`Engine::tutup`) -> grup proses
+  layanan yang tersisa dimatikan (`process_job::tutup_job_daemon`; macOS
+  tidak mematikan anak bersama induknya) -> kabar `pamit` -> antrean klien
+  dikuras (maks 2 detik) -> berkas socket dihapus -> proses berakhir. Saat
+  mulai, daemon mematikan sisa layanan daemon sebelumnya yang tercatat di
+  `<akar>/tmp/proses/*.pid` (`process_job::bersihkan_sisa`). Bila daemon
+  dijalankan sebagai LaunchAgent, setel `ExitTimeOut` lebih besar dari
+  bawaan 20 detik: `Engine::tutup` bisa sampai 60+ detik.
+- Tanpa baki: daemon macOS tidak punya GUI; menu bar milik `Phoron.app`.
+  `--baki` diterima tapi tidak berpengaruh, dan menjalankan phorond kedua
+  tidak membuka UI.
+- Kode keluar sama: 0 rapi (juga daemon kedua), 2 kunci atau socket tidak
+  bisa dibuat (pesan di stderr), 101 sesudah panik.
+- `mulai_ulang_admin` selalu dijawab `gagal` (tidak ada daemon root di
+  macOS; port 80/443 boleh di-bind pengguna biasa). `keadaan.admin` selalu
+  false. Jawaban `perlu_admin` dari Engine diubah jadi `gagal` dengan pesan
+  yang sama, KECUALI `daftarkan_hosts`: daemon menjalankan pembantu
+  `phorond --sinkron-hosts <akar>` sebagai root lewat
+  `osascript ... with administrator privileges` (dialog sandi macOS,
+  `hosts::sinkron_lewat_admin`). Hasilnya daftar nama situs seperti di
+  Windows; dialog dibatalkan = `gagal` "Sandi administrator tidak diberikan;
+  berkas hosts tidak diubah."; kode pembantu lain = `gagal` "Pembantu hosts
+  gagal (kode {0})."
+- `phorond --sinkron-hosts [<akar>]` di macOS sama dengan Windows: menulis
+  blok hosts (`/private/etc/hosts`, LF) lalu keluar dengan kode 0/2/3; tanpa
+  kunci, sinyal, maupun socket. Tanpa root = kode 2.
+- `--tunggu-pid <pid>` dan `--nyalakan <a|b|..>` tetap diterima (menunggu
+  lewat `kill(pid, 0)`, zombie dianggap sudah berakhir), walau tidak ada
+  `mulai_ulang_admin` yang memakainya.

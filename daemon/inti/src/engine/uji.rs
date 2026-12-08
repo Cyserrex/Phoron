@@ -1102,7 +1102,15 @@ fn ambil(port: u16, jalan: &str) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
+/// PID proses yang exe-nya di bawah folder ini (macOS: libproc, lihat
+/// `services::uji::proses_di`).
+#[cfg(unix)]
+fn proses_di(folder: &str) -> Vec<(u32, String)> {
+    crate::services::uji::proses_di(&[folder]).into_iter().map(|(pid, _, j)| (pid, j)).collect()
+}
+
 /// PID proses yang exe-nya di bawah folder ini.
+#[cfg(windows)]
 fn proses_di(folder: &str) -> Vec<(u32, String)> {
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{

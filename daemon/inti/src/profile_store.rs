@@ -215,7 +215,16 @@ pub fn seed(packages: &[BinPackage]) -> Vec<Profile> {
 pub fn split_roots(value: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for x in value.split(';') {
+        #[cfg(windows)]
         let x = x.trim().trim_end_matches('\\');
+        // macOS: "/Users/x/www/" dan "/Users/x/www" folder yang sama. '\'
+        // ikut dikupas karena profil boleh dibawa dari Windows. Akar "/"
+        // sendiri tidak dikosongkan.
+        #[cfg(unix)]
+        let x = match x.trim() {
+            "/" => "/",
+            t => t.trim_end_matches(['/', '\\']),
+        };
         if !x.is_empty() && !v.iter().any(|y| sama_abaikan_besar(y, x)) {
             v.push(x.to_string());
         }
@@ -381,5 +390,11 @@ mod uji {
         php.compiler = "vs17".into();
         assert_eq!(pick_apache(Some(&php), &apaches).unwrap().id, "a-x64-vs16");
         assert_eq!(pick_apache(None, &apaches).unwrap().id, "a-x64-vs16");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_proyek_macos_tanpa_garis_miring_ujung() {
+        assert_eq!(split_roots("/Users/x/www/; /Users/x/www ;/;/Users/x/lain//"), vec!["/Users/x/www", "/", "/Users/x/lain"]);
     }
 }

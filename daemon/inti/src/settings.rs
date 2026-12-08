@@ -19,6 +19,13 @@ pub const BATAS_SITUS_TERAKHIR: usize = 5;
 /// ditulisnya sama dengan buatan C#.
 pub const BAHASA_SAH: &[&str] = &["id", "en", "jv", "bjn"];
 
+/// Terminal bawaan: `cmd` di Windows; di macOS aplikasi Terminal, dibuka
+/// lewat `open -a Terminal <folder>` (MAC.md).
+#[cfg(windows)]
+pub const TERMINAL_BAWAAN: &str = "cmd";
+#[cfg(unix)]
+pub const TERMINAL_BAWAAN: &str = "Terminal";
+
 const KEPALA: &str =
     "Setelan Phoron. Berkas ini juga jadi penanda akar instalasi -\njangan dipindah dari folder Phoron.";
 
@@ -103,7 +110,7 @@ impl Default for Settings {
             bahasa: "id".into(),
             cek_pembaruan: true,
             cek_terakhir: None,
-            terminal: "cmd".into(),
+            terminal: TERMINAL_BAWAAN.into(),
             editor: String::new(),
             db_pengguna: "root".into(),
             heidi_sql: String::new(),
@@ -185,7 +192,7 @@ impl Settings {
         }
         s.cek_pembaruan = ini.get_bool("umum", "cek_pembaruan", true);
         s.cek_terakhir = Saat::urai_o(ini.get_or("umum", "cek_terakhir", ""));
-        s.terminal = ini.get_or("umum", "terminal", "cmd").to_string();
+        s.terminal = ini.get_or("umum", "terminal", TERMINAL_BAWAAN).to_string();
         s.editor = ini.get_or("umum", "editor", "").to_string();
         s.db_pengguna = ini.get_or("basisdata", "pengguna", "root").to_string();
         s.heidi_sql = ini.get_or("basisdata", "heidisql", "").to_string();
@@ -267,7 +274,9 @@ impl Settings {
 }
 
 /// Folder bin Phoron sendiri selalu pertama - itulah yang menang saat ada
-/// nama folder kembar - lalu pengelola lain yang terpasang.
+/// nama folder kembar - lalu pengelola lain yang terpasang. Di macOS yang
+/// terakhir itu prefix Homebrew yang ada (`/opt/homebrew`, `/usr/local`),
+/// MAMP, dan Herd (lihat `deteksi`).
 pub fn default_bin_roots() -> Vec<String> {
     let mut v = vec![paths::bin().to_string_lossy().into_owned()];
     v.extend(crate::deteksi::folder_bin_terpasang());
@@ -347,6 +356,20 @@ mod uji {
         let (_g, d) = paths::sandbox_uji("setelan-bahasa");
         fs::write(d.join("phoron.ini"), "[umum]\r\nbahasa=xx\r\n").unwrap();
         assert_eq!(Settings::load().bahasa, "id");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bawaan_macos_terminal_dan_homebrew() {
+        let (_g, d) = paths::sandbox_uji("setelan-mac");
+        let s = Settings::load();
+        assert_eq!(s.terminal, "Terminal");
+        assert_eq!(s.bin_roots[0], d.join("bin").to_string_lossy());
+        for prefix in ["/opt/homebrew", "/usr/local"] {
+            let ada = std::path::Path::new(prefix).join("Cellar").is_dir();
+            assert_eq!(s.bin_roots.iter().any(|r| r == prefix), ada, "{prefix}");
+        }
         let _ = fs::remove_dir_all(&d);
     }
 }
