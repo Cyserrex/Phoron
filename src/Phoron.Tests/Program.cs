@@ -1386,6 +1386,24 @@ namespace Phoron.Tests
                h.Catatan.IndexOf('<') < 0 && h.Catatan.IndexOf("Full Changelog", StringComparison.Ordinal) >= 0,
                h.Catatan);
 
+            // Rilis macOS (tag mac-v...) terbit di repo yang sama dengan versi
+            // sendiri; kalau ia entri terbaru, Phoron Windows tetap harus
+            // membaca rilis Windows di bawahnya.
+            var denganMac = contoh.Replace("  <entry>\n    <id>tag:github.com,2008:Repository/1365049606/v1.20.0</id>",
+                "  <entry>\n" +
+                "    <link rel=\"alternate\" type=\"text/html\" " +
+                "href=\"https://github.com/Cyserrex/Phoron/releases/tag/mac-v0.1.0\"/>\n" +
+                "    <title>Phoron untuk macOS 0.1.0</title>\n" +
+                "    <content type=\"html\">&lt;p&gt;dmg macOS&lt;/p&gt;</content>\n" +
+                "  </entry>\n" +
+                "  <entry>\n    <id>tag:github.com,2008:Repository/1365049606/v1.20.0</id>");
+            var hm = Updater.UraiAtom(denganMac);
+            Ok("Entri rilis macOS dilewati: versi Windows tetap 1.20.0", hm.Versi == "1.20.0", hm.Versi);
+            Ok("Catatan rilis diambil dari entri Windows, bukan macOS",
+               hm.Catatan.IndexOf("Full Changelog", StringComparison.Ordinal) >= 0, hm.Catatan);
+            Ok("Installer dari tag Windows",
+               hm.UrlInstaller.EndsWith("/v1.20.0/Phoron-1.20.0-Setup.exe"), hm.UrlInstaller);
+
             Ok("Umpan kosong dilaporkan sebagai galat", Updater.UraiAtom("").Galat != null);
             Ok("Teks sampah dilaporkan sebagai galat, bukan versi karangan",
                Updater.UraiAtom("bukan xml sama sekali").Galat != null);

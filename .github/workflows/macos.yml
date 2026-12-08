@@ -91,14 +91,14 @@ jobs:
           key: cargo-mac-bangun-${{ hashFiles('daemon/Cargo.lock', 'daemon/mac-ui/Cargo.lock') }}
           restore-keys: cargo-mac-bangun-
 
-      # Satu sumber nomor versi untuk macOS: VERSI di crate inti (build.yml
-      # sudah memastikan angka itu seragam dengan berkas versi lainnya).
+      # Versi macOS punya nomor sendiri, terpisah dari Windows: version di
+      # daemon/mac-ui/Cargo.toml. Naikkan di sana untuk menerbitkan rilis mac-v<versi>.
       - name: Baca nomor versi
         id: versi
         run: |
-          versi="$(sed -n 's/^pub const VERSI: &str = "\([0-9][0-9.]*\)";.*/\1/p' daemon/inti/src/lib.rs)"
+          versi="$(sed -n 's/^version = "\([0-9][0-9.]*\)".*/\1/p' daemon/mac-ui/Cargo.toml | head -n 1)"
           if [ -z "$versi" ]; then
-            echo "::error::VERSI tidak terbaca di daemon/inti/src/lib.rs"
+            echo "::error::version tidak terbaca di daemon/mac-ui/Cargo.toml"
             exit 1
           fi
           echo "Versi: $versi"
@@ -200,10 +200,15 @@ jobs:
           chmod +x asap-bin/phorond
           bash daemon/mac/uji_asap.sh asap-bin/phorond
 
+  # Rilis macOS TERPISAH dari rilis Windows: tag mac-v<versi>, versi dari
+  # daemon/mac-ui/Cargo.toml. Ditandai pre-release dan BUKAN "latest", supaya
+  # /releases/latest (cadangan pemeriksa pembaruan Phoron Windows) tetap
+  # menunjuk rilis Windows. Rilis yang sudah ada tidak ditimpa oleh push biasa;
+  # menjalankan alur kerja ini manual (workflow_dispatch) menimpa dmg-nya.
   rilis:
-    name: Titipkan dmg ke rilis
+    name: Terbitkan rilis macOS
     runs-on: ubuntu-latest
-    # Gerbang: dmg hanya sampai ke rilis bila uji asap lulus.
+    # Gerbang: rilis hanya terbit bila uji, bangun, dan uji asap lulus.
     needs: [uji, bangun, asap]
     if: github.ref == 'refs/heads/main'
     env:
@@ -216,40 +221,40 @@ jobs:
           name: Phoron-mac
           path: dist-mac
 
-      # Rilis v<versi> diterbitkan build.yml (Windows) dan bisa selesai
-      # belakangan, jadi ditunggu sampai 20 menit. Tanpa rilis (build Windows
-      # gagal, atau push yang tidak menaikkan versi tapi rilisnya belum ada)
-      # langkah ini lewat dengan pesan, tidak gagal: dmg tetap ada di
-      # artifact Phoron-mac.
-      #
-      # dmg yang sudah ada di rilis tidak ditimpa oleh push biasa, sejalan
-      # dengan build.yml yang tidak menimpa rilis yang sudah diunduh orang.
-      # Menjalankan alur kerja ini manual (workflow_dispatch) menimpanya
-      # (--clobber), mis. sesudah perbaikan bundel tanpa naik versi.
-      - name: Unggah dmg ke rilis v${{ needs.bangun.outputs.versi }}
+      - name: Terbitkan rilis mac-v${{ needs.bangun.outputs.versi }}
         run: |
           set -euo pipefail
-          tag="v$VERSI"
+          tag="mac-v$VERSI"
           dmg="dist-mac/Phoron-$VERSI-mac.dmg"
           test -f "$dmg"
-          ada=0
-          for i in $(seq 1 40); do
-            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              ada=1
-              break
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+              echo "Rilis $tag sudah ada - tidak ditimpa. Naikkan version di daemon/mac-ui/Cargo.toml untuk rilis baru."
+              exit 0
             fi
-            echo "Rilis $tag belum ada, menunggu 30 detik ($i/40)..."
-            sleep 30
-          done
-          if [ "$ada" != 1 ]; then
-            echo "Rilis $tag tidak ada sesudah 20 menit - dmg tidak dititipkan (tetap ada di artifact Phoron-mac)."
+            gh release upload "$tag" "$dmg" --clobber --repo "$GITHUB_REPOSITORY"
+            echo "dmg di rilis $tag ditimpa (manual)."
             exit 0
           fi
-          nama="$(basename "$dmg")"
-          sudah="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fx "$nama" || true)"
-          if [ -n "$sudah" ] && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
-            echo "$nama sudah ada di rilis $tag - tidak ditimpa (jalankan manual untuk menimpa)."
-            exit 0
-          fi
-          gh release upload "$tag" "$dmg" --clobber --repo "$GITHUB_REPOSITORY"
-          echo "$nama diunggah ke rilis $tag."
+          cat > catatan.md <<EOF
+          Phoron untuk **macOS** $VERSI (Apple Silicon dan Intel, macOS 11 ke atas). Versi macOS punya nomor sendiri, terpisah dari rilis Windows.
+
+          ## Memasang
+          1. Pasang paket lewat Homebrew: \`brew install httpd php\` (tambah \`mysql\` bila perlu basis data).
+          2. Buka \`Phoron-$VERSI-mac.dmg\`, seret **Phoron** ke **Applications**.
+          3. Aplikasi belum dinotarisasi Apple. Saat pertama dibuka dan ditolak:
+             - macOS 15 ke atas: **System Settings > Privacy & Security > Open Anyway**.
+             - macOS 14 ke bawah: klik kanan Phoron > **Open**.
+             - Atau sekali di Terminal: \`xattr -dr com.apple.quarantine /Applications/Phoron.app\`
+
+          Phoron hidup di **menu bar** (kanan atas), tanpa ikon Dock.
+          EOF
+          sed -i 's/^          //' catatan.md
+          gh release create "$tag" "$dmg" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Phoron untuk macOS $VERSI" \
+            --notes-file catatan.md \
+            --prerelease \
+            --latest=false
+          echo "Rilis $tag diterbitkan."

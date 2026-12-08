@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Templat Info.plist Phoron.app. __VERSI__ diganti bundel.sh dengan VERSI
-  dari daemon/inti/src/lib.rs. LSUIElement: tanpa ikon Dock, Phoron hidup di
+  Templat Info.plist Phoron.app. __VERSI__ diganti bundel.sh dengan versi macOS dari
+  daemon/mac-ui/Cargo.toml (terpisah dari versi Windows). LSUIElement: tanpa ikon Dock, Phoron hidup di
   menu bar (lihat daemon/MAC.md).
 -->
 <plist version="1.0">

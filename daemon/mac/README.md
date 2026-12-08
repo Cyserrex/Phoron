@@ -109,3 +109,7 @@ Dari mesin Windows, kode macOS hanya bisa diperiksa tipenya:
 ```
 cargo check --target aarch64-apple-darwin --workspace --tests
 ```
+
+## Versi
+
+Versi macOS terpisah dari Windows: naikkan `version` di `daemon/mac-ui/Cargo.toml`, push ke `main`, dan CI menerbitkan rilis `mac-v<versi>` (pre-release) berisi `Phoron-<versi>-mac.dmg`. Lihat `daemon/MAC.md`.

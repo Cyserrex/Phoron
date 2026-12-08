@@ -186,8 +186,22 @@ namespace Phoron.Core
             if (string.IsNullOrWhiteSpace(xml)) { h.Galat = Lang.T("Jawaban kosong dari GitHub."); return h; }
 
             // Entri PERTAMA adalah rilis terbaru; GitHub mengurutkannya begitu.
-            var tag = Regex.Match(xml, "/releases/tag/([^\"<]+)");
-            if (!tag.Success) { h.Galat = Lang.T("Nomor versi tidak ditemukan di umpan rilis."); return h; }
+            // Rilis macOS punya versi dan tag sendiri ("mac-v0.1.0") di repo
+            // yang sama: entri yang bukan rilis Windows dilewati, dan yang
+            // dipakai entri Windows pertama (tag "v<angka>").
+            Match tag = null, entri = null;
+            foreach (Match e in Regex.Matches(xml, "<entry>(.*?)</entry>", RegexOptions.Singleline))
+            {
+                var t = Regex.Match(e.Groups[1].Value, "/releases/tag/(v\\d[^\"<]*)\"");
+                if (t.Success) { tag = t; entri = e; break; }
+            }
+            if (tag == null)
+            {
+                // Umpan tanpa <entry> yang terbaca: perilaku lama.
+                tag = Regex.Match(xml, "/releases/tag/([^\"<]+)");
+                if (!tag.Success) { h.Galat = Lang.T("Nomor versi tidak ditemukan di umpan rilis."); return h; }
+            }
+            else xml = entri.Groups[1].Value;
 
             var namaTag = tag.Groups[1].Value.Trim();
             h.Versi = Bersihkan(namaTag);

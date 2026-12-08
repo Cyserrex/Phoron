@@ -1325,7 +1325,9 @@ fn render_utama(ui: &Utama, g: &mut Data) {
     ui.set_halaman(g.halaman);
     ui.set_tersambung(g.tersambung);
     ui.set_sibuk(g.sibuk);
-    let mut kaki = format!("Phoron {} · {}", phoron_inti::VERSI, sistem::nama_arsitektur());
+    // Versi Phoron untuk macOS punya nomor sendiri (Cargo.toml crate ini),
+    // terpisah dari versi Windows di phoron_inti::VERSI.
+    let mut kaki = format!("Phoron {} · {}", env!("CARGO_PKG_VERSION"), sistem::nama_arsitektur());
     if g.brew.is_some() {
         kaki.push_str("\nPaket dari Homebrew");
     }

@@ -93,3 +93,22 @@ cargo check --target aarch64-apple-darwin -p phoron_inti --tests
 berjalan di mesin Windows (target `aarch64-apple-darwin` dan
 `x86_64-apple-darwin` sudah dipasang lewat rustup). Ini hanya memeriksa tipe;
 penautan dan uji macOS sungguhan berjalan di CI (`.github/workflows/macos.yml`).
+
+## Versi dan rilis macOS
+
+Phoron untuk macOS punya **nomor versi sendiri**, terpisah dari Windows:
+
+| | Windows | macOS |
+|---|---|---|
+| Sumber versi | `set_version.bat` (enam berkas, `VERSI` di `inti/src/lib.rs`) | `version` di `daemon/mac-ui/Cargo.toml` |
+| Tag rilis | `v<versi>` (dibuat `build.yml`) | `mac-v<versi>` (dibuat `macos.yml`) |
+| Status rilis | latest | pre-release, BUKAN latest |
+
+- Rilis macOS terbit saat `version` di `mac-ui/Cargo.toml` naik dan uji,
+  bangun, serta uji asap lulus. Push tanpa naik versi hanya menguji.
+- `phoron_inti::VERSI` tetap dipakai protokol (halo UI-daemon); keduanya
+  dibundel bersama di `Phoron.app`, jadi selalu sepadan.
+- Pemeriksa pembaruan Phoron Windows (`Updater.UraiAtom`) melewati entri
+  `mac-v...` di umpan rilis; versi Windows lama yang belum punya aturan itu
+  jatuh ke `/releases/latest`, yang tetap rilis Windows karena rilis macOS
+  tidak pernah ditandai latest.

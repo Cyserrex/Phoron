@@ -4,7 +4,7 @@
 #   daemon/mac/bundel.sh [<versi>] [<phorond>] [<Phoron>] [<folder-keluaran>]
 #
 # Bawaan (dijalankan dari akar repo, seperti di .github/workflows/macos.yml):
-#   versi            VERSI di daemon/inti/src/lib.rs
+#   versi            version di daemon/mac-ui/Cargo.toml (versi macOS, terpisah dari Windows)
 #   phorond          daemon/target/universal/phorond
 #   Phoron           daemon/mac-ui/target/universal/Phoron
 #   folder-keluaran  dist-mac
@@ -18,7 +18,7 @@ repo="$(cd "$sini/../.." && pwd)"
 
 versi="${1:-}"
 if [ -z "$versi" ]; then
-    versi="$(sed -n 's/^pub const VERSI: &str = "\([0-9][0-9.]*\)";.*/\1/p' "$repo/daemon/inti/src/lib.rs")"
+    versi="$(sed -n 's/^version = "\([0-9][0-9.]*\)".*/\1/p' "$repo/daemon/mac-ui/Cargo.toml" | head -n 1)"
 fi
 if [ -z "$versi" ]; then
     echo "Versi tidak diketahui: berikan sebagai argumen pertama." >&2
