@@ -134,7 +134,14 @@ pub fn salin_emas(dari: &Path, ke: &Path, p: &[(&'static str, String)]) {
     salin_isi(dari, ke, p, true);
     if let Ok(t) = fs::read_to_string(dari.join("_folder_kosong.txt")) {
         for l in t.lines().filter(|l| !l.trim().is_empty()) {
-            fs::create_dir_all(ke.join(nama_wujud(l, p))).unwrap();
+            // Emas ditulis di Windows: jalurnya berbackslash. Dipecah per
+            // bagian supaya di macOS juga jadi folder bertingkat (di Windows
+            // hasilnya identik dengan join langsung).
+            let mut tuju = ke.to_path_buf();
+            for bagian in nama_wujud(l, p).split(['\\', '/']).filter(|b| !b.is_empty()) {
+                tuju.push(bagian);
+            }
+            fs::create_dir_all(tuju).unwrap();
         }
     }
 }
