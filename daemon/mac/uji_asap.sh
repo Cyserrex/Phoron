@@ -4,7 +4,7 @@
 #   daemon/mac/uji_asap.sh <phorond>
 #
 # Prasyarat: brew install httpd php, python3, curl. Tanpa hak khusus: akar
-# sementara di /tmp, port 18080, hosts tidak disentuh.
+# sementara di /tmp, port 80 (bukti bind port istimewa tanpa root), hosts tidak disentuh.
 #
 # Langkah: akar sementara (PHORON_HOME) -> phorond --akar --pipe di latar ->
 # lewat protokol (asap_klien.py): setelan, profil "asap" memakai PHP/Apache
@@ -20,7 +20,7 @@ fi
 sini="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$sini/../.." && pwd)"
 phorond="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-port=18080
+port=80
 penanda="phoron-asap-ok"
 
 if [ ! -x "$phorond" ]; then
@@ -153,6 +153,23 @@ php_cli="$(php -r 'echo PHP_VERSION;' 2>/dev/null || true)"
 if [ -n "$php_cli" ] && [ "${isi_php#PHP-ASAP:}" != "$php_cli" ]; then
     echo "Versi PHP lewat web (${isi_php#PHP-ASAP:}) berbeda dari php CLI Homebrew ($php_cli)." >&2
     exit 1
+fi
+
+# Port < 1024 di macOS: httpd mendengar di semua antarmuka (127.0.0.1:80
+# ditolak kernel untuk pengguna biasa), jadi permintaan lewat IP non-lokal
+# harus ditolak config (Require local) selama akses jaringan mati.
+if [ "$port" -lt 1024 ]; then
+    ip_luar="$(ipconfig getifaddr en0 2>/dev/null || true)"
+    if [ -n "$ip_luar" ]; then
+        kode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$ip_luar:$port/" || true)"
+        echo "GET http://$ip_luar:$port/ (bukan lokal) -> $kode"
+        if [ "$kode" != 403 ]; then
+            echo "Permintaan dari IP non-lokal harus 403 (akses jaringan mati)." >&2
+            exit 1
+        fi
+    else
+        echo "Tidak ada IP en0; cek akses non-lokal dilewati."
+    fi
 fi
 
 echo "Proses selama layanan hidup:"

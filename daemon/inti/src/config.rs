@@ -456,7 +456,22 @@ fn dengar_lokal() -> bool {
 /// Alamat Listen/listen untuk sebuah port: semua antarmuka hanya bila
 /// "Bisa diakses dari jaringan" menyala.
 fn dengar(jaringan: bool, port: i32) -> String {
-    if jaringan && !dengar_lokal() { port.to_string() } else { format!("127.0.0.1:{port}") }
+    if (jaringan || port_istimewa_unix(port)) && !dengar_lokal() { port.to_string() } else { format!("127.0.0.1:{port}") }
+}
+
+/// macOS: pengguna biasa boleh bind port < 1024 HANYA di semua antarmuka.
+/// Terukur di runner CI macOS 26 (euid 501): bind 127.0.0.1:80 -> EACCES,
+/// 0.0.0.0:80 -> OK. Port itu lalu dijaga di tingkat web server
+/// ([`jaga_lokal`]): hanya komputer ini yang dilayani.
+fn port_istimewa_unix(port: i32) -> bool {
+    cfg!(unix) && port > 0 && port < 1024
+}
+
+/// Web server mendengar di semua antarmuka padahal "Bisa diakses dari
+/// jaringan" mati (port istimewa di macOS): permintaan dari luar harus
+/// ditolak di config.
+fn jaga_lokal(jaringan: bool, profile: &Profile) -> bool {
+    !jaringan && !dengar_lokal() && (port_istimewa_unix(profile.http_port) || port_istimewa_unix(profile.https_port))
 }
 
 /// `^;?\s*(zend_)?extension\s*=` tanpa peka besar-kecil.
@@ -678,6 +693,15 @@ fn write_apache(
     sb.baris(&format!("Include \"{}\"", fwd_p(&etc_apache.join("ssl.conf"))));
     sb.baris(&format!("IncludeOptional \"{}/*.conf\"", fwd_p(&etc_apache.join("alias"))));
     sb.baris(&format!("IncludeOptional \"{}/*.conf\"", fwd_p(&paths::sites_enabled())));
+    if jaga_lokal(opsi.akses_jaringan, profile) {
+        // Location digabung SESUDAH semua Directory (termasuk milik
+        // VirtualHost), jadi menimpa "Require all granted" di atas.
+        sb.baris("# macOS: port < 1024 hanya bisa dibuka di semua antarmuka; yang dilayani");
+        sb.baris("# tetap hanya komputer ini (Pengaturan > Bisa diakses dari jaringan).");
+        sb.baris("<Location \"/\">");
+        sb.baris("    Require local");
+        sb.baris("</Location>");
+    }
 
     let conf = etc_apache.join("httpd.conf");
     fs::create_dir_all(etc_apache.join("alias"))?;
@@ -2157,6 +2181,12 @@ fn write_nginx(
     sb.baris(&format!("    client_body_temp_path \"{}\";", fwd_p(&tmp.join("nginx-body"))));
     sb.baris(&format!("    proxy_temp_path \"{}\";", fwd_p(&tmp.join("nginx-proxy"))));
     sb.baris(&format!("    fastcgi_temp_path \"{}\";", fwd_p(&tmp.join("nginx-fcgi"))));
+    if jaga_lokal(opsi.akses_jaringan, profile) {
+        // macOS: lihat port_istimewa_unix. Diwarisi semua server dan location.
+        sb.baris("    allow 127.0.0.1;");
+        sb.baris("    allow ::1;");
+        sb.baris("    deny all;");
+    }
     let lokasi = lokasi_kolam_nginx(r, &akar, &params);
     let listen = dengar(opsi.akses_jaringan, profile.http_port);
     sb.0.push_str(&nginx_server(
