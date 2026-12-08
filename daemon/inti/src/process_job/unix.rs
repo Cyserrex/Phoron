@@ -369,8 +369,24 @@ pub fn masih_hidup(pid: u32) -> bool {
     !apakah_zombie(pid)
 }
 
+/// Zombie anak sendiri dikenali lewat `waitid(WEXITED|WNOHANG|WNOWAIT)`:
+/// melapor anak yang sudah keluar TANPA memungut statusnya (Child::wait
+/// pemiliknya tetap bekerja). Di CI macOS terukur `proc_pidinfo` tidak
+/// melaporkan zombie, sehingga anak yang sudah di-SIGKILL tetapi belum di-wait
+/// tetap dianggap hidup. Zombie milik proses lain segera dipungut induknya
+/// (atau launchd), jadi untuk mereka cukup cadangan `proc_pidinfo`.
 #[cfg(target_os = "macos")]
 fn apakah_zombie(pid: u32) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: info milik kita; WNOWAIT membuat anak tetap bisa di-wait.
+    let r = unsafe {
+        libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
+    };
+    if r == 0 {
+        // WNOHANG: si_pid 0 berarti anak itu belum keluar.
+        return info.si_pid == pid as libc::pid_t;
+    }
+    // ECHILD: bukan anak kita.
     info_pendek(pid).is_some_and(|i| i.zombie)
 }
 

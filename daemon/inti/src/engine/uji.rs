@@ -261,7 +261,11 @@ fn perlu_restart_menurut_versi() {
 #[test]
 fn galat_hosts_dibungkus() {
     let p = pesan_galat_hosts(&hosts::GalatHosts::TidakBerhak);
+    // macOS tidak punya "jalankan sebagai Administrator": sarannya lain.
+    #[cfg(windows)]
     assert!(p.kunci.starts_with("Berkas hosts tidak bisa ditulis - jalankan Phoron sebagai Administrator"));
+    #[cfg(unix)]
+    assert!(p.kunci.starts_with("Berkas hosts tidak bisa ditulis"), "{}", p.kunci);
     let p = pesan_galat_hosts(&hosts::GalatHosts::Tulis("disk penuh".into()));
     assert_eq!(config::teks(&p), "Gagal menyunting hosts: disk penuh", "tidak dibungkus dua kali");
     let p = pesan_galat_hosts(&hosts::GalatHosts::BarisHilang { jumlah: 3, contoh: "1.2.3.4 x".into() });
@@ -287,7 +291,9 @@ fn hosts_lewat_daemon() {
 
     fs::write(hosts::folder_cadangan().join("hosts-20260101-000000.bak"), "127.0.0.1 asli\r\n").unwrap();
     e.pulihkan_hosts("HOSTS-20260101-000000.bak").unwrap();
-    assert_eq!(fs::read_to_string(d.join("hosts")).unwrap(), "127.0.0.1 asli\r\n");
+    // Pemulihan menulis dengan akhir baris OS: CRLF di Windows, LF di macOS.
+    let harap = if cfg!(windows) { "127.0.0.1 asli\r\n" } else { "127.0.0.1 asli\n" };
+    assert_eq!(fs::read_to_string(d.join("hosts")).unwrap(), harap);
 
     hosts::sync(["situs.test"]).unwrap();
     assert!(fs::read_to_string(d.join("hosts")).unwrap().contains("situs.test"));

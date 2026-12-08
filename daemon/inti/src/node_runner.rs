@@ -362,12 +362,19 @@ impl NodeRunner {
         // ditembak saat job ditutup.
         #[cfg(unix)]
         {
-            let job = self.job.clone();
+            // Weak, bukan Arc: pengawas yang memegang Arc membuat job tidak
+            // pernah di-drop selama proyek berjalan, sehingga menutup job
+            // (pemegang terakhir lepas) tidak lagi mematikan proyeknya.
+            let job = self.job.as_ref().map(Arc::downgrade);
             let pid = anak.id();
             std::thread::spawn(move || {
                 inti.awasi(&mut anak, entri, rx, port_dipakai);
-                match &job {
-                    Some(j) => j.lepas(pid),
+                match job {
+                    Some(j) => {
+                        if let Some(j) = j.upgrade() {
+                            j.lepas(pid);
+                        }
+                    }
                     None => process_job::lepas(pid),
                 }
             });
