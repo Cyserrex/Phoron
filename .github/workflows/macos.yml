@@ -17,6 +17,12 @@ on:
 permissions:
   contents: write       # gh release upload di job Titipkan ke rilis
 
+# Push baru ke cabang yang sama membatalkan run lama: runner macOS terbatas
+# dan run usang tidak berguna.
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   # Sama dengan LSMinimumSystemVersion di daemon/mac/Info.plist: biner yang
