@@ -178,11 +178,10 @@ impl Klien {
         }
         let batas = batas.max(Duration::from_millis(1));
         // macOS menjawab EINVAL untuk setsockopt pada soket yang sisi
-        // lawannya sudah menutup: itu berarti sambungan putus, bukan galat uji.
-        if self.s.set_read_timeout(Some(batas)).is_err() {
-            self.putus = true;
-            return;
-        }
+        // lawannya sudah menutup. Sisa data (mis. "pamit") masih harus
+        // dibaca: read() pada soket begitu tidak menunggu - ia memberi sisa
+        // data, lalu 0 (putus).
+        let _ = self.s.set_read_timeout(Some(batas));
         let mut buf = [0u8; 64 * 1024];
         match self.s.read(&mut buf) {
             Ok(0) => self.putus = true,
