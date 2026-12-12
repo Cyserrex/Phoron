@@ -968,8 +968,23 @@ impl Engine {
             .or_else(|| profil_bawaan(&profiles, &packages))
             .cloned();
         let (sites, sw) = pindai_situs(active.as_ref(), settings.auto_vhost);
+        let mut galat_simpan = None;
         {
             let mut d = self.tulis();
+            // Profil bawaan yang dipilih karena belum pernah ada profil aktif
+            // tersimpan DICATAT. Kalau tidak, pilihan itu dihitung ulang tiap
+            // muat ulang: membuat atau mengubah profil dengan PHP lebih baru
+            // memindah profil aktif diam-diam, sementara layanan masih memakai
+            // config profil lama. Nama tersimpan yang sesaat tidak ditemukan
+            // (berkas terkunci, sedang ditulis UI) TIDAK ditimpa - begitu
+            // berkasnya terbaca lagi, profil itu kembali aktif. Uji:
+            // `profil_bawaan_dicatat_sekali`.
+            if let Some(a) = &active {
+                if d.settings.active_profile.is_empty() {
+                    d.settings.active_profile = a.file_name.clone();
+                    galat_simpan = d.settings.save().err();
+                }
+            }
             d.packages = packages;
             d.node_apps = apps;
             // Keluhan profil lama dibuang dulu: tidak menumpuk tiap muat ulang.
@@ -978,6 +993,9 @@ impl Engine {
             d.active = active;
             d.sites = sites;
             d.site_warnings = sw;
+        }
+        if let Some(e) = galat_simpan {
+            self.say(galat_io("Profil aktif tidak bisa dicatat ke phoron.ini: {0}", &e));
         }
         self.inti.siar.kirim(Kabar::PerluMuatUlang);
     }

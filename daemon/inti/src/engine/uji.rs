@@ -707,6 +707,31 @@ fn muat_ulang_tidak_membaca_phoron_ini() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// Profil bawaan (tanpa profil aktif tersimpan) dicatat sekali, jadi profil
+/// yang muncul kemudian tidak merebut posisi aktif diam-diam; nama tersimpan
+/// yang sesaat tidak ditemukan tidak ditimpa.
+#[test]
+fn profil_bawaan_dicatat_sekali() {
+    let (_g, d) = sandbox("eng-bawaan-catat");
+    setelan(&d, "kelola_hosts=0\r\n");
+    let z = simpan_profil(Profile { name: "Z".into(), ..Profile::default() });
+    let (e, _) = rekam();
+    assert_eq!(e.active().unwrap().file_name, z.file_name);
+    assert_eq!(Settings::load().active_profile, z.file_name, "profil bawaan tidak dicatat");
+
+    // A menang bila bawaan dihitung ulang (urutan pertama, versi PHP seri).
+    let a = simpan_profil(Profile { name: "A".into(), ..Profile::default() });
+    e.muat_ulang();
+    assert_eq!(e.active().unwrap().file_name, z.file_name, "profil aktif pindah diam-diam");
+
+    // Berkas Z sesaat hilang: yang dipakai A, tetapi catatannya tetap Z.
+    fs::remove_file(paths::profiles().join(format!("{}.ini", z.file_name))).unwrap();
+    e.muat_ulang();
+    assert_eq!(e.active().unwrap().file_name, a.file_name);
+    assert_eq!(Settings::load().active_profile, z.file_name, "nama tersimpan ditimpa");
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// Simpan/ubah setelan tidak mengganti profil aktif; ubah_setelan yang
 /// menyebutnya ditolak. cek_terakhir tetap boleh; log rinci sampai ke layanan.
 #[test]
@@ -721,7 +746,8 @@ fn setelan_tidak_mengganti_profil_aktif() {
     s.active_profile = b.file_name.clone();
     e.simpan_setelan(s).unwrap();
     assert_eq!(e.active().unwrap().file_name, a.file_name, "simpan_setelan memindah profil aktif");
-    assert_eq!(Settings::load().active_profile, "");
+    // A tercatat sejak muat pertama (profil bawaan dicatat), bukan B dari setelan UI.
+    assert_eq!(Settings::load().active_profile, a.file_name);
 
     let ubah = |j: serde_json::Value| e.ubah_setelan(j.as_object().unwrap().clone());
     assert_eq!(
