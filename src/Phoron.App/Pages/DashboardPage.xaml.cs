@@ -44,6 +44,12 @@ namespace Phoron.App.Pages
                 _e.Node.Output += OnNode;
                 _e.Node.StateChanged += OnNodeState;
                 _e.Node.UrlFound += OnNode;
+                // Profil diganti atau dimuat ulang dari luar (menu baki,
+                // halaman Profil): kotak profil ikut diisi ulang. Dulu hanya
+                // diisi di konstruktor - kotaknya tetap menunjuk profil lama
+                // dan tombol Ganti muncul padahal tidak ada yang perlu diganti.
+                AppState.Changed += OnProfilBerubah;
+                LoadProfiles();
                 IsiNode();
                 IsiSitusTerakhir();
             };
@@ -168,10 +174,20 @@ namespace Phoron.App.Pages
         void LoadProfiles()
         {
             _loading = true;
+            // Dikosongkan dulu: Reload mengisi ulang daftar yang SAMA, dan
+            // ItemsSource dengan rujukan yang sama tidak menggambar ulang.
+            CmbProfil.ItemsSource = null;
             CmbProfil.ItemsSource = _e.Profiles;
             CmbProfil.DisplayMemberPath = "Name";
             CmbProfil.SelectedItem = _e.Active;
             _loading = false;
+            SegarkanTombolGanti();
+        }
+
+        void OnProfilBerubah()
+        {
+            if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(OnProfilBerubah)); return; }
+            LoadProfiles();
         }
 
         public void RefreshState()
@@ -506,7 +522,11 @@ namespace Phoron.App.Pages
         /// </summary>
         void SegarkanTombolGanti()
         {
-            var beda = CmbProfil.SelectedItem != null && !ReferenceEquals(CmbProfil.SelectedItem, _e.Active);
+            // Dibandingkan lewat nama berkas, bukan rujukan objek: objek profil
+            // bukan identitasnya.
+            var pilih = CmbProfil.SelectedItem as Profile;
+            var beda = pilih != null && (_e.Active == null
+                       || !string.Equals(pilih.FileName, _e.Active.FileName, StringComparison.OrdinalIgnoreCase));
             BtnSwitchRun.Visibility = BtnSwitch.Visibility = beda ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -584,6 +604,7 @@ namespace Phoron.App.Pages
             _e.Node.Output -= OnNode;
             _e.Node.StateChanged -= OnNodeState;
             _e.Node.UrlFound -= OnNode;
+            AppState.Changed -= OnProfilBerubah;
         }
 
         void OnNode(string folder, string baris) { MintaIsiNode(); }
@@ -694,10 +715,16 @@ namespace Phoron.App.Pages
                     Content = Lang.T("Jalankan di port {0}", tawaran),
                     Appearance = Wpf.Ui.Controls.ControlAppearance.Primary, Margin = new Thickness(0, 0, 8, 0),
                 };
-                lain.Click += (s, e) =>
+                lain.Click += async (s, e) =>
                 {
-                    var err = _e.JalankanNode(a, tawaran);
-                    if (err != null) AppState.Warn(err);
+                    if (!_nodeDimulai.Add(a.Path ?? "")) return;
+                    lain.IsEnabled = false;
+                    try
+                    {
+                        var err = await _e.JalankanNodeAsync(a, tawaran);
+                        if (err != null) AppState.Warn(err);
+                    }
+                    finally { _nodeDimulai.Remove(a.Path ?? ""); }
                     IsiNode();
                 };
                 tombol.Children.Add(lain);
@@ -714,7 +741,7 @@ namespace Phoron.App.Pages
                 Appearance = jalan ? Wpf.Ui.Controls.ControlAppearance.Secondary : Wpf.Ui.Controls.ControlAppearance.Primary,
                 Margin = new Thickness(0, 0, 8, 0),
             };
-            aksi.Click += (s, e) => JalankanAtauHentikan(a);
+            aksi.Click += (s, e) => JalankanAtauHentikan(a, aksi);
             tombol.Children.Add(aksi);
             var folder = new Wpf.Ui.Controls.Button { Content = Lang.T("Folder") };
             folder.Click += (s, e) => Shell.Open(a.Path);
@@ -729,15 +756,26 @@ namespace Phoron.App.Pages
             };
         }
 
-        void JalankanAtauHentikan(NodeApp a)
+        /// <summary>Proyek yang perintah jalankannya masih menunggu daemon (cegah klik ganda).</summary>
+        readonly HashSet<string> _nodeDimulai = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        async void JalankanAtauHentikan(NodeApp a, UIElement tombol)
         {
             if (_e.Node.IsRunning(a.Path)) { _e.Node.Stop(a.Path); IsiNode(); return; }
             // Sama dengan halaman Node: tanpa node_modules perintahnya hampir pasti gagal.
             if (!PackageJson.HasNodeModules(a.Path)
                 && !AppState.Ask(Lang.T("Folder node_modules belum ada di proyek ini, jadi perintahnya kemungkinan besar gagal.")
                                  + "\n\n" + Lang.T("Jalankan juga?"))) return;
-            var err = _e.JalankanNode(a);
-            if (err != null) AppState.Warn(err);
+            // Ditunggu tanpa memblokir layar: perintahnya bisa mengantre di
+            // belakang aksi lain di daemon (lihat Engine.JalankanNodeAsync).
+            if (!_nodeDimulai.Add(a.Path ?? "")) return;
+            if (tombol != null) tombol.IsEnabled = false;
+            try
+            {
+                var err = await _e.JalankanNodeAsync(a);
+                if (err != null) AppState.Warn(err);
+            }
+            finally { _nodeDimulai.Remove(a.Path ?? ""); }
             IsiNode();
         }
 

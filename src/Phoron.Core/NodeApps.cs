@@ -42,6 +42,17 @@ namespace Phoron.Core
         }
 
         public override string ToString() { return DisplayName; }
+
+        /// <summary>Salin isi proyek lain ke objek INI (lihat Engine.Reload).</summary>
+        public void SalinDari(NodeApp a)
+        {
+            Path = a.Path;
+            Name = a.Name;
+            Script = a.Script;
+            Manager = a.Manager;
+            NodeId = a.NodeId;
+            Port = a.Port;
+        }
     }
 
     /// <summary>Baca/tulis daftar proyek Node di &lt;root&gt;\apps.ini.</summary>

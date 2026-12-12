@@ -46,7 +46,8 @@ namespace Phoron.Tests
             }
             var node = BacaSumber("Phoron.App", "Pages", "NodePage.xaml.cs");
             if (node != null)
-                Ok("Halaman Node memakai jalur yang sama", node.Contains("_e.JalankanNode(a)"));
+                // Versi async: menunggu daemon tanpa memblokir utas layar.
+                Ok("Halaman Node memakai jalur yang sama", node.Contains("_e.JalankanNodeAsync(a)"));
             var situs = BacaSumber("Phoron.App", "Pages", "SitesPage.xaml.cs");
             if (situs != null)
                 Ok("Halaman Situs membuka lewat Engine", situs.Contains("_e.BukaSitus(s)"));

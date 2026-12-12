@@ -777,6 +777,26 @@ namespace Phoron.Tests
                    && Protokol.Ambil(dataGanti, "restart") is bool && !(bool)Protokol.Ambil(dataGanti, "restart"));
                 Ok("Profil aktif ikut berganti di UI", ReferenceEquals(e.Active, aktif) && e.Settings.ActiveProfile == "uji-jarak");
 
+                // Muat ulang dari luar (menu baki): objek yang dipegang halaman
+                // tetap objek yang sama, isinya dari berkas terbaru. Dulu Reload
+                // membuat objek baru, dan halaman Ekstensi menyimpan Active yang
+                // berbeda dari profil yang disunting halaman Profil.
+                var daftarLama = e.Profiles;
+                var salinanBerkas = ProfileStore.LoadAll().First(p => p.FileName == "uji-jarak");
+                salinanBerkas.MySqlPort = 3399;
+                ProfileStore.Save(salinanBerkas);
+                e.Reload();
+                Ok("Reload mempertahankan objek profil dan daftarnya",
+                   ReferenceEquals(e.Profiles, daftarLama) && ReferenceEquals(e.Active, aktif)
+                   && ReferenceEquals(e.Profiles.First(p => p.FileName == "uji-jarak"), aktif));
+                Ok("Objek yang dipertahankan berisi data berkas terbaru", aktif.MySqlPort == 3399, aktif.MySqlPort.ToString());
+
+                // SwitchAsync dengan objek yang tidak ada di daftar (kotak profil
+                // yang basi): Active tetap objek milik daftar.
+                var basi = aktif.Clone();
+                e.SwitchAsync(basi, false).Wait();
+                Ok("Ganti profil dengan objek basi memakai objek dari daftar", ReferenceEquals(e.Active, aktif));
+
                 var peringatan = e.Apply();
                 Ok("Apply dikirim sebagai terapkan", daemon.Hitung("terapkan") == 1);
                 Ok("Peringatan terapkan diterjemahkan dan jadi LastBuild",
@@ -852,6 +872,11 @@ namespace Phoron.Tests
                    err == null && Protokol.Teks(dataNode, "path") == app.Path && Protokol.Angka(dataNode, "port_sekali") == 5174, err ?? "");
                 Ok("URL dari jawaban jalankan_node langsung terlihat",
                    e.Node.IsRunning(app.Path) && e.Node.UrlOf(app.Path) == "http://localhost:5173");
+                var appAsync = new NodeApp { Path = @"C:\proyek\astro", Name = "astro", Script = "dev", Manager = "npm" };
+                var errAsync = e.JalankanNodeAsync(appAsync, 4321).Result;
+                Ok("JalankanNodeAsync = jalankan_node yang sama, tanpa memblokir pemanggil",
+                   errAsync == null && Protokol.Angka(daemon.Terakhir("jalankan_node"), "port_sekali") == 4321
+                   && e.Node.IsRunning(appAsync.Path), errAsync ?? "");
 
                 string urlKabar = null; bool? jalanKabar = null; string keluaran = null;
                 e.Node.UrlFound += (f, u) => urlKabar = u;

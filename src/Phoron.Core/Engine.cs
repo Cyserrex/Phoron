@@ -165,17 +165,56 @@ namespace Phoron.Core
             // yang belum mengenal "paket" masih bisa tersambung, dan untuk itu
             // UI memindai sendiri seperti dulu.
             Packages = PaketDariDaemon() ?? BinScanner.ScanAll(Settings.BinRoots);
-            NodeAppsList = NodeAppStore.LoadAll();
+            NodeAppsList = PakaiUlang(NodeAppsList, NodeAppStore.LoadAll(), a => a.Path, (lama, baru) => lama.SalinDari(baru));
             MasalahMuat.RemoveAll(x => x.StartsWith("Profil "));
-            Profiles = ProfileStore.LoadAll(MasalahMuat);
-            if (Profiles.Count == 0 && Packages.Any(p => p.Kind == BinKind.Php))
+            var profil = ProfileStore.LoadAll(MasalahMuat);
+            if (profil.Count == 0 && Packages.Any(p => p.Kind == BinKind.Php))
             {
                 Say("Belum ada profil - membuatkan satu profil per versi PHP yang ditemukan.");
-                Profiles = ProfileStore.Seed(Packages);
+                profil = ProfileStore.Seed(Packages);
             }
+            Profiles = PakaiUlang(Profiles, profil, p => p.FileName, (lama, baru) => lama.SalinDari(baru));
             Active = Profiles.FirstOrDefault(p => p.FileName == Settings.ActiveProfile)
                      ?? ProfilBawaan();
             RefreshSites();
+        }
+
+        /// <summary>
+        /// Isi <paramref name="baru"/> dengan objek LAMA yang kuncinya sama
+        /// (isinya disalin dari yang baru), di dalam daftar lama itu sendiri.
+        ///
+        /// Halaman memegang rujukan profil, proyek Node, dan daftarnya. Dulu
+        /// Reload membuat objek baru semua: halaman Profil dan Node menyunting
+        /// objek yatim, lalu halaman Ekstensi atau Situs menyimpan _e.Active
+        /// yang sudah berbeda - suntingan port tertimpa nilai lama tanpa pesan,
+        /// dan "Hapus proyek" tidak menemukan objeknya di daftar baru.
+        /// </summary>
+        static List<T> PakaiUlang<T>(List<T> lama, List<T> baru, Func<T, string> kunci, Action<T, T> salin)
+            where T : class
+        {
+            if (lama == null) return baru;
+            var peta = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in lama)
+            {
+                var k = kunci(x);
+                if (k != null && !peta.ContainsKey(k)) peta[k] = x;
+            }
+            var hasil = new List<T>(baru.Count);
+            foreach (var b in baru)
+            {
+                T l;
+                var k = kunci(b);
+                if (k != null && peta.TryGetValue(k, out l))
+                {
+                    peta.Remove(k);
+                    salin(l, b);
+                    hasil.Add(l);
+                }
+                else hasil.Add(b);
+            }
+            lama.Clear();
+            lama.AddRange(hasil);
+            return lama;
         }
 
         /// <summary>
@@ -557,6 +596,19 @@ namespace Phoron.Core
             // proyeknya berhasil dimulai, supaya proyek yang dijalankan dari
             // menu baki ikut terhitung. Jangan dicatat lagi di sini.
             return JalankanNodeJarak(app, portSekali);
+        }
+
+        /// <summary>
+        /// Seperti <see cref="JalankanNode(NodeApp, int)"/>, tanpa memblokir
+        /// pemanggil. Untuk tombol: daemon menjalankan perintah satu klien satu
+        /// per satu, jadi jalankan_node bisa mengantre di belakang Nyalakan
+        /// semua yang menunggu MySQL memulihkan diri - dulu utas layar ikut
+        /// menunggu ("Not Responding") lalu menampilkan galat batas waktu palsu.
+        /// </summary>
+        public Task<string> JalankanNodeAsync(NodeApp app, int portSekali = 0)
+        {
+            if (app == null) return Task.FromResult(Lang.T("Proyek belum dipilih."));
+            return JalankanNodeJarakAsync(app, portSekali);
         }
 
         /// <summary>

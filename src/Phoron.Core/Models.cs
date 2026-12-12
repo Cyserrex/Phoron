@@ -212,25 +212,34 @@ namespace Phoron.Core
 
         public Profile Clone()
         {
-            return new Profile
-            {
-                Name = Name,
-                FileName = FileName,
-                PhpId = PhpId,
-                ApacheId = ApacheId,
-                NginxId = NginxId,
-                MySqlId = MySqlId,
-                WebServer = WebServer,
-                HttpPort = HttpPort,
-                HttpsPort = HttpsPort,
-                MySqlPort = MySqlPort,
-                ProjectRoots = new List<string>(ProjectRoots),
-                SiteSuffix = SiteSuffix,
-                PhpExtensions = new List<string>(PhpExtensions),
-                PhpIniOverrides = new Dictionary<string, string>(PhpIniOverrides, StringComparer.OrdinalIgnoreCase),
-                PhpPerSitus = new Dictionary<string, string>(PhpPerSitus, StringComparer.OrdinalIgnoreCase),
-                Notes = Notes,
-            };
+            var p = new Profile();
+            p.SalinDari(this);
+            return p;
+        }
+
+        /// <summary>
+        /// Salin isi profil lain ke objek INI (bukan membuat yang baru), supaya
+        /// halaman yang memegang rujukannya ikut melihat isi terbaru sesudah
+        /// Engine.Reload. Aktif tidak ikut: penanda tampilan milik halaman Profil.
+        /// </summary>
+        public void SalinDari(Profile p)
+        {
+            Name = p.Name;
+            FileName = p.FileName;
+            PhpId = p.PhpId;
+            ApacheId = p.ApacheId;
+            NginxId = p.NginxId;
+            MySqlId = p.MySqlId;
+            WebServer = p.WebServer;
+            HttpPort = p.HttpPort;
+            HttpsPort = p.HttpsPort;
+            MySqlPort = p.MySqlPort;
+            ProjectRoots = new List<string>(p.ProjectRoots);
+            SiteSuffix = p.SiteSuffix;
+            PhpExtensions = new List<string>(p.PhpExtensions);
+            PhpIniOverrides = new Dictionary<string, string>(p.PhpIniOverrides, StringComparer.OrdinalIgnoreCase);
+            PhpPerSitus = new Dictionary<string, string>(p.PhpPerSitus, StringComparer.OrdinalIgnoreCase);
+            Notes = p.Notes;
         }
     }
 

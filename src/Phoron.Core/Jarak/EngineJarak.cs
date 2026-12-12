@@ -561,7 +561,11 @@ namespace Phoron.Core
             // Daemon sudah menulis profil_aktif ke phoron.ini; salinan di memori
             // disamakan tanpa menyimpan lagi - termasuk potretnya, supaya Save
             // berikutnya tidak mengirim ulang profil ini.
-            Active = profile;
+            // Objek dari DAFTAR, bukan milik pemanggil: kotak profil yang basi
+            // bisa memberikan objek yang sudah tidak ada di Profiles, lalu
+            // penyimpanan di halaman lain menimpa profil dengan isi lama.
+            Active = Profiles.FirstOrDefault(x => string.Equals(x.FileName, nama, StringComparison.OrdinalIgnoreCase))
+                     ?? profile;
             Settings.ActiveProfile = nama;
             SamakanPotret("active_profile");
             RefreshSites();
@@ -573,6 +577,23 @@ namespace Phoron.Core
         string JalankanNodeJarak(NodeApp app, int portSekali)
         {
             TungguMuatUlang();
+            try { return KirimJalankanNode(app, portSekali).GetAwaiter().GetResult(); }
+            catch (GalatDaemon g) { return g.Message; }
+        }
+
+        async Task<string> JalankanNodeJarakAsync(NodeApp app, int portSekali)
+        {
+            await TungguMuatUlangAsync();
+            try { return await KirimJalankanNode(app, portSekali); }
+            catch (GalatDaemon g) { return g.Message; }
+        }
+
+        // Batas BatasLama, bukan semenit: perintah ini bisa mengantre di
+        // belakang start MySQL milik klien yang sama (pemulihan InnoDB sampai
+        // lima menit), dan batas yang lebih pendek hanya melaporkan galat
+        // palsu sementara daemon tetap menjalankannya belakangan.
+        async Task<string> KirimJalankanNode(NodeApp app, int portSekali)
+        {
             var path = app.Path ?? "";
             // Status "berjalan" dari jawaban diterapkan DI UTAS PEMBACA, urut
             // dengan kabar - dan hanya bila belum ada kabar node untuk proyek
@@ -580,27 +601,21 @@ namespace Phoron.Core
             // dikabarkan {berjalan:false} lebih dulu; jawaban yang menyusul
             // tidak boleh menghidupkannya lagi di layar.
             long versi = _nodeJarak.VersiKabar(path);
-            Task<Jawaban> t;
-            try
+            var jawab = await _klien.KirimAsync("jalankan_node", new Dictionary<string, object>
             {
-                t = _klien.KirimAsync("jalankan_node", new Dictionary<string, object>
+                { "path", path },
+                { "port_sekali", Math.Max(0, Math.Min(65535, portSekali)) },
+            }, BatasLama, j =>
+            {
+                if (!j.Ok) return;
+                _nodeJarak.TerapkanStatusBilaTetap(new Dictionary<string, object>
                 {
                     { "path", path },
-                    { "port_sekali", Math.Max(0, Math.Min(65535, portSekali)) },
-                }, TimeSpan.FromSeconds(60), j =>
-                {
-                    if (!j.Ok) return;
-                    _nodeJarak.TerapkanStatusBilaTetap(new Dictionary<string, object>
-                    {
-                        { "path", path },
-                        { "berjalan", true },
-                        { "url", j.Hasil as string },
-                    }, versi);
-                });
-                var jawab = t.GetAwaiter().GetResult();
-                return jawab.Ok ? null : jawab.PesanGalat();
-            }
-            catch (GalatDaemon g) { return g.Message; }
+                    { "berjalan", true },
+                    { "url", j.Hasil as string },
+                }, versi);
+            }).ConfigureAwait(false);
+            return jawab.Ok ? null : jawab.PesanGalat();
         }
 
         List<PortCheck.Usage> SisaProsesJarak()

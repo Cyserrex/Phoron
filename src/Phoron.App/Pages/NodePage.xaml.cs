@@ -310,17 +310,30 @@ namespace Phoron.App.Pages
 
         // ------------------------------------------------------------------ Aksi
 
-        void BtnJalan_Click(object sender, RoutedEventArgs e)
+        bool _menjalankan;
+
+        async void BtnJalan_Click(object sender, RoutedEventArgs e)
         {
             var a = Terpilih();
-            if (a == null) return;
+            if (a == null || _menjalankan) return;
             if (_e.Node.IsRunning(a.Path)) { _e.Node.Stop(a.Path); return; }
 
             if (!PackageJson.HasNodeModules(a.Path)
                 && !AppState.Ask(Lang.T("Folder node_modules belum ada di proyek ini, jadi perintahnya kemungkinan besar gagal.")
                                  + "\n\n" + Lang.T("Jalankan juga?"))) return;
 
-            var err = _e.JalankanNode(a);
+            // Ditunggu tanpa memblokir layar: perintahnya bisa mengantre di
+            // belakang aksi lain di daemon (lihat Engine.JalankanNodeAsync).
+            _menjalankan = true;
+            var tombol = sender as UIElement;
+            if (tombol != null) tombol.IsEnabled = false;
+            string err;
+            try { err = await _e.JalankanNodeAsync(a); }
+            finally
+            {
+                _menjalankan = false;
+                if (tombol != null) tombol.IsEnabled = true;
+            }
             if (err != null) { AppState.Warn(err); return; }
             Isi();
         }
