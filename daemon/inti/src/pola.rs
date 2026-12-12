@@ -6,7 +6,10 @@
 //! `Regex` .NET pada kasus yang sama.
 //!
 //! Catatan: `\d` di .NET juga cocok dengan angka Unicode lain (mis. angka
-//! Arab-India). Di sini hanya 0-9; nama folder paket selalu ASCII.
+//! Arab-India). Di sini hanya 0-9. Nama folder paket TIDAK selalu ASCII
+//! (en dash, akhiran salinan Explorer "- コピー"): pencocok bekerja per byte,
+//! jadi setiap indeks diperiksa batas aksaranya SEBELUM dipakai mengiris -
+//! irisan di tengah aksara multibyte panik dan menggagalkan seluruh pindai.
 
 fn digit(b: &[u8], mut i: usize) -> usize {
     while i < b.len() && b[i].is_ascii_digit() {
@@ -61,8 +64,8 @@ fn huruf_kata(c: Option<char>) -> bool {
 pub fn kompilator(s: &str) -> Option<&str> {
     let b = s.as_bytes();
     for i in 0..b.len().saturating_sub(2) {
-        let sebelum = s[..i].chars().next_back();
-        if huruf_kata(sebelum) || !s.is_char_boundary(i) {
+        // Batas aksara DULU: s[..i] di tengah aksara multibyte panik.
+        if !s.is_char_boundary(i) || huruf_kata(s[..i].chars().next_back()) {
             continue;
         }
         let dua = [b[i].to_ascii_lowercase(), b[i + 1].to_ascii_lowercase()];
@@ -186,6 +189,22 @@ mod uji {
         assert_eq!(kompilator("vc123"), None);
         assert_eq!(kompilator("vs1"), None);
         assert_eq!(kompilator("x-vs17"), Some("vs17"));
+    }
+
+    #[test]
+    fn nama_folder_non_ascii_tidak_panik() {
+        // Dulu s[..i] diiris sebelum cek batas aksara: en dash (3 byte) atau
+        // akhiran salinan Explorer Jepang membuat pindai paket panik dan
+        // daemon gagal start.
+        assert_eq!(kompilator("php-8.3 – lama"), None);
+        assert_eq!(kompilator("php-8.3.12-vs16 - コピー"), Some("vs16"));
+        assert_eq!(kompilator("php-8.3 - コピー-VC15"), Some("VC15"));
+        // Aksara non-ASCII yang bukan huruf tetap batas kata; huruf (é) bukan.
+        assert_eq!(kompilator("php–vc15"), Some("vc15"));
+        assert_eq!(kompilator("évc11"), None);
+        assert_eq!(versi("php-8.3 – lama"), Some("8.3"));
+        assert_eq!(mayor_saja("node–v18"), Some("18"));
+        assert_eq!(versi_setelah("PHP — 8.3.1", "PHP", true), None);
     }
 
     #[test]
