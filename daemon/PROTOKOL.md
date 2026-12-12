@@ -153,7 +153,8 @@ Bedakan jawaban dan kabar dari ada tidaknya kunci `id`.
   `--pipe-uji`, `--pipe` bila dipakai; env tidak ikut ke proses yang
   dinaikkan haknya). Berhasil: jawab ok, lalu jalur keluar TANPA `pamit`;
   UI melihat sambungan putus biasa dan menyambung ulang. Daemon baru menunggu
-  proses lama berakhir (maks 30 detik) sebelum mengambil mutex, lalu
+  proses lama berakhir (maks 120 detik: `BATAS_TUTUP` Engine 60 detik plus
+  waktu mematikan MySQL dengan rapi) sebelum mengambil mutex, lalu
   menyalakan lagi daftar itu sesudah pipenya siap.
 - `phorond.exe --sinkron-hosts [<akar>]`: pembantu ber-Administrator (dulu
   `Phoron.exe --sinkron-hosts`; sejak 1.43 Phoron.exe tidak lagi menulis

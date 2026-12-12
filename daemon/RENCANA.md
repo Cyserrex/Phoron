@@ -121,13 +121,21 @@ Uji setara juga bisa dijalankan pada SALINAN data sungguhan: salin
 - `cek_terakhir` berzona selain UTC ditulis ulang sebagai UTC (C# hanya
   pernah menulis UTC).
 
-## Status (27 November 2026)
+## Status (12 Desember 2026)
 
-Semua tahap selesai dan diuji ujung ke ujung:
+Semua tahap selesai, termasuk pensiun Core C# (1.43, lihat di bawah);
+rilis terakhir 1.43.16. Crate yang sama juga dikompilasi untuk macOS
+(`MAC.md`, rilis terpisah `mac-v<versi>`).
 
-- 212 uji Rust (termasuk uji nyata Apache/Nginx/MySQL/Node dari Laragon di
-  sandbox) dan 945 uji C# lulus; uji setara config/hosts/proses identik
-  dengan C#.
+- 360 fungsi `#[test]` di `inti` dan `phorond`, 25 di antaranya uji
+  `nyata_*` (Apache/Nginx/MySQL/Node sungguhan dari Laragon di sandbox) yang
+  jadi gerbang rilis di CI; uji setara config/hosts/proses identik dengan
+  berkas emas. CI macOS menjalankan uji Rust plus uji asap httpd + php
+  Homebrew.
+
+Diukur 27 November 2026 (rilis 1.42.0, saat itu 212 uji Rust dan 945 uji
+C#):
+
 - UI WPF sungguhan + phorond di sandbox: Nyalakan semua -> Apache + MySQL
   jalan, HTTP 200; Keluar -> MySQL "Shutdown complete", daemon dan UI
   berakhir, port lepas.

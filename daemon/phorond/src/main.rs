@@ -1,5 +1,6 @@
-//! phorond: daemon Phoron. Memegang ikon baki dan (nanti) semua layanan;
-//! UI WPF hanya klien named pipe yang hidup selama jendelanya terbuka.
+//! phorond: daemon Phoron. Memegang semua layanan (Apache/Nginx, php-cgi,
+//! MySQL, proyek Node) dan, di Windows, ikon baki. UI hanya klien yang
+//! menyambung lewat pipe, jadi layanan tetap hidup saat UI keluar.
 //! Lihat `daemon/RENCANA.md` dan `daemon/PROTOKOL.md`.
 //!
 //! macOS: daemon tanpa GUI (tanpa baki; menu bar milik `Phoron.app`), klien
@@ -17,9 +18,10 @@
 //!                       Phoron yang sedang dipakai.
 //! - `--pipe <nama>`     nama pipe lain (tanpa `\\.\pipe\`), sama seperti env
 //!                       `PHORON_PIPE` yang diturunkan KlienDaemon C#.
-//! - `--tunggu-pid <pid>` tunggu proses itu berakhir (maks 30 detik) sebelum
-//!                       mengambil mutex: dipakai daemon pengganti
-//!                       ber-Administrator (`MulaiUlangAdmin`).
+//! - `--tunggu-pid <pid>` tunggu proses itu berakhir (maks 120 detik,
+//!                       `admin::BATAS_TUNGGU_PID`) sebelum mengambil mutex:
+//!                       dipakai daemon pengganti ber-Administrator
+//!                       (`MulaiUlangAdmin`).
 //! - `--nyalakan <a|b|..>` daftar layanan untuk `Pelaksana::nyalakan_awal`.
 //! - `--sinkron-hosts [<akar>]` pembantu ber-Administrator: tulis blok hosts
 //!                       semua situs lalu keluar dengan kode
