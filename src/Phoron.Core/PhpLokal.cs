@@ -73,8 +73,15 @@ namespace Phoron.Core
         /// </summary>
         static string PhpIniTemplate(BinPackage php)
         {
+            // Cadangan yang ternyata keluaran Phoron (dibuat daemon lama yang
+            // mencadangkan php.ini buatannya sendiri) dilewati, sama dengan
+            // config::php_ini_template di daemon.
             var asli = Path.Combine(php.Path, "php.ini.sebelum-phoron");
-            if (File.Exists(asli)) return File.ReadAllText(asli);
+            if (File.Exists(asli))
+            {
+                var t = File.ReadAllText(asli);
+                if (!BuatanPhoron(t)) return t;
+            }
 
             foreach (var name in new[] { "php.ini", "php.ini-development", "php.ini-production" })
             {
@@ -83,12 +90,17 @@ namespace Phoron.Core
                 var teks = File.ReadAllText(p);
                 // php.ini yang ternyata keluaran Phoron sendiri dilewati: itu
                 // bukan keadaan sebelum Phoron ikut campur.
-                if (name == "php.ini" && teks.Length > 0
-                    && teks.Substring(0, Math.Min(300, teks.Length)).Contains(PenandaBuatanPhoron))
-                    continue;
+                if (name == "php.ini" && BuatanPhoron(teks)) continue;
                 return teks;
             }
             return null;
+        }
+
+        /// <summary>Teks php.ini keluaran Phoron: penanda di 300 aksara pertama.</summary>
+        static bool BuatanPhoron(string teks)
+        {
+            return !string.IsNullOrEmpty(teks)
+                && teks.Substring(0, Math.Min(300, teks.Length)).Contains(PenandaBuatanPhoron);
         }
 
         /// <summary>

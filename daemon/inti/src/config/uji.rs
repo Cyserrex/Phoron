@@ -730,6 +730,39 @@ fn warisan_php_ini_php_lama_dan_keluaran_phoron() {
 
 #[cfg(windows)]
 #[test]
+fn cadangan_bukan_keluaran_phoron() {
+    let (_g, d) = paths::sandbox_uji("cfg-cadangan");
+    // Folder PHP TANPA php.ini (zip windows.php.net): hanya bawaan vendor.
+    let php = php_palsu(&d.join("bin"), "php-8.4.1", "8.4.1", true, &[], "[PHP]\nshort_open_tag = Off\nmemory_limit = 128M\n");
+    let ini_php = Path::new(&php.path).join("php.ini");
+    let cadangan = Path::new(&php.path).join("php.ini.sebelum-phoron");
+    let mut p = profil(&d);
+    kamus_set(&mut p.php_ini_overrides, "memory_limit", "1G");
+
+    write_php_ini(&p, &php, &mut Hasil::default(), true, false).unwrap();
+    assert!(isi(&ini_php).contains("\r\nmemory_limit = 1G\r\n"));
+    // Terapkan kedua: php.ini yang ada keluaran Phoron, bukan yang asli.
+    write_php_ini(&p, &php, &mut Hasil::default(), true, false).unwrap();
+    assert!(!cadangan.exists(), "keluaran Phoron ikut dicadangkan sebagai php.ini asli");
+
+    // Penimpaan dibuang dari profil: nilainya kembali ke bawaan vendor.
+    p.php_ini_overrides.clear();
+    write_php_ini(&p, &php, &mut Hasil::default(), true, false).unwrap();
+    let t = isi(&ini_php);
+    assert!(t.contains("\r\nmemory_limit = 128M\r\n") && !t.contains("1G"), "penimpaan lama membeku: {t}");
+
+    // Cadangan tercemar dari versi lama tidak dijadikan dasar, dan tidak dihapus.
+    fs::write(&cadangan, "; php.ini untuk profil \"Lama\" - dibuat otomatis oleh Phoron.\r\nmemory_limit = 2G\r\n")
+        .unwrap();
+    write_php_ini(&p, &php, &mut Hasil::default(), true, false).unwrap();
+    let t = isi(&ini_php);
+    assert!(t.contains("\r\nmemory_limit = 128M\r\n") && !t.contains("2G"), "cadangan tercemar jadi dasar: {t}");
+    assert!(cadangan.is_file());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[cfg(windows)]
+#[test]
 fn php_ini_ke_folder_php_cadangan_sekali_dan_baku_tidak_menyentuh() {
     let (_g, d) = paths::sandbox_uji("cfg-kefolder");
     // Folder PHP TIRUAN di luar bin Phoron (mis. milik Laragon).

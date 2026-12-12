@@ -83,6 +83,10 @@
 //!   tidak menumpuk.
 //! - Menulis ke folder PHP: php.ini asli dicadangkan SEKALI sebagai
 //!   php.ini.sebelum-phoron; folder di luar bin Phoron diperingatkan.
+//!   php.ini keluaran Phoron sendiri TIDAK pernah dicadangkan, dan cadangan
+//!   yang ternyata keluaran Phoron tidak dijadikan dasar - dulu folder PHP
+//!   tanpa php.ini membekukan penimpaan profil lama sebagai "asli". Uji:
+//!   `cadangan_bukan_keluaran_phoron`.
 //! - Semua baris extension bawaan dimatikan; yang berlaku hanya daftar profil.
 //! - Kunci yang muncul berkali-kali: hanya yang pertama disetel, sisanya
 //!   dimatikan.
@@ -1145,7 +1149,11 @@ pub fn write_php_ini(
     let mut cadangan: Option<String> = None;
     if ke_folder_php {
         let c = gabung(&php.path, "php.ini.sebelum-phoron");
-        if target.is_file() && !Path::new(&c).is_file() {
+        // Hanya php.ini ASLI yang dicadangkan. Folder PHP tanpa php.ini (zip
+        // windows.php.net dari halaman Versi, Cellar Homebrew): Terapkan
+        // pertama menulisnya, dan Terapkan kedua dulu mencadangkan keluaran
+        // Phoron itu - penimpaan profil lama lalu jadi "asli" selamanya.
+        if target.is_file() && !Path::new(&c).is_file() && !berkas_buatan_phoron(&target) {
             if let Err(e) = fs::copy(&target, &c) {
                 r.peringatan.push(Pesan::dengan("Gagal mencadangkan php.ini asli: {0}", &[&e.to_string()]));
             }
@@ -1351,34 +1359,47 @@ pub fn extension_value(php: &BinPackage, ext: &str) -> String {
     if v.0 > 7 || (v.0 == 7 && v.1 >= 2) { ext.to_string() } else { format!("php_{ext}.dll") }
 }
 
+/// Teks php.ini keluaran Phoron sendiri: penanda di 300 aksara UTF-16
+/// pertama, seperti Substring di C# (`PhpLokal.BuatanPhoron`).
+fn buatan_phoron(t: &str) -> bool {
+    let mut n = 0usize;
+    let kepala: String = t
+        .chars()
+        .take_while(|c| {
+            n += c.len_utf16();
+            n <= 300
+        })
+        .collect();
+    kepala.contains(PENANDA_BUATAN_PHORON)
+}
+
+/// Berkas php.ini keluaran Phoron; yang tak terbaca dianggap bukan.
+fn berkas_buatan_phoron(p: &Path) -> bool {
+    baca_teks(p).is_ok_and(|t| buatan_phoron(&t))
+}
+
 /// php.ini dasar: cadangan Phoron, php.ini yang selama ini dipakai, lalu
-/// bawaan vendor. php.ini keluaran Phoron sendiri dilewati.
+/// bawaan vendor. php.ini keluaran Phoron sendiri dilewati - juga CADANGAN
+/// yang ternyata keluaran Phoron (dibuat versi lama sebelum pencadangan
+/// memeriksa penanda): itu bukan keadaan sebelum Phoron ikut campur.
 fn php_ini_template(php: &BinPackage, cadangan: Option<&str>) -> io::Result<Option<String>> {
-    if let Some(c) = cadangan.filter(|c| Path::new(c).is_file()) {
-        return baca_teks(Path::new(c)).map(Some);
-    }
     let asli = gabung(&php.path, "php.ini.sebelum-phoron");
-    if Path::new(&asli).is_file() {
-        return baca_teks(Path::new(&asli)).map(Some);
+    for c in cadangan.into_iter().chain([asli.as_str()]) {
+        if !Path::new(c).is_file() {
+            continue;
+        }
+        let t = baca_teks(Path::new(c))?;
+        if !buatan_phoron(&t) {
+            return Ok(Some(t));
+        }
     }
     for p in calon_php_ini(php) {
         if !Path::new(&p).is_file() {
             continue;
         }
         let t = baca_teks(Path::new(&p))?;
-        if nama_folder_akhir(&p) == "php.ini" {
-            // 300 aksara UTF-16 pertama, seperti Substring di C#.
-            let mut n = 0usize;
-            let kepala: String = t
-                .chars()
-                .take_while(|c| {
-                    n += c.len_utf16();
-                    n <= 300
-                })
-                .collect();
-            if kepala.contains(PENANDA_BUATAN_PHORON) {
-                continue;
-            }
+        if nama_folder_akhir(&p) == "php.ini" && buatan_phoron(&t) {
+            continue;
         }
         return Ok(Some(t));
     }

@@ -1339,6 +1339,14 @@ namespace Phoron.Tests
             File.WriteAllText(Path.Combine(palsu, "php.ini.sebelum-phoron"), "extension=php_asli.dll\n");
             dasar = PhpLokal.EkstensiDariPhpIniDasar(php);
             Ok("php.ini.sebelum-phoron paling didahulukan", dasar.SequenceEqual(new[] { "asli" }), string.Join(",", dasar));
+
+            // Cadangan yang ternyata keluaran Phoron (daemon lama mencadangkan
+            // php.ini buatannya sendiri) bukan "asli": dilewati.
+            File.WriteAllText(Path.Combine(palsu, "php.ini.sebelum-phoron"),
+                "; php.ini untuk profil \"Lama\" - dibuat otomatis oleh Phoron.\nextension=php_tercemar.dll\n");
+            dasar = PhpLokal.EkstensiDariPhpIniDasar(php);
+            Ok("Cadangan keluaran Phoron tidak dijadikan dasar",
+                dasar.SequenceEqual(new[] { "bawaan" }), string.Join(",", dasar));
             Ok("PHP null tidak meledak", PhpLokal.EkstensiDariPhpIniDasar(null).Count == 0);
 
             Directory.Delete(palsu, true);
