@@ -290,15 +290,25 @@ impl Proses {
     /// di tengah start): anak itu yatim dan tetap memegang port. Karena itu
     /// keturunan yang masih hidup dicari lagi sesudahnya - induk yang sudah
     /// mati tetap tercatat sebagai induk mereka.
+    ///
+    /// Pencarian ulang itu WAJIB dijaga waktu lahir akar (dipotret sebelum
+    /// akar dimatikan): proses yang lebih tua dari akar tapi PID induknya
+    /// kebetulan sama bukan anaknya. Dulu pencarian ini tanpa jaga dan bisa
+    /// membunuh phorond sendiri atau explorer.exe. Waktu lahir yang tak
+    /// terbaca = tidak mencari ulang sama sekali, bukan mencari tanpa jaga.
     #[cfg(windows)]
     fn bunuh(&self) {
         if self.keluar() {
             return;
         }
+        let lahir_akar = process_job::lahir(self.pid);
         shell::kill_tree(self.pid);
+        let Some(lahir_akar) = lahir_akar else { return };
         for _ in 0..3 {
-            let sisa: Vec<u32> =
-                process_job::keturunan(self.pid).into_iter().filter(|p| process_job::masih_hidup(*p)).collect();
+            let sisa: Vec<u32> = process_job::keturunan_sejak(self.pid, lahir_akar)
+                .into_iter()
+                .filter(|p| process_job::masih_hidup(*p))
+                .collect();
             if sisa.is_empty() {
                 break;
             }

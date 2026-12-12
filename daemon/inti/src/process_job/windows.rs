@@ -184,6 +184,27 @@ pub fn keturunan(pid: u32) -> Vec<u32> {
     hasil
 }
 
+/// Waktu lahir proses (satuan FILETIME), `None` bila tak terbaca. Untuk
+/// pemanggil yang harus memotretnya SEBELUM prosesnya dimatikan (lihat
+/// [`keturunan_sejak`]).
+pub fn lahir(pid: u32) -> Option<u64> {
+    waktu_lahir(pid)
+}
+
+/// Keturunan `pid` saat ini, dijaga dari PID daur ulang seperti
+/// [`bunuh_pohon`]: proses yang lahir sebelum induk tercatatnya bukan anak
+/// sungguhan. `lahir_akar` adalah waktu lahir akar yang dipotret sebelum ia
+/// dimatikan - akar yang sudah mati bisa jadi tak terbaca lagi.
+///
+/// Tanpa jaga ini, mencari "sisa anak" sesudah akar dimatikan ikut menemukan
+/// proses lain yang PID induknya kebetulan sama: phorond yang dilahirkan
+/// Phoron.exe (UI-nya sudah keluar, PID-nya dipakai ulang httpd) atau
+/// explorer.exe (induknya userinit sudah lama mati) - lalu membunuhnya.
+pub fn keturunan_sejak(pid: u32, lahir_akar: u64) -> Vec<u32> {
+    let potret = potret_induk();
+    keturunan_terjaga(pid, &potret, &|p| if p == pid { Some(lahir_akar) } else { waktu_lahir(p) })
+}
+
 /// Waktu lahir proses (satuan FILETIME), `None` bila tak terbaca.
 fn waktu_lahir(pid: u32) -> Option<u64> {
     // SAFETY: handle dibuka, dibaca ke variabel lokal, lalu ditutup.
@@ -354,6 +375,23 @@ mod uji {
         bunuh_pohon(anak.id());
         assert!(tunggu(|| !masih_hidup(anak.id()), 5000), "akar masih hidup");
         assert!(tunggu(|| cucu.iter().all(|p| !masih_hidup(*p)), 5000), "cucu masih hidup");
+        let _ = anak.wait();
+    }
+
+    #[test]
+    fn keturunan_sejak_menolak_proses_lebih_tua_dari_akar() {
+        let mut anak = spawn_ke(None, &mut cmd_dengan_cucu(), CREATE_NO_WINDOW).unwrap();
+        assert!(tunggu(|| !keturunan(anak.id()).is_empty(), 5000));
+        let lahir_akar = lahir(anak.id()).expect("waktu lahir anak sendiri terbaca");
+        // Waktu lahir akar yang sebenarnya: anak-anaknya tetap ditemukan
+        // (dibandingkan sesudahnya: cmd bisa saja baru melahirkan ping).
+        let sejak = keturunan_sejak(anak.id(), lahir_akar);
+        let semua = keturunan(anak.id());
+        assert!(!sejak.is_empty() && sejak.iter().all(|p| semua.contains(p)), "{sejak:?} vs {semua:?}");
+        // Akar seolah lahir SESUDAH semua anaknya - persis keadaan PID daur
+        // ulang: proses lama yang PID induknya kebetulan sama bukan keturunan.
+        assert!(keturunan_sejak(anak.id(), u64::MAX).is_empty());
+        bunuh_pohon(anak.id());
         let _ = anak.wait();
     }
 
