@@ -43,6 +43,25 @@ namespace Phoron.Core
 
         public override string ToString() { return DisplayName; }
 
+        /// <summary>
+        /// Proyek baru dari sebuah folder: pengelola paket dari berkas kunci,
+        /// skrip baku dari yang benar-benar ada - "dev" pada kebanyakan proyek,
+        /// tapi sebagian hanya punya "start".
+        /// </summary>
+        public static NodeApp DariFolder(string folder)
+        {
+            var app = new NodeApp
+            {
+                Path = (folder ?? "").TrimEnd('\\'),
+                Manager = PackageJson.DetectManager(folder),
+            };
+            var skrip = PackageJson.Scripts(folder);
+            app.Script = skrip.FirstOrDefault(s => s == "dev")
+                      ?? skrip.FirstOrDefault(s => s == "start")
+                      ?? skrip.FirstOrDefault() ?? "dev";
+            return app;
+        }
+
         /// <summary>Salin isi proyek lain ke objek INI (lihat Engine.Reload).</summary>
         public void SalinDari(NodeApp a)
         {
@@ -287,6 +306,175 @@ namespace Phoron.Core
         public static bool HasNodeModules(string folder)
         {
             return !string.IsNullOrEmpty(folder) && Directory.Exists(Path.Combine(folder, "node_modules"));
+        }
+
+        /// <summary>
+        /// Monorepo: package.json memuat "workspaces" (npm, yarn, bun) atau ada
+        /// pnpm-workspace.yaml. Aplikasinya biasanya di apps\* atau packages\*,
+        /// jadi pemindaian tetap masuk ke dalamnya.
+        /// </summary>
+        public static bool PunyaWorkspaces(string folder)
+        {
+            if (string.IsNullOrEmpty(folder)) return false;
+            if (File.Exists(Path.Combine(folder, "pnpm-workspace.yaml"))) return true;
+            var file = Path.Combine(folder, "package.json");
+            if (!File.Exists(file)) return false;
+            try { return Regex.IsMatch(File.ReadAllText(file), "\"workspaces\"\\s*:"); }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>
+    /// Satu proyek yang ditemukan saat memindai folder induk. Belum terdaftar
+    /// apa-apa - pengguna yang memilih mana yang ditambahkan.
+    /// </summary>
+    public sealed class TemuanNode
+    {
+        public string Folder { get; set; }
+        public string Kerangka { get; set; }
+        public List<string> Skrip { get; set; }
+
+        /// <summary>
+        /// Punya skrip "dev" atau "start": hampir pasti aplikasi yang bisa
+        /// dijalankan. Tanpa keduanya biasanya pustaka atau paket bersama di
+        /// monorepo - tetap ditampilkan, hanya tidak dicentang dari awal.
+        /// </summary>
+        public bool BisaDijalankan
+        {
+            get { return Skrip != null && (Skrip.Contains("dev") || Skrip.Contains("start")); }
+        }
+
+        public string Nama { get { return Path.GetFileName(Folder.TrimEnd('\\')); } }
+    }
+
+    public sealed class HasilPindai
+    {
+        public List<TemuanNode> Proyek = new List<TemuanNode>();
+        /// <summary>Batas jumlah folder tercapai: mungkin masih ada proyek yang terlewat.</summary>
+        public bool Terpotong;
+    }
+
+    /// <summary>
+    /// Mencari proyek Node di bawah satu folder induk, supaya pengguna cukup
+    /// menunjuk D:\Claude alih-alih membuka dialog folder sekali per proyek.
+    ///
+    /// Aturannya sengaja ketat, karena yang dicari aplikasi, bukan setiap
+    /// package.json di disk:
+    /// - Begitu sebuah folder punya package.json, isinya tidak ditelusuri
+    ///   lagi. Tanpa aturan ini satu proyek bisa memunculkan puluhan entri
+    ///   dari paket-paket di dalamnya. Pengecualiannya monorepo
+    ///   (lihat PackageJson.PunyaWorkspaces).
+    /// - node_modules, folder hasil build, folder bertitik (.git, .next),
+    ///   folder tersembunyi/sistem, dan junction dilewati. Junction juga
+    ///   mencegah putaran tanpa ujung (folder yang menunjuk induknya).
+    /// - Kedalaman dan jumlah folder dibatasi, jadi salah pilih D:\ tidak
+    ///   membuat layar menunggu bermenit-menit.
+    /// </summary>
+    public static class NodePindai
+    {
+        public const int KedalamanBaku = 3;
+        public const int BatasFolder = 5000;
+
+        static readonly HashSet<string> Lewati = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "node_modules", "bower_components", "vendor", "dist", "build", "out",
+            "target", "bin", "obj", "coverage",
+            "$RECYCLE.BIN", "System Volume Information", "Windows",
+            "Program Files", "Program Files (x86)", "ProgramData", "AppData",
+        };
+
+        public static HasilPindai Cari(string akar, int kedalaman = KedalamanBaku, int batasFolder = BatasFolder)
+        {
+            var hasil = new HasilPindai();
+            if (string.IsNullOrEmpty(akar) || !Directory.Exists(akar)) return hasil;
+            // "C:\" dibiarkan apa adanya: "C:" tanpa garis miring berarti folder
+            // kerja saat ini di drive C, bukan akar drive-nya.
+            var a = akar.Length > 3 ? akar.TrimEnd('\\') : akar;
+            int dikunjungi = 0;
+            Telusuri(a, 0, kedalaman, hasil, ref dikunjungi, batasFolder);
+            hasil.Proyek = hasil.Proyek.OrderBy(t => t.Folder, StringComparer.OrdinalIgnoreCase).ToList();
+            return hasil;
+        }
+
+        static void Telusuri(string folder, int tingkat, int maks, HasilPindai hasil, ref int dikunjungi, int batas)
+        {
+            if (dikunjungi >= batas) { hasil.Terpotong = true; return; }
+            dikunjungi++;
+
+            if (PackageJson.LooksLikeNodeProject(folder))
+            {
+                hasil.Proyek.Add(new TemuanNode
+                {
+                    Folder = folder,
+                    Kerangka = PackageJson.DetectFramework(folder),
+                    Skrip = PackageJson.Scripts(folder),
+                });
+                if (!PackageJson.PunyaWorkspaces(folder)) return;
+                // Aplikasi monorepo ada di apps\web atau packages\x: beri dua
+                // tingkat lagi walau batas kedalamannya sudah habis.
+                maks = Math.Max(maks, tingkat + 2);
+            }
+            if (tingkat >= maks) return;
+
+            string[] anak;
+            try { anak = Directory.GetDirectories(folder); }
+            catch { return; }
+            Array.Sort(anak, StringComparer.OrdinalIgnoreCase);
+            foreach (var d in anak)
+            {
+                if (!BolehDimasuki(d)) continue;
+                Telusuri(d, tingkat + 1, maks, hasil, ref dikunjungi, batas);
+            }
+        }
+
+        static bool BolehDimasuki(string folder)
+        {
+            var nama = Path.GetFileName(folder);
+            if (string.IsNullOrEmpty(nama) || nama[0] == '.' || Lewati.Contains(nama)) return false;
+            try
+            {
+                var atr = File.GetAttributes(folder);
+                if ((atr & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0)
+                    return false;
+            }
+            catch { return false; }
+            return true;
+        }
+
+        static string Kunci(string folder) { return (folder ?? "").Trim().TrimEnd('\\'); }
+
+        public static bool SudahTerdaftar(IEnumerable<NodeApp> apps, string folder)
+        {
+            var k = Kunci(folder);
+            return apps.Any(x => string.Equals(Kunci(x.Path), k, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// Proyek terdaftar yang foldernya hilang, dipasangkan dengan temuan
+        /// bernama folder sama - biasanya proyek yang dipindah ke drive lain
+        /// (C:\Claude\x -> D:\Claude\x). Hanya pasangan yang tidak ragu:
+        /// tepat satu calon, dan calon itu belum terdaftar atau diklaim proyek
+        /// lain. Ini tetap tebakan dari nama, jadi pengguna yang memutuskan.
+        /// </summary>
+        public static List<KeyValuePair<NodeApp, TemuanNode>> CocokkanFolderHilang(
+            IEnumerable<NodeApp> apps, IEnumerable<TemuanNode> temuan)
+        {
+            var daftar = apps.ToList();
+            var bebas = temuan.Where(t => !SudahTerdaftar(daftar, t.Folder)).ToList();
+            var hasil = new List<KeyValuePair<NodeApp, TemuanNode>>();
+            var hilang = daftar.Where(a => !string.IsNullOrWhiteSpace(a.Path) && !Directory.Exists(a.Path)).ToList();
+            foreach (var a in hilang)
+            {
+                var nama = Path.GetFileName(Kunci(a.Path));
+                var calon = bebas.Where(t => string.Equals(t.Nama, nama, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (calon.Count != 1) continue;
+                // Dua proyek hilang yang sama-sama bernama "web" berebut satu
+                // calon: tidak ada yang dipasangkan.
+                if (hilang.Count(h => string.Equals(Path.GetFileName(Kunci(h.Path)), nama, StringComparison.OrdinalIgnoreCase)) != 1)
+                    continue;
+                hasil.Add(new KeyValuePair<NodeApp, TemuanNode>(a, calon[0]));
+            }
+            return hasil;
         }
     }
 }

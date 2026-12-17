@@ -338,37 +338,100 @@ namespace Phoron.App.Pages
             Isi();
         }
 
-        void BtnTambah_Click(object sender, RoutedEventArgs e)
+        bool _memindai;
+
+        /// <summary>
+        /// Folder yang dipilih boleh proyeknya sendiri ATAU folder induknya.
+        /// Berisi package.json (dan bukan monorepo): langsung ditambahkan
+        /// seperti dulu. Selain itu isinya dipindai dan pengguna mencentang
+        /// proyek mana saja yang masuk - sekali jalan untuk banyak proyek.
+        /// </summary>
+        async void BtnTambah_Click(object sender, RoutedEventArgs e)
         {
+            if (_memindai) return;
+            string folder;
             using (var dlg = new Forms.FolderBrowserDialog())
             {
-                dlg.Description = Lang.T("Pilih folder proyek Node (yang berisi package.json)");
-                if (dlg.ShowDialog() != Forms.DialogResult.OK) return;
-                var folder = dlg.SelectedPath.TrimEnd('\\');
-
-                if (_e.NodeAppsList.Any(x => string.Equals(x.Path, folder, StringComparison.OrdinalIgnoreCase)))
-                { AppState.Info(Lang.T("Folder itu sudah terdaftar.")); return; }
-                if (!PackageJson.LooksLikeNodeProject(folder)
-                    && !AppState.Ask(Lang.T("Tidak ada package.json di folder itu. Tetap tambahkan?"))) return;
-
-                var app = new NodeApp
+                dlg.Description = Lang.T("Pilih folder proyek Node, atau folder induknya untuk memindai semua proyek di dalamnya");
+                // Mulai dari induk proyek yang terakhir didaftarkan: proyek
+                // baru biasanya tinggal bersebelahan dengan yang lama.
+                var akhir = _e.NodeAppsList.LastOrDefault(a => Directory.Exists(a.Path));
+                if (akhir != null)
                 {
-                    Path = folder,
-                    Manager = PackageJson.DetectManager(folder),
-                };
-                // Skrip baku dipilih dari yang benar-benar ada: "dev" pada
-                // kebanyakan proyek, tapi sebagian hanya punya "start".
-                var skrip = PackageJson.Scripts(folder);
-                app.Script = skrip.FirstOrDefault(s => s == "dev")
-                          ?? skrip.FirstOrDefault(s => s == "start")
-                          ?? skrip.FirstOrDefault() ?? "dev";
-
-                _e.NodeAppsList.Add(app);
-                NodeAppStore.SaveAll(_e.NodeAppsList);
-                Isi();
-                Daftar.SelectedItem = Daftar.Items.Cast<Baris>()
-                    .FirstOrDefault(b => b.App.Path == folder);
+                    var induk = Path.GetDirectoryName(akhir.Path.TrimEnd('\\'));
+                    if (!string.IsNullOrEmpty(induk)) dlg.SelectedPath = induk;
+                }
+                if (dlg.ShowDialog() != Forms.DialogResult.OK) return;
+                folder = dlg.SelectedPath.Length > 3 ? dlg.SelectedPath.TrimEnd('\\') : dlg.SelectedPath;
             }
+
+            if (PackageJson.LooksLikeNodeProject(folder) && !PackageJson.PunyaWorkspaces(folder))
+            {
+                TambahSatu(folder);
+                return;
+            }
+
+            // Pemindaian dibatasi (NodePindai.BatasFolder) tapi tetap menyentuh
+            // disk ribuan kali bila folder yang dipilih besar - jangan di utas layar.
+            HasilPindai hasil;
+            _memindai = true;
+            var tombol = sender as UIElement;
+            if (tombol != null) tombol.IsEnabled = false;
+            System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+            try { hasil = await System.Threading.Tasks.Task.Run(() => NodePindai.Cari(folder)); }
+            finally
+            {
+                System.Windows.Input.Mouse.OverrideCursor = null;
+                if (tombol != null) tombol.IsEnabled = true;
+                _memindai = false;
+            }
+
+            if (hasil.Proyek.Count == 0)
+            {
+                if (AppState.Ask(Lang.T("Tidak ditemukan proyek Node (package.json) di folder itu maupun di subfoldernya sampai {0} tingkat.", NodePindai.KedalamanBaku)
+                                 + "\n\n" + Lang.T("Tetap tambahkan folder itu sendiri?")))
+                    TambahSatu(folder, tanpaTanya: true);
+                return;
+            }
+
+            var d = new PilihProyekNodeDialog(Window.GetWindow(this), folder, hasil, _e.NodeAppsList);
+            if (d.ShowDialog() != true) return;
+
+            string pertama = null;
+            foreach (var p in d.Terpilih)
+            {
+                if (p.Pindahkan != null)
+                {
+                    // Hanya jalurnya yang diganti: skrip, port, dan pilihan Node
+                    // proyek itu tetap seperti yang sudah disetel pengguna.
+                    p.Pindahkan.Path = p.Temuan.Folder;
+                }
+                else if (!NodePindai.SudahTerdaftar(_e.NodeAppsList, p.Temuan.Folder))
+                {
+                    _e.NodeAppsList.Add(NodeApp.DariFolder(p.Temuan.Folder));
+                }
+                if (pertama == null) pertama = p.Temuan.Folder;
+            }
+            if (pertama == null) return;
+            NodeAppStore.SaveAll(_e.NodeAppsList);
+            Isi();
+            Daftar.SelectedItem = Daftar.Items.Cast<Baris>()
+                .FirstOrDefault(b => string.Equals(b.App.Path, pertama, StringComparison.OrdinalIgnoreCase));
+        }
+
+        void TambahSatu(string folder, bool tanpaTanya = false)
+        {
+            if (NodePindai.SudahTerdaftar(_e.NodeAppsList, folder))
+            { AppState.Info(Lang.T("Folder itu sudah terdaftar.")); return; }
+            if (!tanpaTanya && !PackageJson.LooksLikeNodeProject(folder)
+                && !AppState.Ask(Lang.T("Tidak ada package.json di folder itu. Tetap tambahkan?"))) return;
+
+            var app = NodeApp.DariFolder(folder);
+            _e.NodeAppsList.Add(app);
+            NodeAppStore.SaveAll(_e.NodeAppsList);
+            Isi();
+            Daftar.SelectedItem = Daftar.Items.Cast<Baris>()
+                .FirstOrDefault(b => b.App.Path == app.Path);
         }
 
         void BtnHapus_Click(object sender, RoutedEventArgs e)

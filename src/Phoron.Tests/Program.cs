@@ -62,6 +62,7 @@ namespace Phoron.Tests
                 UjiDaftarEkstensiTersedia();
                 UjiPortCheck();
                 UjiNodeApps();
+                UjiNodePindai();
                 UjiUrutanNode();
                 UjiPembaruan();
                 UjiAutostart();
@@ -2214,6 +2215,85 @@ namespace Phoron.Tests
 
             File.Delete(Path.Combine(Paths.Root, "apps.ini"));
             Directory.Delete(proyek, true);
+        }
+
+        /// <summary>
+        /// Tombol "Tambah proyek..." menerima folder induk lalu memindai
+        /// isinya. Yang dijaga di sini aturan berhentinya: tanpa itu satu
+        /// proyek memunculkan entri dari node_modules dan paket di dalamnya.
+        /// </summary>
+        static void UjiNodePindai()
+        {
+            Bagian("Pindai proyek Node");
+            var akar = Path.Combine(Paths.Root, "pindai-node");
+            if (Directory.Exists(akar)) Directory.Delete(akar, true);
+            Action<string, string> pkg = (rel, isi) =>
+            {
+                var d = Path.Combine(akar, rel);
+                Directory.CreateDirectory(d);
+                File.WriteAllText(Path.Combine(d, "package.json"), isi);
+            };
+            const string next = "{ \"scripts\": { \"dev\": \"next dev\" }, \"dependencies\": { \"next\": \"15\" } }";
+            const string pustaka = "{ \"name\": \"util\", \"scripts\": { \"test\": \"vitest\" } }";
+
+            pkg("toko", next);
+            pkg(@"toko\node_modules\react", "{ \"name\": \"react\" }");
+            pkg(@"toko\packages\dalam", pustaka);               // di dalam proyek: tidak ditelusuri
+            pkg(@"grup\blog", "{ \"scripts\": { \"start\": \"astro dev\" }, \"devDependencies\": { \"astro\": \"5\" } }");
+            pkg(@"grup\util", pustaka);
+            pkg(@".tersembunyi\x", next);
+            pkg(@"dist\x", next);
+            pkg(@"a\b\c\terlalu-dalam", next);                   // tingkat 4
+            pkg("mono", "{ \"workspaces\": [\"apps/*\"], \"scripts\": { \"dev\": \"turbo dev\" } }");
+            pkg(@"mono\apps\web", next);
+            pkg(@"mono\node_modules\x", next);
+
+            var h = NodePindai.Cari(akar);
+            var rel2 = h.Proyek.Select(t => t.Folder.Substring(akar.Length + 1)).ToList();
+            var harap = new[] { @"grup\blog", @"grup\util", "mono", @"mono\apps\web", "toko" };
+            Ok("Proyek ditemukan sampai tiga tingkat, terurut",
+                rel2.SequenceEqual(harap), string.Join(", ", rel2));
+            Ok("node_modules, folder bertitik, dan dist dilewati",
+                !rel2.Any(r => r.Contains("node_modules") || r.Contains(".tersembunyi") || r.StartsWith("dist")));
+            Ok("Isi folder proyek tidak ditelusuri (kecuali monorepo)",
+                !rel2.Contains(@"toko\packages\dalam"));
+            Ok("Kedalaman dibatasi", !rel2.Any(r => r.Contains("terlalu-dalam")));
+            Ok("Tidak terpotong untuk pohon kecil", !h.Terpotong);
+
+            var blog = h.Proyek.First(t => t.Nama == "blog");
+            var util = h.Proyek.First(t => t.Nama == "util");
+            Ok("Kerangka dan skrip ikut terbaca", blog.Kerangka == "astro" && blog.BisaDijalankan, blog.Kerangka);
+            Ok("Tanpa skrip dev/start dianggap bukan aplikasi", !util.BisaDijalankan);
+
+            var kecil = NodePindai.Cari(akar, NodePindai.KedalamanBaku, 3);
+            Ok("Batas jumlah folder memotong pemindaian dan melaporkannya", kecil.Terpotong);
+
+            Ok("Folder yang tidak ada menghasilkan daftar kosong",
+                NodePindai.Cari(Path.Combine(akar, "tidak-ada")).Proyek.Count == 0);
+
+            // Proyek yang dipindah dari C: ke D: dipasangkan lewat nama folder.
+            var apps = new List<NodeApp>
+            {
+                new NodeApp { Path = @"Z:\lama\blog" },                       // hilang, satu calon
+                new NodeApp { Path = @"Z:\lama\tidak-ada-padanan" },          // hilang, tanpa calon
+                new NodeApp { Path = Path.Combine(akar, "toko") + "\\" },     // terdaftar (garis miring di ujung)
+            };
+            var pasang = NodePindai.CocokkanFolderHilang(apps, h.Proyek);
+            Ok("Folder hilang dipasangkan dengan temuan bernama sama",
+                pasang.Count == 1 && pasang[0].Key == apps[0] && pasang[0].Value == blog,
+                pasang.Count.ToString());
+            Ok("Temuan yang sudah terdaftar dikenali walau beda garis miring",
+                NodePindai.SudahTerdaftar(apps, Path.Combine(akar, "TOKO")));
+
+            var ganda = new List<NodeApp> { new NodeApp { Path = @"Z:\satu\blog" }, new NodeApp { Path = @"Y:\dua\blog" } };
+            Ok("Dua proyek hilang bernama sama tidak dipasangkan",
+                NodePindai.CocokkanFolderHilang(ganda, h.Proyek).Count == 0);
+
+            var baru = NodeApp.DariFolder(blog.Folder + "\\");
+            Ok("Proyek baru memakai skrip start bila dev tidak ada",
+                baru.Script == "start" && baru.Path == blog.Folder, baru.Script + " " + baru.Path);
+
+            Directory.Delete(akar, true);
         }
 
         static void UjiPembaruan()
