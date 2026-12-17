@@ -41,6 +41,7 @@ namespace Phoron.App
             // putih, bukan hitam.
             SetResourceReference(BackgroundProperty, "ApplicationBackgroundBrush");
             SetResourceReference(ForegroundProperty, "TextFillColorPrimaryBrush");
+            MainWindow.IkutiTemaBilahJudul(this);
 
             var isi = new StackPanel { Margin = new Thickness(18) };
             isi.Children.Add(new TextBlock

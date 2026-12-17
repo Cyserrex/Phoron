@@ -66,14 +66,33 @@
                                 <!-- Centang DAN keterangan saat disentuh: warna
                                      hijau saja tidak cukup bagi yang sulit
                                      membedakan warna. -->
+                                <!-- Hijau hanya di butir yang tidak disorot. Di atas
+                                     sorotan aksen (biru muda di tema gelap, biru tua
+                                     di tema terang) hijau nyaris lenyap, jadi centang
+                                     memakai warna teks butirnya sendiri. Foreground
+                                     sengaja di Setter, bukan atribut: nilai lokal
+                                     mengalahkan pemicu gaya. -->
                                 <TextBlock DockPanel.Dock="Right" Text="&#xE73E;"
                                            FontFamily="Segoe MDL2 Assets" FontSize="12"
-                                           Foreground="#4CAF50" VerticalAlignment="Center"
+                                           VerticalAlignment="Center"
                                            Margin="8,0,0,0"
                                            ToolTip="{loc:T 'Profil aktif'}"
                                            Visibility="{Binding Aktif,
-                                               Converter={StaticResource BoolKeTampak}}"/>
-                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                               Converter={StaticResource BoolKeTampak}}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="#4CAF50"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSelected,
+                                                    RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                    <Setter Property="Foreground"
+                                                            Value="{Binding Foreground, ElementName=TxtNamaProfil}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock x:Name="TxtNamaProfil" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
                             </DockPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>

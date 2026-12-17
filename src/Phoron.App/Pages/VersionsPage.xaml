@@ -16,18 +16,19 @@
                        Text="{loc:T 'Semua folder versi yang ditemukan di folder bin yang terdaftar. Folder bin Laragon ikut dipindai bila ada.'}"/>
         </StackPanel>
 
-        <ListView x:Name="Daftar" Grid.Row="1" Margin="0,0,0,10">
-            <ListView.View>
-                <GridView>
+        <!-- ui:ListView/ui:GridView supaya ikut tema - lihat SitesPage. -->
+        <ui:ListView x:Name="Daftar" Grid.Row="1" Margin="0,0,0,10">
+            <ui:ListView.View>
+                <ui:GridView>
                     <GridViewColumn Header="{loc:T 'Jenis'}" Width="80" DisplayMemberBinding="{Binding Jenis}"/>
                     <GridViewColumn Header="{loc:T 'Versi'}" Width="90" DisplayMemberBinding="{Binding Versi}"/>
                     <GridViewColumn Header="{loc:T 'Toolset'}" Width="80" DisplayMemberBinding="{Binding Toolset}"/>
                     <GridViewColumn Header="{loc:T 'Arsitektur'}" Width="90" DisplayMemberBinding="{Binding Arsitektur}"/>
                     <GridViewColumn Header="{loc:T 'Folder'}" Width="290" DisplayMemberBinding="{Binding Folder}"/>
                     <GridViewColumn Header="{loc:T 'Sumber'}" Width="200" DisplayMemberBinding="{Binding Sumber}"/>
-                </GridView>
-            </ListView.View>
-        </ListView>
+                </ui:GridView>
+            </ui:ListView.View>
+        </ui:ListView>
 
         <StackPanel Grid.Row="2">
             <!-- Pindah ke sini dari Pengaturan: daftar folder bin adalah SEBAB

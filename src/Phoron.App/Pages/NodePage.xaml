@@ -17,19 +17,20 @@
                        Text="{loc:T 'Jalankan Next.js, Astro, Vite, dan proyek Node lain dari folder mana pun.'}"/>
         </StackPanel>
 
-        <ListView x:Name="Daftar" Grid.Row="1" Margin="0,0,0,10"
-                  SelectionChanged="Daftar_Changed" MouseDoubleClick="Daftar_DoubleClick">
-            <ListView.View>
-                <GridView>
+        <!-- ui:ListView/ui:GridView supaya ikut tema - lihat SitesPage. -->
+        <ui:ListView x:Name="Daftar" Grid.Row="1" Margin="0,0,0,10"
+                     SelectionChanged="Daftar_Changed" MouseDoubleClick="Daftar_DoubleClick">
+            <ui:ListView.View>
+                <ui:GridView>
                     <GridViewColumn Header="{loc:T 'Proyek'}" Width="150" DisplayMemberBinding="{Binding Nama}"/>
                     <GridViewColumn Header="{loc:T 'Folder'}" Width="230" DisplayMemberBinding="{Binding Folder}"/>
                     <GridViewColumn Header="{loc:T 'Kerangka'}" Width="85" DisplayMemberBinding="{Binding Kerangka}"/>
                     <GridViewColumn Header="{loc:T 'Perintah'}" Width="120" DisplayMemberBinding="{Binding Perintah}"/>
                     <GridViewColumn Header="{loc:T 'Status'}" Width="80" DisplayMemberBinding="{Binding Status}"/>
                     <GridViewColumn Header="{loc:T 'Alamat'}" Width="170" DisplayMemberBinding="{Binding Alamat}"/>
-                </GridView>
-            </ListView.View>
-        </ListView>
+                </ui:GridView>
+            </ui:ListView.View>
+        </ui:ListView>
 
         <StackPanel Grid.Row="2" Margin="0,0,0,10">
             <Grid Margin="0,0,0,8">
@@ -58,6 +59,8 @@
                 <ui:Button x:Name="BtnJalan" Content="{loc:T 'Jalankan'}" Appearance="Primary"
                            Margin="0,0,8,0" Click="BtnJalan_Click"/>
                 <ui:Button Content="{loc:T 'Tambah proyek...'}" Margin="0,0,8,0" Click="BtnTambah_Click"/>
+                <ui:Button Content="{loc:T 'Deteksi otomatis'}" Margin="0,0,8,0" Click="BtnDeteksi_Click"
+                           ToolTip="{loc:T 'Cari proyek Node yang belum terdaftar di sebelah proyek yang sudah ada, di folder proyek PHP, dan di folder dev yang lazim'}"/>
                 <ui:Button Content="{loc:T 'Buka alamat'}" Margin="0,0,8,0" Click="BtnBuka_Click"/>
                 <ui:Button Content="{loc:T 'Buka folder'}" Margin="0,0,8,0" Click="BtnFolder_Click"/>
                 <ui:Button Content="{loc:T 'Terminal di sini'}" Margin="0,0,8,0" Click="BtnTerminal_Click"/>

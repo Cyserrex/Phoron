@@ -59,10 +59,12 @@ namespace Phoron.Tests
                 UjiVirtualHostMati();
                 UjiSitus();
                 UjiBanyakFolderProyek();
+                UjiDeteksiFolderProyek();
                 UjiDaftarEkstensiTersedia();
                 UjiPortCheck();
                 UjiNodeApps();
                 UjiNodePindai();
+                UjiDeteksiNode();
                 UjiUrutanNode();
                 UjiPembaruan();
                 UjiAutostart();

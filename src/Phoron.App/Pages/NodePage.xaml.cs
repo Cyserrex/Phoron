@@ -396,7 +396,54 @@ namespace Phoron.App.Pages
 
             var d = new PilihProyekNodeDialog(Window.GetWindow(this), folder, hasil, _e.NodeAppsList);
             if (d.ShowDialog() != true) return;
+            TerapkanPilihan(d);
+        }
 
+        /// <summary>
+        /// Tanpa memilih folder: folder induk dikumpulkan dari proyek yang sudah
+        /// terdaftar, folder proyek PHP, dan folder dev yang lazim
+        /// (NodePindai.AkarDeteksi), lalu dipindai sekaligus. Hanya proyek yang
+        /// belum terdaftar yang ditawarkan.
+        /// </summary>
+        async void BtnDeteksi_Click(object sender, RoutedEventArgs e)
+        {
+            if (_memindai) return;
+            var akar = NodePindai.AkarDeteksi(_e.NodeAppsList, _e.Profiles);
+            if (akar.Count == 0)
+            {
+                AppState.Info(Lang.T("Belum ada petunjuk tempat proyek Node berada. Tambahkan satu proyek atau folder induknya lewat Tambah proyek, lalu Deteksi otomatis akan memeriksa folder di sekitarnya."));
+                return;
+            }
+
+            HasilPindai hasil;
+            var terdaftar = _e.NodeAppsList.ToList();
+            _memindai = true;
+            var tombol = sender as UIElement;
+            if (tombol != null) tombol.IsEnabled = false;
+            System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+            try { hasil = await System.Threading.Tasks.Task.Run(() => NodePindai.CariBanyak(akar, terdaftar)); }
+            finally
+            {
+                System.Windows.Input.Mouse.OverrideCursor = null;
+                if (tombol != null) tombol.IsEnabled = true;
+                _memindai = false;
+            }
+
+            var daftarAkar = string.Join(", ", akar.ToArray());
+            if (hasil.Proyek.Count == 0)
+            {
+                AppState.Info(Lang.T("Tidak ada proyek Node baru di {0}.", daftarAkar));
+                return;
+            }
+            var d = new PilihProyekNodeDialog(Window.GetWindow(this), "", hasil, _e.NodeAppsList,
+                Lang.T("Ditemukan {0} proyek Node yang belum terdaftar di {1}. Centang yang mau ditambahkan.",
+                       hasil.Proyek.Count, daftarAkar));
+            if (d.ShowDialog() != true) return;
+            TerapkanPilihan(d);
+        }
+
+        void TerapkanPilihan(PilihProyekNodeDialog d)
+        {
             string pertama = null;
             foreach (var p in d.Terpilih)
             {

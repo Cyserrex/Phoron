@@ -270,6 +270,7 @@ namespace Phoron.App.Pages
         void TampilkanInfo()
         {
             TampilkanPerluRestart();
+            TampilkanTemuan();
             // Catatan yang sudah ditutup (X) tidak ditampilkan lagi selama masih sama.
             var pesan = CatatanDitutup.Saring("situs", _e.SiteWarnings ?? new List<string>());
             _infoTampil = pesan;
@@ -285,6 +286,70 @@ namespace Phoron.App.Pages
         {
             CatatanDitutup.Tutup("situs", _infoTampil);
             PanelInfo.Visibility = Visibility.Collapsed;
+        }
+
+        List<string> _temuanTampil = new List<string>();
+
+        /// <summary>
+        /// Folder yang sedang dipakai profil ini. Daftar kosong berarti www bawaan
+        /// Phoron - itu juga "sudah terdaftar", jangan ditawarkan lagi.
+        /// </summary>
+        List<string> FolderTerpakai()
+        {
+            var r = _e.Active != null ? new List<string>(_e.Active.ProjectRoots) : new List<string>();
+            if (r.Count == 0) r.Add(Paths.Www);
+            return r;
+        }
+
+        List<Deteksi.FolderProyek> CariTemuan()
+        {
+            return Deteksi.FolderProyekBelumTerdaftar(FolderTerpakai(),
+                (_e.Profiles ?? new List<Profile>()).Where(p => !ReferenceEquals(p, _e.Active)));
+        }
+
+        void TampilkanTemuan()
+        {
+            PanelTemuan.Visibility = Visibility.Collapsed;
+            if (_e.Active == null || _e.Active.ProjectRoots.Count > 0) return;
+            var temuan = CariTemuan();
+            if (temuan.Count == 0) return;
+            var pesan = Lang.T("Profil ini belum punya folder proyek, jadi Phoron memakai www bawaannya. Di komputer ini ada folder proyek lain: {0}",
+                string.Join(", ", temuan.Select(t => t.Jalur + " (" + t.Sumber + ")").ToArray()));
+            // Ditutup (X) = tidak muncul lagi selama temuannya sama persis.
+            _temuanTampil = CatatanDitutup.Saring("situs-temuan", new[] { pesan });
+            if (_temuanTampil.Count == 0) return;
+            TxtTemuan.Text = pesan;
+            PanelTemuan.Visibility = Visibility.Visible;
+        }
+
+        void BtnTutupTemuan_Click(object sender, RoutedEventArgs e)
+        {
+            CatatanDitutup.Tutup("situs-temuan", _temuanTampil);
+            PanelTemuan.Visibility = Visibility.Collapsed;
+        }
+
+        void BtnDeteksiFolder_Click(object sender, RoutedEventArgs e)
+        {
+            if (_e.Active == null) return;
+            var temuan = CariTemuan();
+            if (temuan.Count == 0)
+            {
+                AppState.Info(Lang.T("Tidak ada folder proyek lain yang ditemukan di komputer ini."));
+                return;
+            }
+            var d = new PilihFolderProyekDialog(Window.GetWindow(this), _e.Active.Name, temuan);
+            if (d.ShowDialog() != true) return;
+
+            var baru = new List<string>(_e.Active.ProjectRoots);
+            // Daftar kosong = www bawaan Phoron sedang dipakai. Kalau isinya ada,
+            // ia dipertahankan sebagai akar utama; tanpa itu menambah satu folder
+            // saja diam-diam membuang semua situs yang selama ini dilayani.
+            if (baru.Count == 0 && Directory.Exists(Paths.Www)
+                && Directory.EnumerateDirectories(Paths.Www).Any())
+                baru.Add(Paths.Www);
+            baru.AddRange(d.Terpilih);
+            TxtDocRoot.Text = string.Join(Environment.NewLine, baru);
+            TxtDocRoot_Lepas(sender, e);
         }
 
         void TampilkanPerluRestart()

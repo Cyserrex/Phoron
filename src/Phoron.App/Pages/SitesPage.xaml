@@ -32,9 +32,33 @@
                 <WrapPanel Margin="0,6,0,0">
                     <ui:Button Content="{loc:T 'Tambah folder...'}" Margin="0,0,8,0"
                                Click="BtnPilihFolder_Click"/>
+                    <ui:Button Content="{loc:T 'Deteksi otomatis'}" Margin="0,0,8,0"
+                               ToolTip="{loc:T 'Cari folder proyek Laragon, XAMPP, WAMP, atau profil lain di komputer ini'}"
+                               Click="BtnDeteksiFolder_Click"/>
                     <TextBlock x:Name="TxtStatusRoot" VerticalAlignment="Center"
                                Style="{StaticResource SubJudul}" FontSize="12"/>
                 </WrapPanel>
+
+                <!-- Hanya saat daftar folder profil ini KOSONG dan ada folder
+                     proyek pengelola lain di komputer ini: itulah saat orang
+                     paling mungkin bingung kenapa situs Laragon/XAMPP-nya tidak
+                     muncul. Kalau daftarnya sudah terisi, tawaran ini hanya
+                     tersedia lewat tombol Deteksi otomatis. -->
+                <Border x:Name="PanelTemuan" Visibility="Collapsed" Margin="0,12,0,0"
+                        Background="#33E0A020" CornerRadius="8" Padding="12">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,4">
+                            <TextBlock Text="{loc:T 'Folder proyek ditemukan'}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <ui:Button HorizontalAlignment="Right" Appearance="Transparent" Padding="8,4" Margin="0,-6,-8,0"
+                                       ToolTip="{loc:T 'Sembunyikan catatan ini'}" Click="BtnTutupTemuan_Click">
+                                <TextBlock Text="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="12"/>
+                            </ui:Button>
+                        </Grid>
+                        <TextBlock x:Name="TxtTemuan" TextWrapping="Wrap"/>
+                        <ui:Button Content="{loc:T 'Pilih folder...'}" Appearance="Primary" Margin="0,10,0,0"
+                                   Click="BtnDeteksiFolder_Click"/>
+                    </StackPanel>
+                </Border>
 
                 <!-- Tempat ini dulu diisi kotak "nama-proyek-baru" berikut
                      tombolnya, dan keterangan seperti nama situs yang bentrok
@@ -84,10 +108,15 @@
             </StackPanel>
         </Border>
 
-        <ListView x:Name="Daftar" Grid.Row="2" Margin="0,0,0,10"
-                  MouseDoubleClick="Daftar_DoubleClick">
-            <ListView.View>
-                <GridView>
+        <!-- ui:ListView + ui:GridView, BUKAN ListView/GridView bawaan WPF. WPF UI
+             hanya memberi gaya pada kelasnya sendiri; ListView bawaan yang
+             memakai GridView jatuh ke tampilan klasik Windows - latar putih
+             di tema gelap, sementara ComboBox PHP di dalamnya ikut tema
+             (tulisan putih) sehingga hilang sama sekali. -->
+        <ui:ListView x:Name="Daftar" Grid.Row="2" Margin="0,0,0,10"
+                     MouseDoubleClick="Daftar_DoubleClick">
+            <ui:ListView.View>
+                <ui:GridView>
                     <!-- Satu kolom "Situs" menggantikan Alamat, Folder, Folder
                          proyek, dan Document root. Tujuh kolom selebar 980 px
                          tidak pernah muat di jendela biasa: alamatnya terpotong
@@ -137,9 +166,9 @@
                          bila Virtual Host menyala - tanpa itu keduanya selalu "-". -->
                     <GridViewColumn x:Name="KolomNamaTest" Header="{loc:T 'Nama .test'}" Width="120"
                                     DisplayMemberBinding="{Binding StatusTest}"/>
-                </GridView>
-            </ListView.View>
-        </ListView>
+                </ui:GridView>
+            </ui:ListView.View>
+        </ui:ListView>
 
         <WrapPanel Grid.Row="3">
             <ui:Button Content="{loc:T 'Buat situs'}" Appearance="Primary" Margin="0,0,8,0" Click="BtnBuat_Click"/>

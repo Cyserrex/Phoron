@@ -73,6 +73,23 @@ namespace Phoron.App
         }
 
         /// <summary>
+        /// Bilah judul dialog yang memakai Window biasa (InputDialog,
+        /// PilihProyekNodeDialog) dilukis Windows sendiri dan tetap terang walau
+        /// temanya gelap: isinya gelap, judulnya putih. WPF UI hanya mengurus
+        /// FluentWindow, jadi dialog biasa harus memintanya sendiri - dan baru
+        /// bisa sesudah HWND-nya ada, karena itu di SourceInitialized. Cukup
+        /// sekali: dialognya modal, tema tidak bisa diganti selagi ia terbuka.
+        /// </summary>
+        internal static void IkutiTemaBilahJudul(Window w)
+        {
+            w.SourceInitialized += (s, e) =>
+            {
+                if (ApplicationThemeManager.GetAppTheme() == ApplicationTheme.Dark)
+                    WindowBackgroundManager.ApplyDarkThemeToWindow(w);
+            };
+        }
+
+        /// <summary>
         /// Gambar ulang seluruh label setelah bahasa berganti. Navigasi dan
         /// panel status tinggal di jendela ini dan tidak ikut dibuat ulang saat
         /// berpindah halaman, jadi keduanya harus disentuh sendiri.

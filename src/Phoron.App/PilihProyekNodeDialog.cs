@@ -38,7 +38,10 @@ namespace Phoron.App
             get { return _baris.Where(b => b.Cek != null && b.Cek.IsChecked == true).ToList(); }
         }
 
-        public PilihProyekNodeDialog(Window induk, string akar, HasilPindai hasil, IList<NodeApp> terdaftar)
+        /// <param name="akar">Folder induk yang dipindai; jalur di daftar ditampilkan relatif terhadapnya. Kosong = jalur penuh (Deteksi otomatis, banyak akar).</param>
+        /// <param name="kepalaTeks">Kalimat pembuka pengganti; null = "Ditemukan N proyek di akar".</param>
+        public PilihProyekNodeDialog(Window induk, string akar, HasilPindai hasil, IList<NodeApp> terdaftar,
+                                     string kepalaTeks = null)
         {
             Title = Lang.T("Tambah proyek Node");
             Width = 720;
@@ -50,6 +53,7 @@ namespace Phoron.App
             // Lihat InputDialog: warna dari tema, bukan latar Mica induknya.
             SetResourceReference(BackgroundProperty, "ApplicationBackgroundBrush");
             SetResourceReference(ForegroundProperty, "TextFillColorPrimaryBrush");
+            MainWindow.IkutiTemaBilahJudul(this);
 
             var akarRapi = akar.TrimEnd('\\');
             var pindahan = NodePindai.CocokkanFolderHilang(terdaftar, hasil.Proyek)
@@ -59,7 +63,7 @@ namespace Phoron.App
 
             var kepala = new TextBlock
             {
-                Text = Lang.T("Ditemukan {0} proyek di {1}. Centang yang mau ditambahkan.", hasil.Proyek.Count, akar),
+                Text = kepalaTeks ?? Lang.T("Ditemukan {0} proyek di {1}. Centang yang mau ditambahkan.", hasil.Proyek.Count, akar),
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10),
             };
@@ -106,7 +110,9 @@ namespace Phoron.App
             tata.Children.Add(tombol);
 
             var daftar = new StackPanel();
-            foreach (var t in hasil.Proyek)
+            // Yang terakhir aktif paling atas: di folder penuh proyek lama, yang
+            // masih dikerjakan langsung terlihat tanpa menggulir.
+            foreach (var t in NodePindai.UrutAktif(hasil.Proyek))
             {
                 NodeApp lama;
                 pindahan.TryGetValue(t, out lama);
@@ -155,6 +161,8 @@ namespace Phoron.App
                 ket = t.Skrip.Count == 0 ? Lang.T("tanpa skrip") : Lang.T("tanpa skrip dev/start, mungkin pustaka");
             else
                 ket = string.Join(", ", t.Skrip.Take(4).ToArray());
+            // Waktu aktif menjelaskan urutan dan kenapa butir lama tidak dicentang.
+            ket += "  ·  " + NodePindai.TeksAktif(t.TerakhirAktif, DateTime.UtcNow);
 
             // Isi CheckBox dibungkus TextBlock: garis bawah di nama folder
             // (izin_keluar_peg) akan dimakan sebagai penanda tombol akses.
@@ -185,7 +193,11 @@ namespace Phoron.App
                 cek.Opacity = 0.55;
                 return cek;   // p.Cek tetap null: tidak ikut Terpilih
             }
-            cek.IsChecked = p.Pindahkan != null || t.BisaDijalankan;
+            // Proyek yang tidak disentuh lebih dari NodePindai.HariMasihAktif hari
+            // tetap tampil, hanya tidak dicentang: menambahkannya satu klik saja,
+            // sedangkan membersihkan puluhan proyek mati dari daftar jauh lebih repot.
+            cek.IsChecked = p.Pindahkan != null
+                            || (t.BisaDijalankan && NodePindai.MasihAktif(t, DateTime.UtcNow));
             cek.Checked += (s, e) => SegarkanTombol();
             cek.Unchecked += (s, e) => SegarkanTombol();
             p.Cek = cek;

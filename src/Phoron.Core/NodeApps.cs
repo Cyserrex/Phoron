@@ -345,6 +345,12 @@ namespace Phoron.Core
         }
 
         public string Nama { get { return Path.GetFileName(Folder.TrimEnd('\\')); } }
+
+        /// <summary>
+        /// Perkiraan kapan proyek ini terakhir disentuh (UTC), dari berkas
+        /// penanda - lihat NodePindai.TerakhirAktif. MinValue = tidak diketahui.
+        /// </summary>
+        public DateTime TerakhirAktif { get; set; }
     }
 
     public sealed class HasilPindai
@@ -414,6 +420,7 @@ namespace Phoron.Core
                     Folder = folder,
                     Kerangka = PackageJson.DetectFramework(folder),
                     Skrip = PackageJson.Scripts(folder),
+                    TerakhirAktif = TerakhirAktif(folder),
                 });
                 if (!PackageJson.PunyaWorkspaces(folder)) return;
                 // Aplikasi monorepo ada di apps\web atau packages\x: beri dua
@@ -483,6 +490,149 @@ namespace Phoron.Core
                     continue;
                 hasil.Add(new KeyValuePair<NodeApp, TemuanNode>(a, calon[0]));
             }
+            return hasil;
+        }
+
+        /// <summary>Proyek yang tidak aktif lebih lama dari ini tidak dicentang dari awal.</summary>
+        public const int HariMasihAktif = 90;
+
+        /// <summary>
+        /// Berkas penanda aktivitas. Tanggal folder proyek sendiri TIDAK bisa
+        /// dipakai - ia hanya berubah bila isi langsungnya ditambah atau
+        /// dihapus, bukan saat src\app\page.tsx disunting - dan memeriksa
+        /// seluruh berkas terlalu mahal. Berkas-berkas ini berubah pada kegiatan
+        /// yang nyata: git (commit, checkout, add, status dari editor), server
+        /// pengembangan dijalankan (.next\trace, cache Vite/Astro/Nuxt/SvelteKit),
+        /// npm/pnpm/yarn install, dan berkas ditambah di folder kode.
+        /// </summary>
+        static readonly string[] PenandaAktif =
+        {
+            @".git\index", @".git\logs\HEAD", ".git",
+            @".next\trace", ".next", ".astro", ".nuxt", ".svelte-kit", @"node_modules\.vite",
+            "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb",
+            @"node_modules\.package-lock.json", @"node_modules\.modules.yaml",
+            "src", "app", "pages",
+        };
+
+        /// <summary>Tanggal ubah terbaru di antara berkas penanda proyek ini (UTC), atau MinValue.</summary>
+        public static DateTime TerakhirAktif(string folder)
+        {
+            var hasil = DateTime.MinValue;
+            foreach (var rel in PenandaAktif)
+            {
+                var p = Path.Combine(folder, rel);
+                DateTime t;
+                try
+                {
+                    if (File.Exists(p)) t = File.GetLastWriteTimeUtc(p);
+                    else if (Directory.Exists(p)) t = Directory.GetLastWriteTimeUtc(p);
+                    else continue;
+                }
+                catch { continue; }
+                // Jam berkas dari arsip/komputer lain bisa di masa depan: jangan
+                // biarkan satu berkas aneh menang atas semua proyek lain.
+                if (t > DateTime.UtcNow.AddDays(1)) continue;
+                if (t > hasil) hasil = t;
+            }
+            return hasil;
+        }
+
+        /// <summary>Yang terakhir aktif lebih dulu; seri (atau tak diketahui) urut nama folder.</summary>
+        public static List<TemuanNode> UrutAktif(IEnumerable<TemuanNode> temuan)
+        {
+            return (temuan ?? Enumerable.Empty<TemuanNode>())
+                .OrderByDescending(t => t.TerakhirAktif)
+                .ThenBy(t => t.Folder, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public static bool MasihAktif(TemuanNode t, DateTime sekarangUtc)
+        {
+            return t.TerakhirAktif != DateTime.MinValue
+                   && (sekarangUtc - t.TerakhirAktif).TotalDays <= HariMasihAktif;
+        }
+
+        /// <summary>"aktif 3 hari lalu" - dihitung per tanggal kalender setempat, bukan per 24 jam.</summary>
+        public static string TeksAktif(DateTime terakhirUtc, DateTime sekarangUtc)
+        {
+            if (terakhirUtc == DateTime.MinValue) return Lang.T("waktu aktif tidak diketahui");
+            var hari = (int)(sekarangUtc.ToLocalTime().Date - terakhirUtc.ToLocalTime().Date).TotalDays;
+            if (hari <= 0) return Lang.T("aktif hari ini");
+            if (hari == 1) return Lang.T("aktif kemarin");
+            if (hari < 60) return Lang.T("aktif {0} hari lalu", hari);
+            if (hari < 365) return Lang.T("aktif {0} bulan lalu", hari / 30);
+            return Lang.T("aktif {0} tahun lalu", hari / 365);
+        }
+
+        /// <summary>
+        /// Folder dev yang lazim, relatif terhadap folder pengguna dan akar
+        /// drive. Hanya pelengkap: dipindai kalau memang ada.
+        /// </summary>
+        static readonly string[] FolderDevPengguna = { @"source\repos", @"Documents\GitHub", "projects", "dev", "code" };
+        static readonly string[] FolderDevDrive = { "Projects", "dev", "code" };
+
+        /// <summary>
+        /// Folder induk yang layak dipindai untuk "Deteksi otomatis".
+        ///
+        /// Proyek Node tidak punya tempat baku seperti laragon\www, jadi yang
+        /// dipakai petunjuk, urut dari yang paling kuat: (1) induk proyek yang
+        /// sudah terdaftar - proyek baru hampir selalu tinggal bersebelahan
+        /// dengan yang lama; (2) folder proyek PHP di profil; (3) folder dev yang
+        /// lazim. Akar drive dan folder pengguna itu sendiri TIDAK dipindai: isinya
+        /// terlalu luas, dan batas 5000 folder akan habis sebelum menemukan apa pun.
+        /// Folder yang berada di dalam akar lain dibuang - sudah ikut terpindai.
+        /// </summary>
+        public static List<string> AkarDeteksi(IEnumerable<NodeApp> apps, IEnumerable<Profile> profil,
+                                               string rumah = null, IEnumerable<string> akarDrive = null)
+        {
+            if (rumah == null) rumah = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var calon = new List<string>();
+            foreach (var a in apps ?? Enumerable.Empty<NodeApp>())
+            {
+                var k = Kunci(a.Path);
+                if (k.Length > 0) calon.Add(Path.GetDirectoryName(k));
+            }
+            foreach (var p in profil ?? Enumerable.Empty<Profile>())
+                calon.AddRange(p.ProjectRoots ?? new List<string>());
+            if (!string.IsNullOrEmpty(rumah))
+                calon.AddRange(FolderDevPengguna.Select(f => Path.Combine(rumah, f)));
+            foreach (var d in akarDrive ?? new[] { @"C:\", @"D:\", @"E:\", @"F:\" })
+                calon.AddRange(FolderDevDrive.Select(f => Path.Combine(d, f)));
+
+            var rumahK = Kunci(rumah);
+            var unik = new List<string>();
+            foreach (var c in calon)
+            {
+                var k = Kunci(c);
+                if (k.Length <= 3 || string.Equals(k, rumahK, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Directory.Exists(k)) continue;
+                if (!unik.Any(u => string.Equals(u, k, StringComparison.OrdinalIgnoreCase))) unik.Add(k);
+            }
+            return unik.Where(u => !unik.Any(lain => !ReferenceEquals(lain, u)
+                       && u.StartsWith(lain + "\\", StringComparison.OrdinalIgnoreCase))).ToList();
+        }
+
+        /// <summary>
+        /// Memindai beberapa akar sekaligus dan hanya mengembalikan proyek yang
+        /// BELUM terdaftar. Berbeda dari "Tambah proyek" yang sengaja
+        /// menampilkan proyek terdaftar (abu-abu) supaya terlihat pemindaiannya
+        /// sampai ke sana: di sini sebagian besar temuan pasti proyek terdaftar,
+        /// dan menampilkannya hanya menenggelamkan yang baru.
+        /// </summary>
+        public static HasilPindai CariBanyak(IEnumerable<string> akar, IEnumerable<NodeApp> apps)
+        {
+            var terdaftar = (apps ?? Enumerable.Empty<NodeApp>()).ToList();
+            var hasil = new HasilPindai();
+            foreach (var a in akar ?? Enumerable.Empty<string>())
+            {
+                var h = Cari(a);
+                hasil.Terpotong |= h.Terpotong;
+                hasil.AdaLebihDalam |= h.AdaLebihDalam;
+                foreach (var t in h.Proyek)
+                    if (!SudahTerdaftar(terdaftar, t.Folder)
+                        && !hasil.Proyek.Any(x => string.Equals(Kunci(x.Folder), Kunci(t.Folder), StringComparison.OrdinalIgnoreCase)))
+                        hasil.Proyek.Add(t);
+            }
+            hasil.Proyek = hasil.Proyek.OrderBy(t => t.Folder, StringComparer.OrdinalIgnoreCase).ToList();
             return hasil;
         }
     }
