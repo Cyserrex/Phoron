@@ -483,6 +483,8 @@ namespace Phoron.Core
                   "no dev/start script, probably a library" },
                 { "Tambahkan ({0})",
                   "Add ({0})" },
+                { "Folder yang lebih dalam dari {0} tingkat tidak diperiksa. Kalau ada proyek yang tidak muncul, pilih folder induknya langsung.",
+                  "Folders deeper than {0} levels were not checked. If a project is missing, pick its parent folder directly." },
 
                 // Halaman Basis data.
                 { "Basis data",
@@ -1187,6 +1189,8 @@ namespace Phoron.Core
                   "tanpa skrip dev/start, bisa uga pustaka" },
                 { "Tambahkan ({0})",
                   "Tambahake ({0})" },
+                { "Folder yang lebih dalam dari {0} tingkat tidak diperiksa. Kalau ada proyek yang tidak muncul, pilih folder induknya langsung.",
+                  "Folder sing luwih jero saka {0} tingkat ora dipriksa. Yen ana proyek sing ora metu, pilih folder induke langsung." },
 
                 // Halaman Basis data.
                 { "Basis data",
@@ -1983,6 +1987,8 @@ namespace Phoron.Core
                   "kada baisi skrip dev/start, pinanya pustaka" },
                 { "Tambahkan ({0})",
                   "Tambahakan ({0})" },
+                { "Folder yang lebih dalam dari {0} tingkat tidak diperiksa. Kalau ada proyek yang tidak muncul, pilih folder induknya langsung.",
+                  "Folder nang labih dalam matan {0} tingkat kada dipariksa. Amun ada proyek nang kada cungul, pilih folder induknya langsung." },
 
                 // Halaman Basis data.
                 { "Basis data",

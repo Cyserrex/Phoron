@@ -352,6 +352,12 @@ namespace Phoron.Core
         public List<TemuanNode> Proyek = new List<TemuanNode>();
         /// <summary>Batas jumlah folder tercapai: mungkin masih ada proyek yang terlewat.</summary>
         public bool Terpotong;
+        /// <summary>
+        /// Ada folder di batas kedalaman yang masih punya subfolder dan tidak
+        /// dimasuki: proyek di bawahnya (kalau ada) tidak ikut terlihat. Tanpa
+        /// tanda ini daftar yang tampil terkesan lengkap padahal belum tentu.
+        /// </summary>
+        public bool AdaLebihDalam;
     }
 
     /// <summary>
@@ -414,11 +420,14 @@ namespace Phoron.Core
                 // tingkat lagi walau batas kedalamannya sudah habis.
                 maks = Math.Max(maks, tingkat + 2);
             }
-            if (tingkat >= maks) return;
-
             string[] anak;
             try { anak = Directory.GetDirectories(folder); }
             catch { return; }
+            if (tingkat >= maks)
+            {
+                if (anak.Any(BolehDimasuki)) hasil.AdaLebihDalam = true;
+                return;
+            }
             Array.Sort(anak, StringComparer.OrdinalIgnoreCase);
             foreach (var d in anak)
             {

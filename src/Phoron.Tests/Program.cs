@@ -498,6 +498,15 @@ namespace Phoron.Tests
             Ok("Dialog pemasangan bisa ditekan /SUPPRESSMSGBOXES (SuppressibleMsgBox)",
                polos == 0 && Regex.Matches(sisiPasang, @"SuppressibleMsgBox\(").Count == 3,
                polos + " MsgBox biasa");
+            // Pencopotan saat Phoron hidup meninggalkan phorond.exe terkunci dan
+            // layanan yang jalan dari folder separuh terhapus.
+            int awalCopot = kodePascal.IndexOf("function InitializeUninstall", StringComparison.Ordinal);
+            Ok("Pencopot menutup Phoron yang masih berjalan lebih dulu",
+               awalCopot > pencopotan && pencopotan > 0
+               && kodePascal.Substring(awalCopot).Contains("CheckForMutexes('Phoron.SingleInstance,Phoron.Daemon')")
+               && kodePascal.Substring(awalCopot).Contains("TutupPhoron()"));
+            Ok("AppMutex tidak dipakai (menghadang upgrade senyap)",
+               !Regex.IsMatch(teks, @"(?m)^AppMutex\s*="));
             Ok("Dialog hapus data saat pencopotan tetap dijaga UninstallSilent",
                pencopotan > 0 && kodePascal.Substring(pencopotan).Contains("if UninstallSilent then Exit;"));
 
@@ -2259,6 +2268,9 @@ namespace Phoron.Tests
                 !rel2.Contains(@"toko\packages\dalam"));
             Ok("Kedalaman dibatasi", !rel2.Any(r => r.Contains("terlalu-dalam")));
             Ok("Tidak terpotong untuk pohon kecil", !h.Terpotong);
+            Ok("Folder di luar batas kedalaman dilaporkan, bukan dilewati diam-diam", h.AdaLebihDalam);
+            Ok("Pohon yang habis ditelusuri tidak melaporkan apa-apa",
+                !NodePindai.Cari(Path.Combine(akar, "grup")).AdaLebihDalam);
 
             var blog = h.Proyek.First(t => t.Nama == "blog");
             var util = h.Proyek.First(t => t.Nama == "util");

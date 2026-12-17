@@ -510,6 +510,16 @@ bjn.TanpaPort=Kada ada port nang lagi dipacangnya.
 bjn.LayananPegangPort=Layanan barikut masih mamacang portnya:
 bjn.DibatalkanAnda=Pamasangan dibatalakan sasuai pamintaan Pian.
 
+; --- Menutup Phoron sebelum mencopot ----------------------------------------
+id.TawarTutupCopot=Phoron sedang berjalan.%n%nPencopot perlu menutupnya lebih dulu supaya Apache dan MySQL tidak tertinggal hidup dan berkasnya bisa dihapus.%n%nTutup Phoron sekarang?
+id.GagalTutupCopot=Phoron masih berjalan dan tidak bisa ditutup.%n%nKemungkinan ia dijalankan sebagai Administrator sementara pencopot ini tidak.%n%nTutup Phoron lewat tombol "Keluar" di panel kirinya, lalu jalankan pencopotan lagi.
+en.TawarTutupCopot=Phoron is running.%n%nUninstall needs to close it first so Apache and MySQL are not left running and its files can be removed.%n%nClose Phoron now?
+en.GagalTutupCopot=Phoron is still running and could not be closed.%n%nIt was probably started as Administrator while this uninstaller was not.%n%nClose Phoron with the "Quit" button in its left panel, then run the uninstaller again.
+jv.TawarTutupCopot=Phoron lagi mlaku.%n%nPambusak kudu nutup dhisik supaya Apache lan MySQL ora ketinggalan urip lan berkase bisa dibusak.%n%nTutup Phoron saiki?
+jv.GagalTutupCopot=Phoron isih mlaku lan ora bisa ditutup.%n%nBisa uga dibukak minangka Administrator dene pambusak iki ora.%n%nTutup Phoron liwat tombol "Metu" ing panel kiwane, banjur bukak pambusak maneh.
+bjn.TawarTutupCopot=Phoron lagi bajalan.%n%nPahapus paralu manutupnya labih dahulu supaya Apache wan MySQL kada tatinggal hidup wan barakasnya kawa dihapus.%n%nTutup Phoron wayah ini?
+bjn.GagalTutupCopot=Phoron masih bajalan wan kada kawa ditutup.%n%nKamungkinan inya dibuka sabagai Administrator sedangkan pahapus ini kada.%n%nTutup Phoron liwat tombol "Kaluar" di panel kiwanya, hanyar buka pahapus pulang.
+
 ; --- Port yang masih terpakai -----------------------------------------------
 id.PortSisa=Port berikut masih terpakai meski Phoron sudah ditutup:%n%n%1%nBiasanya ini sisa proses dari Phoron versi lama yang berakhir tanpa sempat membersihkan diri.%n%nPemasangan tetap bisa dilanjutkan - Phoron versi baru punya tombol "Hentikan proses yang tertinggal" di Beranda untuk membereskannya.%n%nLanjutkan?
 en.PortSisa=These ports are still in use even though Phoron has been closed:%n%n%1%nUsually these are leftovers from an older Phoron that ended without cleaning up.%n%nYou can still continue - the new Phoron has a "Hentikan proses yang tertinggal" button on its Home page that clears them.%n%nContinue?
@@ -821,5 +831,37 @@ begin
         DelTree(app, True, True, True);
       end;
     end;
+  end;
+end;
+
+/// Pencopotan saat Phoron masih hidup: phorond.exe terkunci sehingga tidak
+/// terhapus, dan Apache/MySQL tertinggal jalan dari folder yang separuh
+/// dicopot. Jadi Phoron ditutup dulu dengan cara yang sama seperti upgrade
+/// (TutupPhoron: sinyal rapi, baru paksa).
+///
+/// Sengaja BUKAN direktif AppMutex: itu juga berlaku di sisi pemasangan dan
+/// menghadang di awal dengan dialog "tutup aplikasinya" milik Inno - sebelum
+/// PrepareToInstall sempat menutup Phoron dengan rapi - sehingga upgrade
+/// senyap tertahan lagi.
+///
+/// Diletakkan SESUDAH CurUninstallStepChanged: uji "Bahasa pemasang" menghitung
+/// SuppressibleMsgBox di sisi pemasangan sampai prosedur itu.
+/// Senyap = Ya: mencopot memang berarti Phoron harus berhenti.
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  if not CheckForMutexes('Phoron.SingleInstance,Phoron.Daemon') then Exit;
+
+  if SuppressibleMsgBox(CustomMessage('TawarTutupCopot'), mbConfirmation,
+            MB_YESNO, IDYES) = IDNO then
+  begin
+    Result := False;
+    Exit;
+  end;
+
+  if not TutupPhoron() then
+  begin
+    SuppressibleMsgBox(CustomMessage('GagalTutupCopot'), mbError, MB_OK, IDOK);
+    Result := False;
   end;
 end;

@@ -80,6 +80,22 @@ namespace Phoron.App
                 tata.Children.Add(potong);
             }
 
+            // Proyek yang terlalu dalam tidak muncul di daftar; tanpa baris ini
+            // daftar yang tampil terkesan lengkap padahal belum tentu.
+            if (hasil.AdaLebihDalam && !hasil.Terpotong)
+            {
+                var dalam = new TextBlock
+                {
+                    Text = Lang.T("Folder yang lebih dalam dari {0} tingkat tidak diperiksa. Kalau ada proyek yang tidak muncul, pilih folder induknya langsung.", NodePindai.KedalamanBaku),
+                    TextWrapping = TextWrapping.Wrap,
+                    Opacity = 0.7,
+                    FontSize = 12,
+                    Margin = new Thickness(0, 0, 0, 10),
+                };
+                DockPanel.SetDock(dalam, Dock.Top);
+                tata.Children.Add(dalam);
+            }
+
             var tombol = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
