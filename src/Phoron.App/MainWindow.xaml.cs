@@ -260,16 +260,18 @@ namespace Phoron.App
             var pakaiWeb = _engine.Active == null || _engine.Active.PakaiWeb;
             var pakaiDb = _engine.Active == null || _engine.Active.PakaiMySql;
 
-            DotWeb.Fill = pakaiWeb ? Dot(web) : Dot(ServiceState.Berhenti);
-            DotDb.Fill = pakaiDb ? Dot(db) : Dot(ServiceState.Berhenti);
+            LblWeb.Text = webName;
+            TerapkanBaris(BarisWeb, HaloWeb, DotWeb, StWeb, web, pakaiWeb);
+            TerapkanBaris(BarisDb, HaloDb, DotDb, StDb, db, pakaiDb);
             TxtWeb.Text = webName + " " + Lang.T(pakaiWeb
                 ? web.ToString().ToLowerInvariant() : "tidak dipakai");
             TxtDb.Text = Lang.T("MySQL") + " " + Lang.T(pakaiDb
                 ? db.ToString().ToLowerInvariant() : "tidak dipakai");
             TxtProfil.Text = _engine.Active != null ? _engine.Active.Name : Lang.T("(belum ada profil)");
-            // Di rail, keadaannya dibawa titik; kalimatnya ada di tooltip.
-            DotWeb.ToolTip = TxtProfil.Text + Environment.NewLine + TxtWeb.Text;
-            DotDb.ToolTip = TxtProfil.Text + Environment.NewLine + TxtDb.Text;
+            // Kalimat lengkapnya (dengan nama profil) ada di tooltip baris.
+            // Nama profil tidak muat di kartu; dibawa tooltip baris.
+            BarisWeb.ToolTip = TxtProfil.Text + Environment.NewLine + TxtWeb.Text;
+            BarisDb.ToolTip = TxtProfil.Text + Environment.NewLine + TxtDb.Text;
 
             bool anyRunning = web == ServiceState.Jalan || db == ServiceState.Jalan;
             TxtPower.Text = Lang.T(anyRunning ? "Matikan semua" : "Nyalakan semua");
@@ -288,8 +290,76 @@ namespace Phoron.App
             if (dash != null) dash.RefreshState();
         }
 
-        // Warnanya dipakai bersama dengan kartu di Beranda - lihat WarnaLayanan.
-        static Brush Dot(ServiceState s) { return WarnaLayanan.Titik(s); }
+        /// <summary>
+        /// Satu baris kartu status di rail. Warnanya dipakai bersama dengan kartu
+        /// di Beranda (WarnaLayanan), dan keadaannya selalu ditulis dalam kata
+        /// juga, supaya artinya tidak hanya dibawa warna.
+        /// - tidak dipakai: titik berongga, baris diredupkan;
+        /// - berhenti: titik abu-abu padat;
+        /// - jalan / gagal: titik berwarna dengan lingkar cahaya, kata ikut berwarna;
+        /// - menyalakan / mematikan: lingkar cahaya berdenyut.
+        /// </summary>
+        static void TerapkanBaris(FrameworkElement baris, System.Windows.Shapes.Ellipse halo,
+            System.Windows.Shapes.Ellipse titik, TextBlock keadaan, ServiceState s, bool dipakai)
+        {
+            if (!dipakai)
+            {
+                titik.Fill = Brushes.Transparent;
+                titik.Stroke = WarnaLayanan.Titik(ServiceState.Berhenti);
+                halo.Fill = null;
+                Denyut(halo, false);
+                halo.Opacity = 0;
+                keadaan.Text = WarnaLayanan.Besar(Lang.T("tidak dipakai"));
+                keadaan.ClearValue(TextBlock.ForegroundProperty);
+                keadaan.Opacity = 0.7;
+                baris.Opacity = 0.55;
+                return;
+            }
+
+            var warna = WarnaLayanan.Titik(s);
+            titik.Fill = warna;
+            titik.Stroke = null;
+            halo.Fill = warna;
+            baris.Opacity = 1;
+            keadaan.Text = WarnaLayanan.Teks(s);
+
+            bool berpindah = s == ServiceState.Menyalakan || s == ServiceState.Mematikan;
+            bool menonjol = s == ServiceState.Jalan || s == ServiceState.Gagal;
+            Denyut(halo, berpindah);
+            if (!berpindah) halo.Opacity = menonjol ? 0.3 : 0;
+
+            if (menonjol)
+            {
+                keadaan.Foreground = warna;
+                keadaan.Opacity = 1;
+            }
+            else
+            {
+                keadaan.ClearValue(TextBlock.ForegroundProperty);
+                keadaan.Opacity = 0.7;
+            }
+        }
+
+        /// <summary>
+        /// Nyalakan atau padamkan denyut lingkar cahaya. Animasi yang sudah
+        /// berjalan tidak dimulai ulang: RefreshStatus dipanggil berkali-kali
+        /// selama layanan menyala, dan memulai ulang tiap kali membuat denyutnya
+        /// tersendat.
+        /// </summary>
+        static void Denyut(System.Windows.Shapes.Ellipse halo, bool nyala)
+        {
+            bool sedang = halo.Tag is bool b && b;
+            if (nyala == sedang) return;
+            halo.Tag = nyala;
+            if (!nyala) { halo.BeginAnimation(OpacityProperty, null); return; }
+            var anim = new System.Windows.Media.Animation.DoubleAnimation(0.1, 0.55,
+                new Duration(TimeSpan.FromMilliseconds(700)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever
+            };
+            halo.BeginAnimation(OpacityProperty, anim);
+        }
 
         async void BtnPower_Click(object sender, RoutedEventArgs e)
         {

@@ -132,14 +132,52 @@
                         </ListBoxItem>
                     </ListBox>
 
-                    <!-- Status selalu terlihat, dalam bentuk ringkas: dua titik
-                         (web, MySQL) dengan keterangan di tooltip, tombol daya,
-                         dan tombol keluar. Teks lengkapnya ada di baris PHP Beranda. -->
+                    <!-- Status selalu terlihat: kartu kecil berisi satu baris per
+                         layanan (titik, nama, keadaan dalam kata). Dulu hanya dua
+                         titik tanpa nama, sehingga orang harus menebak titik mana
+                         yang web dan mana MySQL, dan abu-abu "berhenti" tidak bisa
+                         dibedakan dari "tidak dipakai". Titik yang menyala diberi
+                         lingkar cahaya; yang sedang berpindah keadaan berdenyut. -->
                     <StackPanel Grid.Row="1" Margin="4,4,4,8">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,6">
-                            <Ellipse x:Name="DotWeb" Width="9" Height="9" Fill="Gray" Margin="0,0,8,0"/>
-                            <Ellipse x:Name="DotDb" Width="9" Height="9" Fill="Gray"/>
-                        </StackPanel>
+                        <Border x:Name="KartuStatus" CornerRadius="6" Padding="8,6,8,6" Margin="0,0,0,8"
+                                BorderThickness="1"
+                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                            <StackPanel>
+                                <Grid x:Name="BarisWeb" Margin="0,1,0,3" Background="Transparent">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse x:Name="HaloWeb" Width="14" Height="14" Opacity="0"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="DotWeb" Width="8" Height="8" Fill="Gray" StrokeThickness="1.5"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblWeb" Grid.Column="1" Text="Apache" FontSize="12"
+                                               FontWeight="SemiBold" Margin="6,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="StWeb" Grid.Column="2" Text="-" FontSize="11" Opacity="0.7"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                                <Grid x:Name="BarisDb" Margin="0,3,0,1" Background="Transparent">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Ellipse x:Name="HaloDb" Width="14" Height="14" Opacity="0"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Ellipse x:Name="DotDb" Width="8" Height="8" Fill="Gray" StrokeThickness="1.5"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="LblDb" Grid.Column="1" Text="MySQL" FontSize="12"
+                                               FontWeight="SemiBold" Margin="6,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="StDb" Grid.Column="2" Text="-" FontSize="11" Opacity="0.7"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                         <TextBlock x:Name="TxtProfil" Visibility="Collapsed"/>
                         <TextBlock x:Name="TxtWeb" Visibility="Collapsed"/>
                         <TextBlock x:Name="TxtDb" Visibility="Collapsed"/>
