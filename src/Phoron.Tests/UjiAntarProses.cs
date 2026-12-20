@@ -106,11 +106,16 @@ namespace Phoron.Tests
                 // DACL bawaan token: token Administrator yang sudah dinaikkan
                 // memberi kuasa kepada grup Administrators, yang di proses berhak
                 // biasa hanya dipasang untuk penolakan.
-                string sidAku;
+                System.Security.Principal.SecurityIdentifier sidAku;
                 using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
-                    sidAku = id.User.Value;
+                    sidAku = id.User;
+                var sistem = new System.Security.Principal.SecurityIdentifier("S-1-5-18");
+                Ok("Pembaca izin mengenali SID yang disingkat, menolak yang lain",
+                   MemberiKuasa("D:(A;;0x1f0003;;;SY)", sistem)
+                   && !MemberiKuasa("D:(A;;0x1f0003;;;BA)", sistem)
+                   && !MemberiKuasa("D:(D;;0x1f0003;;;SY)", sistem), "");
                 Ok("Objek Phoron memberi kuasa kepada SID pengguna",
-                   sddlBaru != null && sddlBaru.Contains(sidAku), sddlBaru ?? "(tak terbaca)");
+                   MemberiKuasa(sddlBaru, sidAku), sddlBaru ?? "(tak terbaca)");
 
                 // Dan yang paling menentukan: apakah anak berhak rendah benar-benar
                 // bisa membukanya.
@@ -130,6 +135,28 @@ namespace Phoron.Tests
                 if (lama != null) try { lama.Close(); } catch { }
                 if (baru != null) try { baru.Close(); } catch { }
             }
+        }
+
+        /// <summary>
+        /// Apakah DACL di SDDL ini memberi izin atas nama SID tersebut.
+        ///
+        /// SID-nya dibandingkan sesudah diurai, bukan dicari sebagai teks: akun
+        /// bawaan ditulis Windows dengan singkatan. Di runner CI penggunanya
+        /// Administrator bawaan (RID 500), jadi SDDL-nya berisi "LA" dan SID
+        /// lengkapnya tidak pernah muncul.
+        /// </summary>
+        static bool MemberiKuasa(string sddl, System.Security.Principal.SecurityIdentifier sid)
+        {
+            if (sddl == null) return false;
+            var dacl = new System.Security.AccessControl.RawSecurityDescriptor(sddl).DiscretionaryAcl;
+            if (dacl == null) return false;
+            foreach (var ace in dacl)
+            {
+                var a = ace as System.Security.AccessControl.CommonAce;
+                if (a != null && a.AceQualifier == System.Security.AccessControl.AceQualifier.AccessAllowed
+                    && a.SecurityIdentifier == sid) return true;
+            }
+            return false;
         }
 
         static Type MuatObjekAntarProses(string exe, out string kenapa)
