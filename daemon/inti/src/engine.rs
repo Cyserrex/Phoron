@@ -22,7 +22,11 @@
 //!   `Keadaan::masalah_muat` dan di peringatan Terapkan. Keluhan profil lama
 //!   dibuang tiap muat ulang, tidak menumpuk. Uji: `masalah_muat_tidak_menumpuk`.
 //! - Tanpa profil sama sekali tapi ada PHP: dibuatkan satu profil per versi PHP
-//!   (`profile_store::seed`), dengan daftar ekstensi terisi. Uji:
+//!   (`profile_store::seed`), dengan daftar ekstensi terisi. Paket yang
+//!   jenisnya pertama kali muncul SESUDAH itu (Apache dan MySQL diunduh di
+//!   komputer kosong) mengisi profil yang belum punya; kosong yang dipilih
+//!   orang tidak pernah ditimpa. Uji: `paket_pertama_mengisi_profil_yang_menunggu`,
+//!   `kosong_yang_disengaja_tidak_diisi`,
 //!   `nyata_jalan_pertama_membuat_profil`.
 //! - Tanpa profil aktif tersimpan, yang dipilih profil dengan PHP TERBARU, bukan
 //!   yang pertama menurut abjad (yang kebetulan selalu versi paling tua). Uji:
@@ -686,6 +690,10 @@ fn muat_setelan() -> (Settings, Vec<Pesan>) {
     (s, masalah)
 }
 
+/// Jenis paket yang diisikan ke profil, dan namanya di `jenis_terlihat`.
+const JENIS: [(BinKind, &str); 4] =
+    [(BinKind::Php, "php"), (BinKind::Apache, "apache"), (BinKind::Nginx, "nginx"), (BinKind::MySql, "mysql")];
+
 /// Pindahkan medan publik setelan dari UI ke setelan yang sedang dipegang;
 /// keadaan internal (sandi tersandi saat muat, asal berkas) dipertahankan.
 ///
@@ -962,6 +970,21 @@ impl Engine {
             self.say(Pesan::baru("Belum ada profil - membuatkan satu profil per versi PHP yang ditemukan."));
             profiles = profile_store::seed(&packages);
         }
+        // Jenis yang baru pertama kali ada di komputer ini mengisi profil yang
+        // menunggunya. Instalasi yang belum punya catatannya (None) hanya
+        // dicatat: di sana isian kosong bisa jadi pilihan orang.
+        let mut terlihat = settings.jenis_terlihat.clone();
+        let belum: Vec<(BinKind, &str)> = JENIS
+            .into_iter()
+            .filter(|(k, _)| packages.iter().any(|p| p.kind == *k))
+            .filter(|(_, n)| !terlihat.iter().flatten().any(|t| t == n))
+            .collect();
+        if terlihat.is_some() && !belum.is_empty() {
+            let baru: Vec<BinKind> = belum.iter().map(|(k, _)| *k).collect();
+            self.isi_profil(&mut profiles, &packages, &baru);
+        }
+        let mut catat = terlihat.is_none() || !belum.is_empty();
+        terlihat.get_or_insert_default().extend(belum.iter().map(|(_, n)| n.to_string()));
         let active = profiles
             .iter()
             .find(|p| p.file_name == settings.active_profile)
@@ -982,8 +1005,12 @@ impl Engine {
             if let Some(a) = &active {
                 if d.settings.active_profile.is_empty() {
                     d.settings.active_profile = a.file_name.clone();
-                    galat_simpan = d.settings.save().err();
+                    catat = true;
                 }
+            }
+            if catat {
+                d.settings.jenis_terlihat = terlihat;
+                galat_simpan = d.settings.save().err();
             }
             d.packages = packages;
             d.node_apps = apps;
@@ -998,6 +1025,21 @@ impl Engine {
             self.say(galat_io("Profil aktif tidak bisa dicatat ke phoron.ini: {0}", &e));
         }
         self.inti.siar.kirim(Kabar::PerluMuatUlang);
+    }
+
+    /// Isi profil yang menunggu paket pertama dari jenis `baru`
+    /// (`profile_store::isi_yang_kosong`). Sekali saja: yang gagal ditulis
+    /// tidak dicoba lagi, supaya pilihan orang sesudahnya tidak tertimpa.
+    fn isi_profil(&self, profiles: &mut [Profile], packages: &[BinPackage], baru: &[BinKind]) {
+        for p in profiles {
+            match profile_store::isi_dan_simpan(p, packages, baru) {
+                Ok(diisi) if diisi.is_empty() => {}
+                Ok(diisi) => {
+                    self.say(Pesan::dengan("Profil \"{0}\" diisi otomatis: {1}.", &[&p.name, &diisi.join(", ")]))
+                }
+                Err(e) => self.say(galat_io("Profil tidak bisa disimpan: {0}", &e)),
+            }
+        }
     }
 
     // -------------------------------------------------------- terapkan

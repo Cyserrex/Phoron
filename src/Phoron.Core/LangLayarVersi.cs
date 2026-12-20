@@ -68,6 +68,10 @@ namespace Phoron.Core
                         "Pilih bahulu pakit nang handak dipasang." },
                 new[] { "Mengunduh {0}...", "Downloading {0}...", "Ngundhuh {0}...", "Mahunduh {0}..." },
                 new[] { "{0} terpasang.", "{0} installed.", "{0} wis kapasang.", "{0} tapasang." },
+                new[] { "{0} terpasang dan langsung dipakai di profil \"{1}\".",
+                        "{0} installed, and profile \"{1}\" now uses it.",
+                        "{0} wis kapasang lan langsung dienggo ing profil \"{1}\".",
+                        "{0} tapasang wan langsung dipakai di profil \"{1}\"." },
 
                 // Tawaran pembaruan
                 new[] { "Belum ada hasil pengecekan.",

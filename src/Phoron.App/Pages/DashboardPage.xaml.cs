@@ -330,7 +330,12 @@ namespace Phoron.App.Pages
             if (nomor != _nomorPeringatan) return;   // sudah ada permintaan yang lebih baru
 
             var pesan = new List<string>();
-            if (aktif == null) pesan.Add(Lang.T("Belum ada profil. Buat satu di halaman Profil."));
+            // Tanpa PHP, membuat profil sendiri hanya menghasilkan profil kosong:
+            // yang pertama dibuat daemon begitu PHP-nya ada.
+            if (aktif == null)
+                pesan.Add(_e.Of(BinKind.Php).Any()
+                    ? Lang.T("Belum ada profil. Buat satu di halaman Profil.")
+                    : Lang.T("Belum ada PHP di komputer ini. Pasang lewat halaman Versi - profilnya dibuat sendiri, dan Apache serta MySQL yang dipasang sesudahnya langsung dipakai."));
             else pesan.AddRange(bentrok);
 
             // Galat, jendela macet, atau kematian mendadak sejak terakhir kali.

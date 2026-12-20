@@ -14,6 +14,10 @@ namespace Phoron.Core
                 new[] { "https mati", "https off", "https mati", "https pajah" },
 
                 // Panel peringatan
+                new[] { "Belum ada PHP di komputer ini. Pasang lewat halaman Versi - profilnya dibuat sendiri, dan Apache serta MySQL yang dipasang sesudahnya langsung dipakai.",
+                        "There is no PHP on this computer yet. Install it from the Versions page - a profile is created for you, and the Apache and MySQL you install next are put to use right away.",
+                        "Durung ana PHP ing komputer iki. Pasangen liwat kaca Versi - profile digawekake dhewe, lan Apache sarta MySQL sing dipasang sabanjure langsung dienggo.",
+                        "Balum ada PHP di komputer ini. Pasang lewat laman Versi - profilnya diulahakan surang, wan Apache sarta MySQL nang dipasang imbah itu langsung dipakai." },
                 new[] { "Belum ada profil. Buat satu di halaman Profil.",
                         "No profile yet. Create one on the Profiles page.",
                         "Durung ana profil. Gawe siji ing kaca Profil.",

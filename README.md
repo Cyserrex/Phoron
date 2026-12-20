@@ -167,7 +167,10 @@ both of which would need admin rights.
 1. Run `Phoron.exe`.
 2. On first launch Phoron scans its `bin` folders — its own **and**
    `C:\laragon\bin` if present — and creates one profile per PHP version, each
-   already paired with a compatible Apache.
+   already paired with a compatible Apache. On a computer without any of these,
+   install PHP, Apache (or Nginx) and MySQL from the **Versions** page: the
+   profile is created with the first PHP, and the first web server and the first
+   MySQL are put into it for you. A version you set to *(not used)* stays that way.
 3. Phoron opens on Home. Choose a profile and press **Start all**.
 4. Open `http://localhost/`.
 

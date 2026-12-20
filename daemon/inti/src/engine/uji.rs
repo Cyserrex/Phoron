@@ -948,6 +948,173 @@ fn node_terdaftar_dijalankan_lewat_perintah() {
     let _ = fs::remove_dir_all(&d);
 }
 
+// ------------------------------------------------------------ paket pertama
+
+/// Paket tiruan di folder bin uji. Versinya terbaca dari nama folder, jadi
+/// exe kosongnya tidak pernah dijalankan.
+fn pasang(d: &Path, jalur: &str) {
+    let exe = d.join("bin-kosong").join(jalur);
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(exe, "").unwrap();
+}
+
+const PHP_UJI: &str = r"php\php-8.3.38-Win32-vs16-x64\php.exe";
+const APACHE_UJI: &str = r"apache\httpd-2.4.72-win64-VS18\bin\httpd.exe";
+const NGINX_UJI: &str = r"nginx\nginx-1.27.1\nginx.exe";
+const MYSQL_UJI: &str = r"mysql\mysql-8.0.39-winx64\bin\mysqld.exe";
+
+/// (web server, Apache, Nginx, MySQL) profil aktif - di memori DAN di berkasnya.
+fn isian(e: &Engine) -> (String, String, String, String) {
+    let a = e.active().unwrap();
+    let b = profile_store::load(&paths::profiles().join(format!("{}.ini", a.file_name))).unwrap();
+    assert_eq!(a, b, "profil di memori beda dengan berkasnya");
+    (a.web_server, a.apache_id, a.nginx_id, a.mysql_id)
+}
+
+fn isi(web: &str, apache: &str, nginx: &str, mysql: &str) -> (String, String, String, String) {
+    (web.into(), apache.into(), nginx.into(), mysql.into())
+}
+
+const APACHE_ID: &str = "httpd-2.4.72-win64-VS18";
+const MYSQL_ID: &str = "mysql-8.0.39-winx64";
+
+/// Komputer kosong: PHP, Apache, lalu MySQL dipasang satu per satu. Profil yang
+/// lahir bersama PHP dulu tetap kosong selamanya, dan "Nyalakan semua" tidak
+/// menyalakan apa pun.
+#[test]
+fn paket_pertama_mengisi_profil_yang_menunggu() {
+    let (_g, d) = sandbox("eng-isi");
+    setelan(&d, "kelola_hosts=0\r\n");
+    let (e, _) = rekam();
+    assert!(e.profiles().is_empty());
+
+    pasang(&d, PHP_UJI);
+    e.muat_ulang();
+    assert_eq!(isian(&e), isi("apache", "", "", ""));
+    pasang(&d, APACHE_UJI);
+    e.muat_ulang();
+    assert_eq!(isian(&e), isi("apache", APACHE_ID, "", ""));
+    pasang(&d, MYSQL_UJI);
+    e.muat_ulang();
+    assert_eq!(isian(&e), isi("apache", APACHE_ID, "", MYSQL_ID));
+    assert_eq!(hitung_log(&e, "diisi otomatis"), 2);
+
+    e.muat_ulang();
+    assert_eq!(hitung_log(&e, "diisi otomatis"), 2, "muat ulang biasa mengisi lagi");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// "(tidak dipakai)" yang dipilih orang tidak pernah ditimpa: sesudah versi
+/// lain dipasang, sesudah Phoron dibuka lagi, maupun sesudah drive paketnya
+/// sempat hilang.
+#[test]
+fn kosong_yang_disengaja_tidak_diisi() {
+    let (_g, d) = sandbox("eng-isi-sengaja");
+    setelan(&d, "kelola_hosts=0\r\n");
+    for x in [PHP_UJI, APACHE_UJI, MYSQL_UJI] {
+        pasang(&d, x);
+    }
+    let (e, _) = rekam();
+    assert_eq!(isian(&e), isi("apache", APACHE_ID, "", MYSQL_ID));
+    let mut p = e.active().unwrap();
+    p.mysql_id.clear();
+    simpan_profil(p);
+    let tanpa_mysql = isi("apache", APACHE_ID, "", "");
+    e.muat_ulang();
+    assert_eq!(isian(&e), tanpa_mysql);
+
+    pasang(&d, r"mysql\mysql-5.7.44-winx64\bin\mysqld.exe");
+    e.muat_ulang();
+    assert_eq!(isian(&e), tanpa_mysql, "versi lain mengisi pilihan kosong");
+
+    let (e, _) = rekam();
+    assert_eq!(isian(&e), tanpa_mysql, "start berikutnya mengisi pilihan kosong");
+
+    let (asli, simpan) = (d.join(r"bin-kosong\mysql"), d.join("mysql-dicabut"));
+    fs::rename(&asli, &simpan).unwrap();
+    e.muat_ulang();
+    // Setelan yang disimpan UI tidak menghapus catatan jenis yang pernah ada.
+    e.ubah_setelan(serde_json::json!({ "tema": "gelap" }).as_object().unwrap().clone()).unwrap();
+    let (e, _) = rekam();
+    fs::rename(&simpan, &asli).unwrap();
+    e.muat_ulang();
+    assert_eq!(isian(&e), tanpa_mysql, "drive yang dipasang lagi mengisi pilihan kosong");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Instalasi dari versi sebelum catatan ini ada. Yang sudah punya paketnya
+/// tidak diubah; yang memang belum punya Apache (tautan bawaannya dulu mati)
+/// terisi begitu Apache pertamanya datang.
+#[test]
+fn instalasi_lama_hanya_diisi_jenis_yang_belum_ada() {
+    let (_g, d) = sandbox("eng-isi-lama");
+    setelan(&d, "kelola_hosts=0\r\n");
+    pasang(&d, PHP_UJI);
+    pasang(&d, MYSQL_UJI);
+    simpan_profil(Profile { name: "Lama".into(), php_id: "php-8.3.38-Win32-vs16-x64".into(), ..Profile::default() });
+    let (e, _) = rekam();
+    assert_eq!(isian(&e), isi("apache", "", "", ""), "isian kosong lama dianggap pilihan");
+    pasang(&d, APACHE_UJI);
+    e.muat_ulang();
+    assert_eq!(isian(&e), isi("apache", APACHE_ID, "", ""));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Tanpa Apache, Nginx yang pertama dipasang jadi web server-nya - apa pun
+/// urutannya dengan PHP. Apache yang menyusul tidak merebutnya kembali, dan
+/// profil yang sudah punya Apache tidak disentuh Nginx.
+#[test]
+fn nginx_mengisi_hanya_bila_tanpa_apache() {
+    let nginx = isi("nginx", "", "nginx-1.27.1", "");
+    for urutan in [[PHP_UJI, NGINX_UJI], [NGINX_UJI, PHP_UJI]] {
+        let (_g, d) = sandbox("eng-isi-nginx");
+        setelan(&d, "kelola_hosts=0\r\n");
+        let (e, _) = rekam();
+        for x in urutan {
+            pasang(&d, x);
+            e.muat_ulang();
+        }
+        assert_eq!(isian(&e), nginx, "{urutan:?}");
+        pasang(&d, APACHE_UJI);
+        e.muat_ulang();
+        assert_eq!(isian(&e), nginx, "Apache merebut profil Nginx");
+        let _ = fs::remove_dir_all(&d);
+    }
+    let (_g, d) = sandbox("eng-isi-nginx2");
+    setelan(&d, "kelola_hosts=0\r\n");
+    pasang(&d, PHP_UJI);
+    pasang(&d, APACHE_UJI);
+    let (e, _) = rekam();
+    pasang(&d, NGINX_UJI);
+    e.muat_ulang();
+    assert_eq!(isian(&e), isi("apache", APACHE_ID, "", ""));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Profil buatan tangan dari komputer kosong ("Profil baru" sebelum PHP ada)
+/// ikut terisi, lengkap dengan ekstensinya; berkas profil yang cacat tidak
+/// ditulis ulang.
+#[test]
+fn profil_buatan_tangan_terisi_dan_yang_cacat_dibiarkan() {
+    let (_g, d) = sandbox("eng-isi-tangan");
+    setelan(&d, "kelola_hosts=0\r\n");
+    let t = simpan_profil(Profile { name: "Tangan".into(), http_port: 8088, ..Profile::default() });
+    let cacat = paths::profiles().join("cacat.ini");
+    let isi_cacat = "[profil]\r\nnama=Cacat\r\nbaris tanpa sama dengan\r\n";
+    fs::write(&cacat, isi_cacat).unwrap();
+    let (e, _) = rekam();
+    pasang(&d, PHP_UJI);
+    pasang(&d, r"php\php-8.3.38-Win32-vs16-x64\ext\php_mbstring.dll");
+    pasang(&d, MYSQL_UJI);
+    e.muat_ulang();
+    let p = profile_store::load(&paths::profiles().join(format!("{}.ini", t.file_name))).unwrap();
+    assert_eq!((p.php_id.as_str(), p.mysql_id.as_str()), ("php-8.3.38-Win32-vs16-x64", MYSQL_ID));
+    assert_eq!(p.php_extensions, ["mbstring"]);
+    assert_eq!(p.http_port, 8088, "isian lain ikut berubah");
+    assert_eq!(fs::read_to_string(&cacat).unwrap(), isi_cacat);
+    let _ = fs::remove_dir_all(&d);
+}
+
 // ------------------------------------------------------------ nyata
 
 const LARAGON_BIN: &str = r"C:\laragon\bin";

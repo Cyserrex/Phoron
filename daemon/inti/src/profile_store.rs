@@ -3,7 +3,7 @@
 //! `seed` (profil awal per versi PHP) dipakai `engine` pada jalan pertama.
 
 use crate::ini::Ini;
-use crate::model::{kamus_set, BinPackage, Profile};
+use crate::model::{kamus_set, BinKind, BinPackage, Profile};
 use crate::paths;
 use crate::teks::{huruf_atau_angka, sama_abaikan_besar, urut_budaya};
 use std::io;
@@ -179,7 +179,6 @@ pub fn delete(p: &Profile) -> io::Result<()> {
 /// hanya berwujud halaman putih. Nilai paket disimpan lewat `nilai_simpan`
 /// (jalur lengkap bila nama foldernya kembar).
 pub fn seed(packages: &[BinPackage]) -> Vec<Profile> {
-    use crate::model::BinKind;
     let mut phps: Vec<&BinPackage> = packages.iter().filter(|p| p.kind == BinKind::Php).collect();
     // Pengurutan stabil: versi seri mempertahankan urutan pindai, seperti
     // OrderByDescending di C#.
@@ -201,6 +200,8 @@ pub fn seed(packages: &[BinPackage]) -> Vec<Profile> {
             php_extensions: crate::config::ekstensi_disarankan(Some(php)),
             ..Profile::default()
         };
+        // Nginx sudah ada lebih dulu dan Apache belum: profilnya memakai Nginx.
+        isi_yang_kosong(&mut p, packages, &[BinKind::Nginx]);
         p.file_name = unique_file_name(&p.name);
         // Gagal menyimpan bukan alasan berangkat tanpa profil: profilnya tetap
         // dipakai sesi ini, dan jalan berikutnya mencoba membuatnya lagi.
@@ -208,6 +209,71 @@ pub fn seed(packages: &[BinPackage]) -> Vec<Profile> {
         made.push(p);
     }
     made
+}
+
+/// Isi versi yang masih kosong di profil dengan paket dari `baru`: jenis yang
+/// baru PERTAMA KALI ada di komputer ini. Hasil: nama folder yang diisikan.
+///
+/// Kosong berarti "(tidak dipakai)", pilihan yang tidak boleh ditimpa. Tapi
+/// selama jenisnya belum pernah ada, kosong satu-satunya nilai yang mungkin -
+/// jadi saat paket pertamanya datang, profil itu memang sedang menunggu.
+/// Pilihannya sama dengan `seed`: Apache yang sepadan, selain itu versi
+/// tertinggi. Web server yang dipilih profil dihormati; Nginx menggantikan
+/// Apache hanya bila Apache tidak ada sama sekali.
+pub fn isi_yang_kosong(p: &mut Profile, packages: &[BinPackage], baru: &[BinKind]) -> Vec<String> {
+    let dari = |k: BinKind| packages.iter().filter(move |x| x.kind == k);
+    let mut diisi = Vec::new();
+    let mut isi = |ke: &mut String, pkg: &BinPackage| {
+        *ke = pkg.nilai_simpan().to_string();
+        diisi.push(pkg.id.clone());
+    };
+    if p.php_id.is_empty() && baru.contains(&BinKind::Php) {
+        if let Some(php) = tertinggi(dari(BinKind::Php)) {
+            isi(&mut p.php_id, php);
+            if p.php_extensions.is_empty() {
+                p.php_extensions = crate::config::ekstensi_disarankan(Some(php));
+            }
+        }
+    }
+    let apaches: Vec<BinPackage> = dari(BinKind::Apache).cloned().collect();
+    let nginx = tertinggi(dari(BinKind::Nginx)).filter(|_| baru.contains(&BinKind::Nginx));
+    if p.web_server == "nginx" {
+        if let Some(n) = nginx.filter(|_| p.nginx_id.is_empty()) {
+            isi(&mut p.nginx_id, n);
+        }
+    } else if p.apache_id.is_empty() {
+        let php = crate::engine::pakai(packages, BinKind::Php, &p.php_id, &p.php_id);
+        if let Some(a) = pick_apache(php.as_ref(), &apaches).filter(|_| baru.contains(&BinKind::Apache)) {
+            isi(&mut p.apache_id, a);
+        } else if let Some(n) = nginx.filter(|_| apaches.is_empty()) {
+            p.web_server = "nginx".into();
+            isi(&mut p.nginx_id, n);
+        }
+    }
+    if p.mysql_id.is_empty() && baru.contains(&BinKind::MySql) {
+        if let Some(m) = pick_mysql(dari(BinKind::MySql)) {
+            isi(&mut p.mysql_id, m);
+        }
+    }
+    diisi
+}
+
+/// `isi_yang_kosong` di atas isi berkas TERKINI, lalu disimpan: profiles\*.ini
+/// milik UI, dan salinan di memori bisa tertinggal dari suntingannya. Berkas
+/// yang cacat tidak ditulis ulang - baris yang tidak terbaca akan hilang.
+pub fn isi_dan_simpan(p: &mut Profile, packages: &[BinPackage], baru: &[BinKind]) -> io::Result<Vec<String>> {
+    let path = paths::profiles().join(format!("{}.ini", p.file_name));
+    let baca = Ini::baca(&path);
+    if baca.gagal_baca || baca.rusak {
+        return Ok(Vec::new());
+    }
+    let mut kini = if baca.ada { dari(&baca.isi, &path) } else { p.clone() };
+    let diisi = isi_yang_kosong(&mut kini, packages, baru);
+    if !diisi.is_empty() {
+        save(&mut kini)?;
+        *p = kini;
+    }
+    Ok(diisi)
 }
 
 /// Pemisahnya titik koma, sama seperti bin_roots. Jalur Windows tidak pernah

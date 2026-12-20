@@ -80,6 +80,11 @@ pub struct Settings {
     #[serde(default)]
     pub db_sandi: String,
 
+    /// Jenis paket ("php", "apache", "nginx", "mysql") yang pernah ada di
+    /// komputer ini; None = belum pernah dicatat. Milik daemon (lihat
+    /// `Engine::muat_ulang`): tidak dikirim ke UI dan tidak bisa diubah UI.
+    #[serde(skip)]
+    pub jenis_terlihat: Option<Vec<String>>,
     #[serde(skip)]
     sandi_tersandi_saat_muat: String,
     #[serde(skip)]
@@ -115,6 +120,7 @@ impl Default for Settings {
             db_pengguna: "root".into(),
             heidi_sql: String::new(),
             db_sandi: String::new(),
+            jenis_terlihat: None,
             sandi_tersandi_saat_muat: String::new(),
             sandi_terbuka_saat_muat: String::new(),
             asal_muat: Sumber::Baru,
@@ -174,6 +180,7 @@ impl Settings {
         // "|" sebagai pemisah: satu-satunya aksara yang mustahil ada di jalur Windows.
         s.situs_terakhir = pisah(ini.get_or("umum", "situs_terakhir", ""), '|');
         s.situs_terakhir.truncate(BATAS_SITUS_TERAKHIR);
+        s.jenis_terlihat = ini.get("umum", "jenis_terlihat").map(|j| pisah(j, ','));
         s.auto_start_services = ini.get_bool("umum", "auto_start", false);
         s.minimize_to_tray = ini.get_bool("umum", "minimize_ke_tray", true);
         s.auto_vhost = ini.get_bool("umum", "auto_vhost", false);
@@ -231,6 +238,9 @@ impl Settings {
         ini.set("umum", "bin_roots", &self.bin_roots.join(";"));
         ini.set("umum", "profil_aktif", &self.active_profile);
         ini.set("umum", "situs_terakhir", &self.situs_terakhir.join("|"));
+        if let Some(j) = &self.jenis_terlihat {
+            ini.set("umum", "jenis_terlihat", &j.join(","));
+        }
         ini.set("umum", "auto_start", b(self.auto_start_services));
         ini.set("umum", "minimize_ke_tray", b(self.minimize_to_tray));
         ini.set("umum", "auto_vhost", b(self.auto_vhost));
@@ -348,6 +358,23 @@ mod uji {
         s.save().unwrap();
         assert!(!fs::read_to_string(&berkas).unwrap().contains("mode_cepat"));
         assert!(!Settings::load().mysql_cepat);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// "Belum pernah dicatat" dan "belum ada paket apa pun" dua hal berbeda:
+    /// hanya yang kedua yang membuat paket berikutnya dianggap yang pertama.
+    #[test]
+    fn jenis_terlihat_membedakan_kosong_dan_belum_dicatat() {
+        let (_g, d) = paths::sandbox_uji("setelan-jenis");
+        let mut s = Settings::load();
+        assert_eq!(s.jenis_terlihat, None);
+        s.save().unwrap();
+        assert!(!fs::read_to_string(d.join("phoron.ini")).unwrap().contains("jenis_terlihat"));
+        for j in [vec![], vec!["php".to_string(), "mysql".to_string()]] {
+            s.jenis_terlihat = Some(j.clone());
+            s.save().unwrap();
+            assert_eq!(Settings::load().jenis_terlihat, Some(j));
+        }
         let _ = fs::remove_dir_all(&d);
     }
 

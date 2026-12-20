@@ -233,6 +233,9 @@ namespace Phoron.App.Pages
                 TxtStatus.Text = Lang.T("{0} terpasang.", pkg.Name);
                 _e.Say("Paket " + pkg.Name + " dipasang ke folder bin Phoron.");
                 _e.PindaiUlang();   // daemon belum tahu ada folder baru di bin
+                if (DipakaiProfilAktif(pkg))
+                    TxtStatus.Text = Lang.T("{0} terpasang dan langsung dipakai di profil \"{1}\".",
+                                            pkg.Name, _e.Active.Name);
                 AppState.RaiseChanged();
                 IsiRoots();
                 IsiDaftar();
@@ -242,6 +245,20 @@ namespace Phoron.App.Pages
                 BtnPasang.IsEnabled = true;
                 Bar.Visibility = Visibility.Collapsed;
             }
+        }
+
+        /// <summary>
+        /// Paket yang baru dipasang sudah tercatat di profil aktif: paket pertama
+        /// dari jenisnya diisikan daemon saat memindai ulang.
+        /// </summary>
+        bool DipakaiProfilAktif(RemotePackage pkg)
+        {
+            var a = _e.Active;
+            if (a == null) return false;
+            var p = _e.Find(pkg.Kind, pkg.Kind == BinKind.Php ? a.PhpId
+                                    : pkg.Kind == BinKind.MySql ? a.MySqlId : a.WebId);
+            return p != null && string.Equals(p.Path,
+                Path.Combine(Paths.Bin, Downloader.KindFolder(pkg.Kind), pkg.Name), StringComparison.OrdinalIgnoreCase);
         }
     }
 }
