@@ -188,6 +188,35 @@ struct Penjaga {
     paket: crate::uji_paket::JagaPaket,
 }
 
+/// Waktu lahir proses, untuk mengenali PID yang sudah dipakai proses lain.
+#[cfg(windows)]
+fn lahir(pid: u32) -> Option<u64> {
+    process_job::lahir(pid)
+}
+
+#[cfg(not(windows))]
+fn lahir(_pid: u32) -> Option<u64> {
+    None
+}
+
+/// Semua proses ini harus mati dalam `ms`. Ditunggu, bukan diperiksa sekali
+/// sesudah jeda tetap: di runner CI yang sibuk, proses yang sudah dihentikan
+/// bisa baru benar-benar berakhir sesaat kemudian. PID yang sudah dipakai
+/// proses lain (waktu lahirnya berbeda) dihitung mati. Bila gagal, yang
+/// tersisa disebut beserta exe-nya.
+fn pastikan_mati(proses: &[(u32, Option<u64>)], ms: u64) {
+    let sisa = || -> Vec<u32> {
+        proses.iter().filter(|(p, l)| process_job::masih_hidup(*p) && lahir(*p) == *l).map(|x| x.0).collect()
+    };
+    if tunggu(|| sisa().is_empty(), ms) {
+        return;
+    }
+    let sisa = sisa();
+    let akar = if cfg!(windows) { "C:" } else { "" };
+    let rinci: Vec<Info> = proses_di(&[akar]).into_iter().filter(|x| sisa.contains(&x.0)).collect();
+    assert!(sisa.is_empty(), "masih hidup sesudah {ms} ms: {sisa:?}; (pid, induk, exe): {rinci:?}");
+}
+
 /// (pid, pid induk, jalur exe).
 type Info = (u32, u32, String);
 
@@ -694,16 +723,41 @@ fn nyata_apache_php() {
     assert!(l.start_web(&p, Some(&ap), Some(&php), &cfg));
     assert!(ambil(port, "/uji.php").unwrap_or_default().contains("phoron-uji"));
     let pid = l.web_pid();
-    let anak = process_job::keturunan(pid);
+    let mut proses = vec![pid];
+    proses.extend(process_job::keturunan(pid));
+    let proses: Vec<_> = proses.into_iter().map(|p| (p, lahir(p))).collect();
     l.stop_web();
     assert_eq!(l.web_state(), ServiceState::Berhenti);
+    // Beri pengawas waktu untuk (keliru) melapor sebelum log-nya dihitung.
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(hitung_log(&r, "berhenti sendiri"), 1, "stop yang disengaja dilaporkan berhenti sendiri");
-    assert!(!process_job::masih_hidup(pid) && anak.iter().all(|a| !process_job::masih_hidup(*a)));
+    pastikan_mati(&proses, 5000);
     assert!(tunggu(|| port::is_free(port), 5000));
     assert_eq!(status_terakhir(&r).unwrap().web, ServiceState::Berhenti);
     jaga.pastikan_bersih();
     let _ = fs::remove_dir_all(&d);
+}
+
+/// Penunggu yang longgar tetap harus menangkap proses yang sungguh tertinggal.
+#[cfg(windows)]
+#[test]
+fn pastikan_mati_menangkap_yang_tertinggal() {
+    let mut anak = std::process::Command::new("ping")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = anak.id();
+    let asli = (pid, lahir(pid));
+    let hasil = std::panic::catch_unwind(|| pastikan_mati(&[asli], 200));
+    // PID yang sama dengan waktu lahir lain = proses lain: dihitung mati.
+    let dipakai_ulang = std::panic::catch_unwind(|| pastikan_mati(&[(pid, Some(1))], 200));
+    let _ = anak.kill();
+    let _ = anak.wait();
+    let pesan = *hasil.expect_err("proses yang masih hidup lolos").downcast::<String>().unwrap();
+    assert!(pesan.contains(&pid.to_string()) && pesan.to_lowercase().contains("ping.exe"), "{pesan}");
+    assert!(dipakai_ulang.is_ok());
+    pastikan_mati(&[asli], 5000);
 }
 
 /// Stop datang di tengah start (selama jeda pemeriksaan): start mundur diam,
