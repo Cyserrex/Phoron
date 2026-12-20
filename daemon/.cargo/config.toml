@@ -1,0 +1,6 @@
+# Runtime Visual C++ ditanam ke dalam exe. Bawaan Rust di Windows menautkannya
+# sebagai DLL (VCRUNTIME140.dll) yang TIDAK dibawa Windows, jadi phorond.exe
+# tidak mulai di komputer tanpa Visual C++ Redistributable.
+# Dijaga uji phorond/tests/mandiri.rs.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
