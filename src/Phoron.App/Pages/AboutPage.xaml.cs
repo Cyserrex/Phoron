@@ -1,6 +1,6 @@
 using System;
+using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -83,7 +83,7 @@ namespace Phoron.App.Pages
             Baris("MySQL / MariaDB", Paket(_e.MySql));
             Baris(Lang.T("Folder Phoron"), Paths.Root);
             Baris(".NET", Environment.Version.ToString());
-            Baris("Windows", Environment.OSVersion.Version.ToString()
+            Baris("Windows", AppInfo.VersiWindows.ToString()
                              + (Environment.Is64BitOperatingSystem ? " (64-bit)" : " (32-bit)"));
             Baris(Lang.T("Status hak akses"),
                   _e.HakAdmin ? "Administrator" : Lang.T("pengguna biasa"));
@@ -136,23 +136,22 @@ namespace Phoron.App.Pages
             // Melaporkan masalah selalu dimulai dari "versi berapa, PHP apa".
             // Menyediakannya sebagai satu blok siap tempel menghemat satu
             // putaran tanya-jawab.
-            var sb = new StringBuilder();
-            sb.AppendLine("Phoron " + AppInfo.Version);
-            sb.AppendLine(AppInfo.HakCipta);
-            sb.AppendLine("Profil : " + (_e.Active != null ? _e.Active.Name : "-"));
-            sb.AppendLine("PHP    : " + Paket(_e.Php));
-            sb.AppendLine("Web    : " + Paket(_e.WebPackage));
-            sb.AppendLine("MySQL  : " + Paket(_e.MySql));
-            sb.AppendLine("Windows: " + Environment.OSVersion.Version
-                          + (Environment.Is64BitOperatingSystem ? " (64-bit)" : " (32-bit)"));
-            sb.AppendLine(".NET   : " + Environment.Version);
-            sb.AppendLine("Admin  : " + (_e.HakAdmin ? "ya" : "tidak"));
             try
             {
-                Clipboard.SetText(sb.ToString());
+                Clipboard.SetText(LaporanMasalah.InfoVersi(_e));
                 AppState.Info(Lang.T("Info versi sudah disalin ke papan klip."));
             }
             catch (Exception ex) { AppState.Warn(Lang.T("Gagal menyalin: {0}", ex.Message)); }
+        }
+
+        void BtnLapor_Click(object sender, RoutedEventArgs e)
+        {
+            // Catatan galat hari ini ikut dilampirkan: yang membuka tombol ini
+            // lazimnya baru saja mengalaminya. Yang lebih lama kemungkinan besar
+            // bukan hal yang sedang ingin diceritakan.
+            var masalah = LaporanMasalah.Semua(TimeSpan.FromDays(1)).FirstOrDefault();
+            if (LaporanDialog.Buka(Window.GetWindow(this), _e, masalah) && masalah != null)
+                LaporanMasalah.Tandai(masalah.Jalur);
         }
     }
 }

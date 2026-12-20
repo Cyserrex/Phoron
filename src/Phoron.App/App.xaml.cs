@@ -44,7 +44,10 @@ namespace Phoron.App
             TaskScheduler.UnobservedTaskException += (s, e) =>
             {
                 e.SetObserved();
-                try { Crash.Tulis(e.Exception, "tugas latar yang galatnya tidak ditunggu", Riwayat()); }
+                // Dicatat, tapi tidak ditawarkan untuk dilaporkan: tidak ada yang
+                // terlihat rusak, dan catatan kuning untuk hal yang tidak terasa
+                // cuma melatih orang mengabaikan panelnya.
+                try { LaporanMasalah.Tandai(Crash.Tulis(e.Exception, "tugas latar yang galatnya tidak ditunggu", Riwayat())); }
                 catch { }
             };
         }
@@ -76,24 +79,57 @@ namespace Phoron.App
                 if (TerlaluSering())
                 {
                     Tampilkan(Lang.T("Phoron berkali-kali menemui galat dan akan ditutup supaya tidak menimbulkan kerusakan lain.")
-                              + Dua() + PesanLayar(ex)
-                              + (jalur != null ? Dua() + Lang.T("Rincian: {0}", jalur) : ""),
+                              + Dua() + PesanLayar(ex) + BisaDilaporkan(jalur),
                               MessageBoxButton.OK);
                     TutupDenganRapi();
                     return true;
                 }
 
-                var jawab = Tampilkan(
-                    Lang.T("Ada yang tidak beres di dalam Phoron.") + Dua() + PesanLayar(ex) + Dua()
-                    + (jalur != null ? Lang.T("Rincian tersimpan di:") + Environment.NewLine + jalur + Dua() : "")
-                    + Lang.T("Layanan yang sedang berjalan tidak terganggu. Lanjutkan memakai Phoron?"),
-                    MessageBoxButton.YesNo);
-
-                if (jawab == MessageBoxResult.No) TutupDenganRapi();
+                if (TanyaTutup(ex, jalur)) TutupDenganRapi();
+                // Dilanjutkan = galatnya sudah dilihat, jadi Beranda tidak
+                // menagihnya lagi. Yang memilih menutup Phoron ditawari melapor
+                // saat Phoron dibuka kembali.
+                else LaporanMasalah.Tandai(jalur);
                 return true;
             }
             catch { return true; }   // ditangani seadanya; yang penting tidak mati
             finally { Interlocked.Exchange(ref _didalam, 0); }
+        }
+
+        /// <summary>
+        /// Tampilkan galatnya dengan tombol untuk melaporkan. True bila pengguna
+        /// memilih menutup Phoron.
+        ///
+        /// GalatDialog jendela WPF, dan yang baru saja galat bisa jadi WPF-nya
+        /// sendiri (mis. di tengah tata letak, saat jendela baru ditolak). Kotak
+        /// pesan Windows tidak bergantung pada WPF, jadi ialah cadangannya.
+        /// </summary>
+        static bool TanyaTutup(Exception ex, string jalur)
+        {
+            GalatDialog d = null;
+            try
+            {
+                d = new GalatDialog(LaporanDialog.IndukSekarang(), PesanLayar(ex), jalur);
+                d.ShowDialog();
+                return d.TutupPhoron;
+            }
+            catch
+            {
+                try { if (d != null) d.Close(); } catch { }
+                return Tampilkan(
+                    Lang.T("Ada yang tidak beres di dalam Phoron.") + Dua() + PesanLayar(ex) + Dua()
+                    + (jalur != null ? Lang.T("Rincian tersimpan di:") + Environment.NewLine + jalur + Dua() : "")
+                    + Lang.T("Layanan yang sedang berjalan tidak terganggu. Lanjutkan memakai Phoron?"),
+                    MessageBoxButton.YesNo) == MessageBoxResult.No;
+            }
+        }
+
+        /// <summary>Letak rinciannya, dan di mana ia bisa dilaporkan nanti - untuk galat yang menutup Phoron.</summary>
+        static string BisaDilaporkan(string jalur)
+        {
+            return jalur == null ? ""
+                : Dua() + Lang.T("Rincian: {0}", jalur)
+                  + Dua() + Lang.T("Saat Phoron dibuka lagi, masalah ini bisa dilaporkan dari Beranda.");
         }
 
         /// <summary>
@@ -108,8 +144,7 @@ namespace Phoron.App
             {
                 var jalur = TulisAman(ex, "galat fatal di luar utas layar");
                 Tampilkan(Lang.T("Phoron harus ditutup karena galat yang tidak bisa dipulihkan.")
-                          + Dua() + PesanLayar(ex)
-                          + (jalur != null ? Dua() + Lang.T("Rincian: {0}", jalur) : ""),
+                          + Dua() + PesanLayar(ex) + BisaDilaporkan(jalur),
                           MessageBoxButton.OK);
             }
             catch { }

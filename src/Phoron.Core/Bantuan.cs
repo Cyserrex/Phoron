@@ -384,7 +384,12 @@ namespace Phoron.Core
                 "Menyalin keterangan versi ke clipboard, untuk ditempel saat melaporkan masalah.",
                 "Copies the version details to the clipboard, to paste when reporting a problem.",
                 "Nyalin katrangan versi menyang clipboard, kanggo ditempel nalika nglaporake masalah.",
-                "Manyalin katarangan versi ka clipboard, gasan ditampal pas malapurakan masalah.")),
+                "Manyalin katarangan versi ka clipboard, gasan ditampal pas malapurakan masalah."),
+              B("Laporkan masalah",
+                "Menyusun laporan berisi versi dan catatan galat terakhir. Anda memeriksanya dulu, lalu menempelkannya di halaman GitHub Phoron.",
+                "Puts together a report with the versions and the latest error log. You check it first, then paste it on Phoron's GitHub page.",
+                "Nyusun laporan isi versi lan cathetan galat pungkasan. Dipriksa dhisik, banjur ditempel ing kaca GitHub Phoron.",
+                "Manyusun lapuran nang baisi versi wan catatan kasalahan pahabisnya. Pian pariksa dahulu, imbah itu ditampal di laman GitHub Phoron.")),
         };
     }
 }

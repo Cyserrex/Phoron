@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Automation;
 
@@ -66,6 +67,13 @@ namespace Phoron.Tests
             File.WriteAllText(Path.Combine(akar, "phoron.ini"),
                 "[umum]\r\nbahasa=id\r\nauto_start=0\r\nminimize_ke_tray=1\r\ncek_pembaruan=0\r\n");
 
+            // Sisa crash daemon dari "sesi sebelumnya": Beranda harus menawarkan
+            // untuk melaporkannya.
+            var logs = Path.Combine(akar, "logs");
+            Directory.CreateDirectory(logs);
+            File.WriteAllText(Path.Combine(logs, "crash-phorond-" + _mulai.AddMinutes(-1).ToString("yyyyMMdd-HHmmss") + ".txt"),
+                "phorond menemui galat tak terduga\r\npanik buatan uji asap\r\n");
+
             var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
             psi.EnvironmentVariables["PHORON_HOME"] = akar;
             // Pipe "phoron-asapXXXX": phorond menurunkan akhiran "-asapXXXX"
@@ -96,6 +104,9 @@ namespace Phoron.Tests
                     new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id),
                     new PropertyCondition(AutomationElement.NameProperty, "Buka www"))), 5);
                 Ok("Menu pintasan Beranda benar-benar terbuka", butir != null);
+
+                UjiLapor(jendela, p.Id);
+                UjiMacet(jendela, logs);
                 Ok("Phoron tetap berjalan", !p.HasExited);
             }
             catch (Exception ex)
@@ -103,6 +114,77 @@ namespace Phoron.Tests
                 Ok("Uji asap selesai tanpa pengecualian", false, ex.Message);
             }
             return Selesai(p, akar);
+        }
+
+        /// <summary>Catatan crash sesi lalu di Beranda membuka laporan yang berisi catatannya.</summary>
+        static void UjiLapor(AutomationElement jendela, int pid)
+        {
+            var tombol = Tunggu(() => CariNama(jendela, "Laporkan masalah"), 15);
+            Ok("Crash sesi sebelumnya ditawarkan untuk dilaporkan di Beranda", tombol != null);
+            if (tombol == null) return;
+            Invoke(tombol);
+
+            // Dialog milik jendela utama adalah anak jendela itu di pohon UIA.
+            var isi = Tunggu(() => AutomationElement.RootElement.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.ProcessIdProperty, pid),
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "TxtIsiLaporan"))), 10);
+            Ok("Laporan terbuka untuk diperiksa dulu", isi != null);
+            if (isi == null) return;
+            var teks = ((ValuePattern)isi.GetCurrentPattern(ValuePattern.Pattern)).Current.Value;
+            Ok("Isi laporan memuat catatan crash dan versinya",
+               teks.Contains("panik buatan uji asap") && teks.Contains("### Versi"), teks);
+            // Tanpa manifest Windows 10, Environment.OSVersion selalu menjawab
+            // 6.2.9200 - laporan dari semua orang tampak datang dari Windows 8.
+            var build = Convert.ToString(Microsoft.Win32.Registry.GetValue(
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", ""));
+            Ok("Laporan menyebut versi Windows yang sebenarnya", build.Length > 0 && teks.Contains("." + build), teks);
+            // "Salin dan buka GitHub" tidak ditekan: ia membuka browser.
+            var dialog = TreeWalker.ControlViewWalker.GetParent(isi);
+            Invoke(CariNama(dialog, "Tutup"));
+            Ok("Ditutup tanpa menyalin: tawarannya tetap ada", Tunggu(() => CariNama(jendela, "Laporkan masalah"), 5) != null);
+        }
+
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("kernel32.dll")]
+        static extern IntPtr OpenThread(uint akses, bool warisi, uint id);
+        [DllImport("kernel32.dll")]
+        static extern uint SuspendThread(IntPtr utas);
+        [DllImport("kernel32.dll")]
+        static extern uint ResumeThread(IntPtr utas);
+        [DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr h);
+
+        /// <summary>
+        /// Utas layar dibekukan dari luar 13 detik - Phoron tidak punya kait uji
+        /// untuk ini, dan memang tidak perlu - lalu dilanjutkan.
+        /// </summary>
+        static void UjiMacet(AutomationElement jendela, string logs)
+        {
+            uint pid;
+            var utas = OpenThread(0x0002 /* THREAD_SUSPEND_RESUME */, false,
+                GetWindowThreadProcessId(new IntPtr(jendela.Current.NativeWindowHandle), out pid));
+            Ok("Utas layar bisa dibekukan uji", utas != IntPtr.Zero);
+            if (utas == IntPtr.Zero) return;
+            Func<string> catatan = () => Directory.GetFiles(logs, "macet-*.log").FirstOrDefault();
+            Ok("Jendela yang sehat tidak dicatat macet", catatan() == null);
+            SuspendThread(utas);
+            try { Tunggu(catatan, 16); }
+            finally { ResumeThread(utas); CloseHandle(utas); }
+            var jalur = catatan();
+            Ok("Jendela yang tidak merespons dicatat", jalur != null);
+            if (jalur == null) return;
+            var pulih = Tunggu(() => { var t = BacaBersama(jalur); return t.Contains("Pulih sesudah") ? t : null; }, 10);
+            var isi = BacaBersama(jalur);
+            Ok("Jendela jalan lagi dan pulihnya dicatat", pulih != null, isi);
+            Ok("Catatannya memuat jejak utas layar", isi.Contains("Dispatcher"), isi);
+        }
+
+        /// <summary>Baca tanpa menghalangi Phoron yang sedang menambahi berkasnya.</summary>
+        static string BacaBersama(string jalur)
+        {
+            using (var fs = new FileStream(jalur, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var r = new StreamReader(fs)) return r.ReadToEnd();
         }
 
         static int Selesai(Process p, string akar)

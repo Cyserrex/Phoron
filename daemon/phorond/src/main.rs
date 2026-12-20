@@ -162,8 +162,33 @@ fn pasang_panic_hook() {
         let _ = std::fs::create_dir_all(&folder);
         let jalur = folder.join(format!("crash-phorond-{}.txt", phoron_inti::waktu::cap_lokal_berkas()));
         let _ = std::fs::write(&jalur, isi);
+        pangkas_crash(&folder);
         eprintln!("{info}");
     }));
+}
+
+/// Sebanyak ini `crash-phorond-*.txt` disimpan; sama dengan batas berkas crash
+/// UI (`Crash.LaporanMaks` di Phoron.Core).
+const CRASH_MAKS: usize = 20;
+
+/// Buang berkas crash daemon yang tertua di atas [`CRASH_MAKS`]. Dipanggil dari
+/// panic hook, jadi tidak boleh panik: setiap kegagalan diabaikan. Nama
+/// berkasnya memuat waktu `yyyyMMdd-HHmmss`, jadi urutan nama = urutan waktu.
+fn pangkas_crash(folder: &std::path::Path) {
+    let Ok(isi) = std::fs::read_dir(folder) else { return };
+    let mut berkas: Vec<PathBuf> = isi
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let nama = e.file_name();
+            let nama = nama.to_string_lossy();
+            nama.starts_with("crash-phorond-") && nama.ends_with(".txt")
+        })
+        .map(|e| e.path())
+        .collect();
+    berkas.sort();
+    for lama in berkas.iter().take(berkas.len().saturating_sub(CRASH_MAKS)) {
+        let _ = std::fs::remove_file(lama);
+    }
 }
 
 /// `true` bila daemon ini pemilik mutex instans tunggal.
@@ -445,6 +470,32 @@ mod uji {
         assert!(unsafe { GetProcessShutdownParameters(&mut level, &mut bendera) } != 0);
         assert_eq!(level, LEVEL_SHUTDOWN, "daemon harus diberi tahu sebelum anak-anaknya (0x280)");
         assert!(level > 0x280);
+    }
+
+    #[test]
+    fn crash_daemon_dipangkas_yang_tertua_lebih_dulu() {
+        let d = std::env::temp_dir().join(format!("phorond-pangkas-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for i in 0..CRASH_MAKS + 5 {
+            std::fs::write(d.join(format!("crash-phorond-20260101-{i:06}.txt")), "x").unwrap();
+        }
+        // Berkas lain di folder logs tidak pernah disentuh.
+        std::fs::write(d.join("crash-20250101-000000.log"), "x").unwrap();
+        std::fs::write(d.join("phoron.log"), "x").unwrap();
+
+        pangkas_crash(&d);
+
+        let mut sisa: Vec<String> =
+            std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        sisa.sort();
+        let daemon: Vec<_> = sisa.iter().filter(|n| n.starts_with("crash-phorond-")).collect();
+        assert_eq!(daemon.len(), CRASH_MAKS);
+        assert_eq!(daemon[0], "crash-phorond-20260101-000005.txt", "yang dibuang harus yang tertua");
+        assert!(sisa.iter().any(|n| n == "crash-20250101-000000.log"));
+        assert!(sisa.iter().any(|n| n == "phoron.log"));
+        // Folder yang tidak ada: diam, tidak panik.
+        pangkas_crash(&d.join("tidak-ada"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -41,6 +41,7 @@
                 <ui:Button Content="{loc:T 'Buka halaman rilis'}" Margin="0,0,8,8" Click="BtnRilis_Click"/>
                 <ui:Button Content="{loc:T 'Cek pembaruan sekarang'}" Margin="0,0,8,8" Click="BtnCek_Click"/>
                 <ui:Button Content="{loc:T 'Salin info versi'}" Margin="0,0,8,8" Click="BtnSalin_Click"/>
+                <ui:Button x:Name="BtnLapor" Content="{loc:T 'Laporkan masalah'}" Margin="0,0,8,8" Click="BtnLapor_Click"/>
             </WrapPanel>
 
             <TextBlock Style="{StaticResource SubJudul}" FontSize="12" TextWrapping="Wrap"

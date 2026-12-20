@@ -52,6 +52,7 @@ namespace Phoron.Tests
                 UjiIniRusak();
                 UjiSetelanRusak();
                 UjiLaporanGalat();
+                UjiLaporanMasalah();
                 UjiPemindai();
                 UjiProfil();
                 UjiVersiTidakDipakai();

@@ -62,6 +62,7 @@ namespace Phoron.App
 
         DispatcherTimer _batasTersembunyi;
         DispatcherTimer _pangkas;
+        readonly PenjagaMacet _penjaga;
 
         System.Threading.EventWaitHandle _sinyalTampil;
         System.Threading.RegisteredWaitHandle _daftarTampil;
@@ -69,6 +70,7 @@ namespace Phoron.App
         public Pengendali(Engine engine)
         {
             _engine = engine;
+            _penjaga = new PenjagaMacet(engine, Application.Current.Dispatcher, SegarkanBeranda);
             Ini = this;
         }
 
@@ -133,19 +135,32 @@ namespace Phoron.App
             // setiap kali jendela dibuka.
             SegarkanStatus();
 
+            // Daemon atau UI yang mati tanpa sempat mencatat apa pun: Windows
+            // mencatatnya. Hasilnya juga baris di panel Perhatian, bukan dialog.
+            try
+            {
+                var mati = await Task.Run(() => KematianMendadak.Periksa(
+                    Autostart.ExePath, Phoron.Core.Jarak.ModeDaemon.JalurDaemon));
+                if (mati.Count > 0) SegarkanBeranda();
+            }
+            catch { /* catatan lama bukan alasan aplikasi gagal dibuka */ }
+
             // Pengecekan rilis tanpa kotak pesan. Hasilnya muncul sebagai baris
             // di panel Perhatian, bukan dialog yang menghadang pekerjaan orang
             // begitu jendela terbuka.
             try
             {
                 var hasil = await _engine.CekPembaruanAsync(false);
-                if (hasil != null && _jendela != null)
-                {
-                    var dash = _jendela.Host.Content as DashboardPage;
-                    if (dash != null) dash.RefreshState();
-                }
+                if (hasil != null) SegarkanBeranda();
             }
             catch { /* tidak ada internet bukan alasan aplikasi gagal dibuka */ }
+        }
+
+        /// <summary>Gambar ulang Beranda bila sedang terbuka.</summary>
+        void SegarkanBeranda()
+        {
+            var dash = _jendela != null ? _jendela.Host.Content as DashboardPage : null;
+            if (dash != null) dash.RefreshState();
         }
 
         // --------------------------------------------------------------- Jendela
@@ -209,6 +224,7 @@ namespace Phoron.App
                 // diam-diam menjadi "MainWindow" aplikasi.
                 Application.Current.MainWindow = w;
                 w.Show();
+                _penjaga.Jalan();
                 SegarkanStatus();
             }
             else if (!_jendela.IsVisible)
@@ -219,6 +235,7 @@ namespace Phoron.App
                 HentikanTimerTersembunyi();
                 _jendela.PulihkanHalaman(_tab);
                 _jendela.Majukan();
+                _penjaga.Jalan();
                 SegarkanStatus();
                 return;
             }
@@ -233,6 +250,7 @@ namespace Phoron.App
         void Sembunyikan(MainWindow w)
         {
             w.Hide();
+            _penjaga.Jeda();
             HentikanTimerTersembunyi();
             _batasTersembunyi = new DispatcherTimer { Interval = BatasTersembunyi };
             _batasTersembunyi.Tick += (s, e) =>
@@ -441,6 +459,7 @@ namespace Phoron.App
         {
             if (_sudahBeres) return;
             _sudahBeres = true;
+            _penjaga.Dispose();
             // Layanan milik daemon dan tetap hidup; UI cukup melepas pipe.
             try { _engine.Lepas(); _engine.Klien.Dispose(); } catch { }
             if (_batasPamit != null) _batasPamit.Stop();

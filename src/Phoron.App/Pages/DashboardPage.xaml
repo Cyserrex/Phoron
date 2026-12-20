@@ -171,6 +171,8 @@
                         <ui:Button x:Name="BtnPembaruan" Content="{loc:T 'Unduh pembaruan'}"
                                    Appearance="Primary" Margin="0,0,8,0"
                                    Visibility="Collapsed" Click="BtnPembaruan_Click"/>
+                        <ui:Button x:Name="BtnLaporkan" Content="{loc:T 'Laporkan masalah'}"
+                                   Margin="0,0,8,0" Visibility="Collapsed" Click="BtnLaporkan_Click"/>
                         <ui:Button x:Name="BtnBebaskan" Content="{loc:T 'Hentikan proses yang tertinggal'}"
                                    Appearance="Danger" Visibility="Collapsed" Click="BtnBebaskan_Click"/>
                     </WrapPanel>

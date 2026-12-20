@@ -311,6 +311,7 @@ namespace Phoron.App.Pages
             bool periksaDb = _e.Services.DbState != ServiceState.Jalan;
             List<string> bentrok;
             List<PortCheck.Usage> sisa;
+            List<Masalah> masalah;
             try
             {
                 var latar = await System.Threading.Tasks.Task.Run(() => new
@@ -319,16 +320,24 @@ namespace Phoron.App.Pages
                         : PortCheck.Conflicts(aktif, false, periksaWeb, periksaDb)
                                    .Select(u => u.Describe()).ToList(),
                     Sisa = _e.SisaProses(),
+                    Masalah = LaporanMasalah.BelumDilihat(),
                 });
                 bentrok = latar.Bentrok;
                 sisa = latar.Sisa;
+                masalah = latar.Masalah;
             }
-            catch { bentrok = new List<string>(); sisa = new List<PortCheck.Usage>(); }
+            catch { bentrok = new List<string>(); sisa = new List<PortCheck.Usage>(); masalah = new List<Masalah>(); }
             if (nomor != _nomorPeringatan) return;   // sudah ada permintaan yang lebih baru
 
             var pesan = new List<string>();
             if (aktif == null) pesan.Add(Lang.T("Belum ada profil. Buat satu di halaman Profil."));
             else pesan.AddRange(bentrok);
+
+            // Galat, jendela macet, atau kematian mendadak sejak terakhir kali.
+            // Cukup yang terbaru: satu kerusakan sering menghasilkan beberapa
+            // catatan beruntun, dan yang lama tetap ada di halaman Log.
+            string barisMasalah = null;
+            if (masalah.Count > 0) pesan.Add(barisMasalah = LaporanMasalah.Kalimat(masalah[0]));
 
             // Konfigurasi sudah berubah di cakram, tapi server yang sedang jalan
             // masih memakai yang lama. Dulu tidak ada tanda apa pun: sakelar
@@ -405,6 +414,8 @@ namespace Phoron.App.Pages
             TxtPeringatan.Text = string.Join(Environment.NewLine, tampil);
             PanelPeringatan.Visibility = tampil.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             BtnRestartKonfig.Visibility = terlihat(barisRestart) ? Visibility.Visible : Visibility.Collapsed;
+            _masalahTampil = terlihat(barisMasalah) ? masalah : new List<Masalah>();
+            BtnLaporkan.Visibility = terlihat(barisMasalah) ? Visibility.Visible : Visibility.Collapsed;
             // Kalimatnya menyuruh menekan tombol "di bawah" - jadi tombolnya
             // memang harus ada di sini, bukan hanya di menu "...".
             BtnSslPeringatan.Content = Lang.T(SslTool.Exists ? "Percayai sertifikat SSL" : "Buat sertifikat SSL");
@@ -418,11 +429,24 @@ namespace Phoron.App.Pages
         }
 
         List<string> _peringatanTampil = new List<string>();
+        List<Masalah> _masalahTampil = new List<Masalah>();
 
         void BtnTutupPeringatan_Click(object sender, RoutedEventArgs e)
         {
             CatatanDitutup.Tutup("beranda", _peringatanTampil);
+            LaporanMasalah.Tandai(_masalahTampil.Select(m => m.Jalur).ToArray());
             PanelPeringatan.Visibility = Visibility.Collapsed;
+        }
+
+        void BtnLaporkan_Click(object sender, RoutedEventArgs e)
+        {
+            var semua = _masalahTampil;
+            if (semua.Count == 0) return;
+            // Ditutup tanpa menyalin berarti belum dilaporkan: catatannya tetap
+            // ada sampai orangnya sendiri yang menekan X.
+            if (!LaporanDialog.Buka(Window.GetWindow(this), _e, semua[0])) return;
+            LaporanMasalah.Tandai(semua.Select(m => m.Jalur).ToArray());
+            RefreshState();
         }
 
         async void BtnRestartKonfig_Click(object sender, RoutedEventArgs e)

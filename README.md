@@ -371,7 +371,18 @@ sqlite3, zip) filtered to the DLLs the build actually contains.
 - Unexpected errors write `logs\crash-<date>.log` with the version, machine state
   and the **last 40 lines of the Activity panel** — which is usually what explains
   what Phoron was doing at the time. UI errors don't close the app: it is holding
-  your running Apache and MySQL.
+  your running Apache and MySQL. Daemon errors go to `logs\crash-phorond-<date>.txt`.
+- A window that stops responding for 10 seconds is recorded in
+  `logs\macet-<date>.log` together with where it got stuck. If Phoron or its daemon
+  dies without writing anything (an access violation, for example), the next start
+  copies what Windows recorded about it into `logs\crash-windows-<date>.log`. Old
+  files are removed automatically.
+- **Nothing is sent automatically.** Home shows a note after a problem, and **Report
+  a problem** (there, in the error dialog, and on the About page) opens the report
+  for you to read and edit. It is then copied to the clipboard and GitHub's
+  new-issue page opens; you paste and submit it yourself. The report leaves out your
+  Windows account folder, but project names and paths elsewhere stay unless you
+  remove them.
 - `logs\phoron.log` rotates at 2 MB with three generations.
 - The **Logs** page tails Apache, MySQL, PHP and Phoron logs live.
 

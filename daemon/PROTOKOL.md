@@ -32,7 +32,8 @@ untuk sisi C#.
   bertabrakan dengan Phoron yang sedang dipakai.
 - Perintah yang panik di dalam daemon dijawab `gagal` (kunci "Perintah {0}
   gagal karena galat tak terduga di Phoron. ..." dengan nama perintahnya);
-  berkas `logs\crash-phorond-*.txt` ditulis dan daemon tetap hidup.
+  berkas `logs\crash-phorond-*.txt` ditulis (20 terbaru disimpan) dan daemon
+  tetap hidup.
 
 ## UI -> daemon: Permintaan
 

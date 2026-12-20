@@ -19,6 +19,7 @@ namespace Phoron.Core
             yield return BarisBerandaD();
             yield return BarisCore();
             yield return BarisDaemon();
+            yield return BarisLaporan();
         }
 
         static string[][] BarisUmum()

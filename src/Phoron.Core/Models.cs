@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace Phoron.Core
 {
@@ -14,6 +15,38 @@ namespace Phoron.Core
         public const string Repo = "https://github.com/Cyserrex/Phoron";
         public const string HalamanRilis = "https://github.com/Cyserrex/Phoron/releases";
         public const string TahunMulai = "2026";
+
+        /// <summary>
+        /// Versi Windows yang sebenarnya, mis. 10.0.19045.
+        ///
+        /// Environment.OSVersion menjawab 6.2.9200 (Windows 8) di Windows 10 dan
+        /// 11 bagi exe yang manifestnya tidak menyebut keduanya - dan jawaban itu
+        /// ikut tertulis di laporan galat semua orang. RtlGetVersion tidak
+        /// membohongi siapa pun.
+        /// </summary>
+        public static Version VersiWindows
+        {
+            get
+            {
+                try
+                {
+                    var v = new OSVERSIONINFO { Ukuran = Marshal.SizeOf(typeof(OSVERSIONINFO)) };
+                    if (RtlGetVersion(ref v) == 0) return new Version(v.Mayor, v.Minor, v.Build);
+                }
+                catch { }
+                return Environment.OSVersion.Version;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct OSVERSIONINFO
+        {
+            public int Ukuran, Mayor, Minor, Build, Platform;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Paket;
+        }
+
+        [DllImport("ntdll.dll")]
+        static extern int RtlGetVersion(ref OSVERSIONINFO v);
 
         /// <summary>Baris hak cipta. Tahunnya jadi rentang begitu tahun berjalan melewati tahun rilis pertama.</summary>
         public static string HakCipta
