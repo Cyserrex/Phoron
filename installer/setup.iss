@@ -21,7 +21,7 @@
 ; ============================================================================
 
 #define MyAppName "Phoron"
-#define MyAppVersion "1.43.24"
+#define MyAppVersion "1.43.25"
 #define MyAppExeName "Phoron.exe"
 #define MyAppPublisher "Phoron"
 
