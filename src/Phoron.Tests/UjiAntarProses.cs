@@ -58,7 +58,7 @@ namespace Phoron.Tests
             Bagian("Objek bernama antar proses");
 
             var exe = CariPhoronExe();
-            if (exe == null) { Console.WriteLine("     dilewati: Phoron.exe belum dibangun"); return; }
+            if (exe == null) { Lewati("Phoron.exe belum dibangun", true); return; }
 
             string kenapa;
             var jenis = MuatObjekAntarProses(exe, out kenapa);
@@ -117,7 +117,7 @@ namespace Phoron.Tests
                 int kode;
                 if (!JalankanDiriBerhakRendah(namaLama, namaBaru, out kode))
                 {
-                    Console.WriteLine("     dilewati: proses berintegritas Low tidak bisa dijalankan di sini");
+                    Lewati("proses berintegritas Low tidak bisa dijalankan di sini");
                     return;
                 }
                 Ok("Cara lama tertutup bagi proses berhak lebih rendah",

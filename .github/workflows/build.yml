@@ -63,14 +63,6 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
-      # Harness C# menguji UI dan bagian Core yang dipakainya (INI, profil,
-      # pemindai situs, hosts, port, autostart, klien daemon lewat daemon
-      # tiruan). Uji yang butuh PHP sungguhan melewati diri sendiri di runner
-      # (harness melaporkannya sebagai "dilewati"); penulis konfigurasi dan
-      # pengendali layanan milik daemon Rust dan diuji di langkah berikutnya.
-      - name: Jalankan tes
-        run: dotnet run --project src/Phoron.Tests -c Release --nologo
-
       # Paket SUNGGUHAN untuk uji nyata_* Rust: Laragon 6.0 membawa persis
       # Apache 2.4.54, PHP 8.1.10, MySQL 8.0.30, Nginx 1.22.0 yang diacu uji,
       # ditambah PHP 7.4 (arsip resmi hanya menyimpan 7.4.33). Sejak Core C#
@@ -124,6 +116,27 @@ jobs:
       - name: Daftar paket uji nyata
         shell: pwsh
         run: Get-ChildItem C:\laragon\bin\*\* -Directory | ForEach-Object FullName
+
+      # Harness C# menguji UI dan bagian Core yang dipakainya (INI, profil,
+      # pemindai paket dan situs, hosts, port, autostart, klien daemon lewat
+      # daemon tiruan). Dijalankan SESUDAH paket di atas terpasang dan
+      # Phoron.exe dibangun: sebagian uji memindai PHP/Apache sungguhan dan
+      # menjalankan Phoron.exe sebagai salinan kedua. PHORON_UJI_WAJIB
+      # menggagalkan uji bila salah satunya tidak ada, bukan melewatinya.
+      # Ikon tidak disimpan di repo; build.bat juga merakitnya dulu.
+      - name: Bangun Phoron.exe untuk uji
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          powershell -NoProfile -ExecutionPolicy Bypass -File assets\make_icon.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build src/Phoron.App -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Jalankan tes
+        env:
+          PHORON_UJI_WAJIB: "1"
+        run: dotnet run --project src/Phoron.Tests -c Release --nologo
 
       # Daemon Rust (daemon/), tanpa uji nyata_* (dijalankan di langkah
       # berikutnya supaya keluarannya terlihat).

@@ -20,7 +20,7 @@ namespace Phoron.Tests
     /// </summary>
     public static partial class Program
     {
-        static int _lulus, _gagal;
+        static int _lulus, _gagal, _dilewati;
         static readonly List<string> _kegagalan = new List<string>();
 
         public static int Main(string[] args)
@@ -126,7 +126,7 @@ namespace Phoron.Tests
             }
 
             Console.WriteLine();
-            Console.WriteLine("=== " + _lulus + " lulus, " + _gagal + " gagal ===");
+            Console.WriteLine("=== " + _lulus + " lulus, " + _gagal + " gagal, " + _dilewati + " bagian dilewati ===");
             foreach (var f in _kegagalan) Console.WriteLine("  GAGAL: " + f);
             return _gagal == 0 ? 0 : 1;
         }
@@ -142,6 +142,25 @@ namespace Phoron.Tests
                 _kegagalan.Add(nama + (keterangan.Length > 0 ? " - " + keterangan : ""));
                 Console.WriteLine("  GAGAL " + nama + (keterangan.Length > 0 ? " - " + keterangan : ""));
             }
+        }
+
+        /// <summary>
+        /// Mencatat bagian uji yang tidak bisa dijalankan di mesin ini.
+        ///
+        /// "bahan" = yang tidak ada adalah sesuatu yang HARUS disiapkan CI
+        /// (Phoron.exe, PHP). Di sana PHORON_UJI_WAJIB=1 menjadikannya gagal:
+        /// sampai 1.43.23 sembilan belas uji terlewat di setiap build tanpa
+        /// ketahuan, karena exe dan paketnya baru ada sesudah langkah uji.
+        /// </summary>
+        static void Lewati(string alasan, bool bahan = false)
+        {
+            if (bahan && Environment.GetEnvironmentVariable("PHORON_UJI_WAJIB") == "1")
+            {
+                Ok("Bahan uji tersedia (PHORON_UJI_WAJIB=1)", false, alasan);
+                return;
+            }
+            _dilewati++;
+            Console.WriteLine("     dilewati: " + alasan);
         }
 
         static void Bagian(string judul)
@@ -1088,7 +1107,7 @@ namespace Phoron.Tests
             Console.WriteLine("     (" + pkgs.Count + " paket terdeteksi di mesin ini)");
 
             var php = pkgs.Where(p => p.Kind == BinKind.Php).ToList();
-            if (php.Count == 0) { Console.WriteLine("     dilewati: tidak ada PHP terpasang"); return; }
+            if (php.Count == 0) { Lewati("tidak ada PHP terpasang", true); return; }
 
             Ok("PHP punya nomor versi", php.All(p => p.Parsed.Major > 0));
             Ok("PHP punya php.exe", php.All(p => File.Exists(p.MainExe)));
@@ -1641,7 +1660,7 @@ namespace Phoron.Tests
             var x86 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
                                    "SysWOW64", "kernel32.dll");
             if (!File.Exists(x64) || !File.Exists(x86))
-            { Console.WriteLine("     dilewati: bukan Windows 64-bit"); return; }
+            { Lewati("bukan Windows 64-bit"); return; }
 
             Ok("Pembaca PE membedakan x64 dan x86",
                BinProbe.Arsitektur(x64) == "x64" && BinProbe.Arsitektur(x86) == "x86",
@@ -1754,7 +1773,8 @@ namespace Phoron.Tests
                 // Penjaga arsitektur: header PE dibaca dari exe sungguhan, karena
                 // salah arsitektur membuat Apache mati tanpa pesan apa pun.
                 var php = Nyata().FirstOrDefault(x => x.Kind == BinKind.Php);
-                if (php != null)
+                if (php == null) Lewati("tidak ada PHP terpasang", true);
+                else
                     Ok("Arsitektur terbaca dari header PE exe sungguhan",
                        BinProbe.Arsitektur(php.MainExe) == "x64"
                        || BinProbe.Arsitektur(php.MainExe) == "x86",
@@ -1999,7 +2019,7 @@ namespace Phoron.Tests
             Bagian("Salinan kedua Phoron");
 
             var exe = CariPhoronExe();
-            if (exe == null) { Console.WriteLine("     dilewati: Phoron.exe belum dibangun"); return; }
+            if (exe == null) { Lewati("Phoron.exe belum dibangun", true); return; }
 
             // Kalau Phoron milik pengguna sedang berjalan, uji ini akan
             // membangunkan JENDELANYA - jendela sungguhan yang melompat ke depan
@@ -2008,7 +2028,7 @@ namespace Phoron.Tests
             if (Mutex.TryOpenExisting("Phoron.SingleInstance", out milikOrang))
             {
                 milikOrang.Close();
-                Console.WriteLine("     dilewati: Phoron sedang berjalan di mesin ini");
+                Lewati("Phoron sedang berjalan di mesin ini");
                 return;
             }
 
@@ -2016,7 +2036,7 @@ namespace Phoron.Tests
             using (var mutex = new Mutex(true, "Phoron.SingleInstance", out baru))
             using (var sinyal = new EventWaitHandle(false, EventResetMode.AutoReset, "Phoron.Tampilkan"))
             {
-                if (!baru) { Console.WriteLine("     dilewati: mutex direbut proses lain"); return; }
+                if (!baru) { Lewati("mutex direbut proses lain"); return; }
 
                 Process p = null;
                 try

@@ -78,7 +78,7 @@ namespace Phoron.Tests
             var php = e.Of(BinKind.Php).Where(p => p.Kembar)
                        .GroupBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
                        .Select(g => g.ToList()).FirstOrDefault(g => g.Count >= 2);
-            if (php == null) { Console.WriteLine("     dilewati: tidak ada PHP bernama kembar di mesin ini"); return; }
+            if (php == null) { Lewati("tidak ada PHP bernama kembar di mesin ini"); return; }
             var pertama = php[0];
             var kedua = php[1];
             Console.WriteLine("     kembar: " + pertama.Path + "  &  " + kedua.Path);
