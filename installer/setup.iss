@@ -56,8 +56,17 @@ UninstallDisplayName={#MyAppName} {#MyAppVersion}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 
-; .NET Framework 4.8 sendiri berhenti di Windows 7 SP1.
-MinVersion=6.1sp1
+; phorond.exe hanya jalan di Windows 10 ke atas: pustaka standar Rust memakai
+; fungsi yang tidak ada di Windows 7 (ProcessPrng, WaitOnAddress). Build 14393
+; (versi 1607) adalah Windows 10 terlama yang bisa memuat .NET Framework 4.8.
+; Sampai 1.43.23 tertulis 6.1sp1, jadi pemasangan di Windows 7 "berhasil" lalu
+; Phoron tidak bisa dibuka.
+MinVersion=10.0.14393
+
+; phorond.exe 64-bit. x64compatible mencakup Windows 11 ARM, yang menjalankannya
+; lewat emulasi. Mode pemasangannya sendiri tetap 32-bit seperti semula, supaya
+; folder dan entri copot-pasang instalasi lama tetap dikenali.
+ArchitecturesAllowed=x64compatible
 
 OutputDir=Output
 OutputBaseFilename=Phoron-{#MyAppVersion}-Setup
@@ -282,6 +291,8 @@ id.StatusExtractFiles=Menyalin berkas...
 id.StatusCreateIcons=Membuat pintasan...
 id.StatusUninstalling=Menghapus %1...
 id.ErrorTitle=Galat
+id.WinVersionTooLowError=Aplikasi ini membutuhkan %1 versi %2 atau yang lebih baru.
+id.OnlyOnTheseArchitectures=Aplikasi ini hanya bisa dipasang di Windows untuk arsitektur prosesor berikut:%n%n%1
 id.SetupAborted=Pemasangan tidak selesai.%n%nPerbaiki masalahnya lalu jalankan pemasang lagi.
 
 ; --- Jawa -------------------------------------------------------------------
@@ -351,6 +362,8 @@ jv.StatusExtractFiles=Nyalin berkas...
 jv.StatusCreateIcons=Nggawe pintasan...
 jv.StatusUninstalling=Mbusak %1...
 jv.ErrorTitle=Galat
+jv.WinVersionTooLowError=Aplikasi iki mbutuhake %1 versi %2 utawa sing luwih anyar.
+jv.OnlyOnTheseArchitectures=Aplikasi iki mung bisa dipasang ing Windows kanggo arsitektur prosesor iki:%n%n%1
 jv.SetupAborted=Pamasangan ora rampung.%n%nBenerake masalahe banjur bukak pamasang maneh.
 
 ; --- Banjar -----------------------------------------------------------------
@@ -420,6 +433,8 @@ bjn.StatusExtractFiles=Manyalin barakas...
 bjn.StatusCreateIcons=Manggawi pintasan...
 bjn.StatusUninstalling=Mahapus %1...
 bjn.ErrorTitle=Kasalahan
+bjn.WinVersionTooLowError=Aplikasi ini mamarluakan %1 versi %2 atawa nang labih hanyar.
+bjn.OnlyOnTheseArchitectures=Aplikasi ini hanya kawa dipasang di Windows gasan arsitektur prosesor ini:%n%n%1
 bjn.SetupAborted=Pamasangan kada tuntung.%n%nBaiki masalahnya hanyar buka pamasang pulang.
 
 ; ============================================================================
@@ -527,10 +542,10 @@ jv.PortSisa=Port iki isih kepake senajan Phoron wis ditutup:%n%n%1%nBiasane iki 
 bjn.PortSisa=Port barikut masih tapakai walaupun Phoron sudah ditutup:%n%n%1%nBiasanya ini sisa proses matan Phoron versi lawas nang baranti tanpa sempat mambarasihi diri.%n%nPamasangan tatap kawa ditarusakan - Phoron versi hanyar ada tombol "Hentikan proses yang tertinggal" di Laman Muka gasan mambereskannya.%n%nTarusakan?
 
 ; --- .NET Framework ---------------------------------------------------------
-id.NeedDotNet=Aplikasi ini memerlukan Microsoft .NET Framework 4.8, yang belum terpasang di komputer ini.%n%nWindows 10 versi 1903 ke atas dan Windows 11 sudah membawanya. Pada Windows 7 SP1 atau 8.1, .NET Framework 4.8 perlu dipasang sekali (gratis, dari Microsoft).%n%nBuka halaman unduhannya sekarang?
-en.NeedDotNet=This application needs Microsoft .NET Framework 4.8, which is not installed on this computer.%n%nWindows 10 version 1903 and later, and Windows 11, already include it. On Windows 7 SP1 or 8.1 it has to be installed once (free, from Microsoft).%n%nOpen the download page now?
-jv.NeedDotNet=Aplikasi iki mbutuhake Microsoft .NET Framework 4.8, sing durung kepasang ing komputer iki.%n%nWindows 10 versi 1903 munggah lan Windows 11 wis nggawa. Ing Windows 7 SP1 utawa 8.1, .NET Framework 4.8 kudu dipasang sepisan (gratis, saka Microsoft).%n%nBukak kaca undhuhane saiki?
-bjn.NeedDotNet=Aplikasi ini mamarluakan Microsoft .NET Framework 4.8, nang balum tapasang di komputer ini.%n%nWindows 10 versi 1903 ka atas wan Windows 11 sudah mambawanya. Di Windows 7 SP1 atawa 8.1, .NET Framework 4.8 paralu dipasang sakali (gratis, matan Microsoft).%n%nBuka laman hunduhannya wayah ini?
+id.NeedDotNet=Aplikasi ini memerlukan Microsoft .NET Framework 4.8, yang belum terpasang di komputer ini.%n%nWindows 10 versi 1903 ke atas dan Windows 11 sudah membawanya. Pada Windows 10 yang lebih lama, .NET Framework 4.8 perlu dipasang sekali (gratis, dari Microsoft).%n%nBuka halaman unduhannya sekarang?
+en.NeedDotNet=This application needs Microsoft .NET Framework 4.8, which is not installed on this computer.%n%nWindows 10 version 1903 and later, and Windows 11, already include it. On older versions of Windows 10 it has to be installed once (free, from Microsoft).%n%nOpen the download page now?
+jv.NeedDotNet=Aplikasi iki mbutuhake Microsoft .NET Framework 4.8, sing durung kepasang ing komputer iki.%n%nWindows 10 versi 1903 munggah lan Windows 11 wis nggawa. Ing Windows 10 sing luwih lawas, .NET Framework 4.8 kudu dipasang sepisan (gratis, saka Microsoft).%n%nBukak kaca undhuhane saiki?
+bjn.NeedDotNet=Aplikasi ini mamarluakan Microsoft .NET Framework 4.8, nang balum tapasang di komputer ini.%n%nWindows 10 versi 1903 ka atas wan Windows 11 sudah mambawanya. Di Windows 10 nang labih lawas, .NET Framework 4.8 paralu dipasang sakali (gratis, matan Microsoft).%n%nBuka laman hunduhannya wayah ini?
 
 ; --- Menghapus data saat mencopot -------------------------------------------
 id.HapusData=Hapus juga proyek web, basis data, profil, dan versi PHP/Apache yang tersimpan di%n%n%1%n%nPilih Tidak (disarankan) kalau Anda masih membutuhkan proyek di folder www.
@@ -705,8 +720,8 @@ var
 begin
   Result := True;
   { Windows 10 1903 ke atas dan Windows 11 sudah membawa 4.8, jadi kotak ini
-    praktis hanya muncul di Windows 7 SP1 / 8.1 - dan justru di situ ia paling
-    dibutuhkan: tanpa pemeriksaan ini pemasangan tetap "berhasil" lalu
+    praktis hanya muncul di Windows 10 1607 sampai 1809 - dan justru di situ ia
+    paling dibutuhkan: tanpa pemeriksaan ini pemasangan tetap "berhasil" lalu
     aplikasinya gagal dibuka tanpa penjelasan apa pun. }
   if not DotNet48Installed() then
   begin

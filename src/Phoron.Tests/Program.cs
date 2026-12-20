@@ -527,6 +527,13 @@ namespace Phoron.Tests
                awalCopot > pencopotan && pencopotan > 0
                && kodePascal.Substring(awalCopot).Contains("CheckForMutexes('Phoron.SingleInstance,Phoron.Daemon')")
                && kodePascal.Substring(awalCopot).Contains("TutupPhoron()"));
+            // phorond.exe 64-bit dan butuh Windows 10: di bawah itu pemasangan
+            // "berhasil" lalu Phoron tidak bisa dibuka.
+            var minimum = Regex.Match(teks, @"(?m)^MinVersion\s*=\s*(\d+)\.");
+            Ok("Pemasang menolak Windows sebelum 10",
+               minimum.Success && int.Parse(minimum.Groups[1].Value) >= 10, minimum.Value);
+            Ok("Pemasang menolak Windows 32-bit",
+               Regex.IsMatch(teks, @"(?m)^ArchitecturesAllowed\s*=\s*x64compatible\s*$"));
             Ok("AppMutex tidak dipakai (menghadang upgrade senyap)",
                !Regex.IsMatch(teks, @"(?m)^AppMutex\s*="));
             Ok("Dialog hapus data saat pencopotan tetap dijaga UninstallSilent",

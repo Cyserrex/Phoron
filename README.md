@@ -100,6 +100,8 @@ a cross-platform tool. It is a Windows desktop app for local development.
 
 ## Installation
 
+Phoron runs on 64-bit **Windows 10 (version 1607) or later** and Windows 11.
+
 Download `Phoron-<version>-Setup.exe` from the
 [Releases page](https://github.com/Cyserrex/Phoron/releases), or take
 `Phoron.exe` and `phorond.exe` and put them in the same folder — that is all
