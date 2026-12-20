@@ -371,7 +371,8 @@ sqlite3, zip) filtered to the DLLs the build actually contains.
 - Unexpected errors write `logs\crash-<date>.log` with the version, machine state
   and the **last 40 lines of the Activity panel** — which is usually what explains
   what Phoron was doing at the time. UI errors don't close the app: it is holding
-  your running Apache and MySQL. Daemon errors go to `logs\crash-phorond-<date>.txt`.
+  your running Apache and MySQL. Daemon errors go to `logs\crash-phorond-<date>.txt`;
+  if one stops the daemon, the window says so before it closes.
 - A window that stops responding for 10 seconds is recorded in
   `logs\macet-<date>.log` together with where it got stuck. If Phoron or its daemon
   dies without writing anything (an access violation, for example), the next start

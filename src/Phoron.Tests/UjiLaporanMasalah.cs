@@ -59,6 +59,12 @@ namespace Phoron.Tests
                    { JenisMasalah.Daemon, JenisMasalah.Macet, JenisMasalah.Galat, JenisMasalah.Mendadak }),
                string.Join(", ", semua.Select(m => m.Nama)));
 
+            var susulan = daemon.Replace(".txt", "-2.txt");
+            File.WriteAllText(susulan, "panik susulan");
+            Ok("Dari dua panik di detik yang sama, yang pertama didahulukan",
+               LaporanMasalah.BelumDilihat()[0].Jalur == daemon && LaporanMasalah.BelumDilihat()[1].Jalur == susulan);
+            File.Delete(susulan);
+
             LaporanMasalah.Tandai(daemon);
             Ok("Catatan yang sudah dilihat tidak ditawarkan lagi",
                !LaporanMasalah.BelumDilihat().Any(m => m.Jalur == daemon));
@@ -219,7 +225,7 @@ namespace Phoron.Tests
                (BacaSumber("Phoron.App", "Pages", "LogPage.xaml.cs") ?? "").Contains("LaporanMasalah.PolaDaemon"));
             var rust = File.ReadAllText(Path.Combine(AkarRepo(), "daemon", "phorond", "src", "main.rs"));
             Ok("Nama berkas crash daemon sama dengan yang dicari UI",
-               rust.Contains("\"" + LaporanMasalah.PolaDaemon.Replace("*", "{}") + "\""));
+               rust.Contains("\"" + LaporanMasalah.PolaDaemon.Replace("*", "{cap}") + "\""));
         }
     }
 }

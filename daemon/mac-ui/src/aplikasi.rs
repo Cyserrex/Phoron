@@ -1074,7 +1074,7 @@ fn tangani_kabar(d: &Bersama, k: Kabar) {
             muat_di_latar(d);
             return;
         }
-        Kabar::Pamit => {
+        Kabar::Pamit(_) => {
             // Daemon berhenti (perintah keluar dari klien mana pun): UI ikut
             // keluar, sesuai PROTOKOL.md.
             d.lock().unwrap().keluar = true;

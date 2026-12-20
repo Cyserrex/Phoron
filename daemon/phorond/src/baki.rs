@@ -216,7 +216,7 @@ fn keluar_rapi() {
     // (UI ikut keluar karenanya); sambungan putus biasa membuatnya menyambung
     // ulang ke daemon yang baru.
     if !siklus::tanpa_pamit() {
-        b.penyiar.siar(&Kabar::Pamit);
+        b.penyiar.siar(&Kabar::Pamit(siklus::alasan_pamit()));
     }
     b.penyiar.tutup_semua(BATAS_PAMIT);
     hapus_ikon();

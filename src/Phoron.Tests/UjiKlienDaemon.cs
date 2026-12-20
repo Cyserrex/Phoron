@@ -300,8 +300,12 @@ namespace Phoron.Tests
                 // UI dan daemon tidak pernah berhenti.
                 int sebut = System.Text.RegularExpressions.Regex.Matches(pg, "\"Phoron\\.KeluarSekarang\"").Count;
                 Ok("UI tidak membuat atau menunggu event Phoron.KeluarSekarang", sebut == 0, "sebut " + sebut);
+                var pamitUi = Potong(pg, "void DaemonPamit(bool panik)", "void JelaskanPanik()");
                 Ok("Kabar pamit membuat UI keluar",
-                   pg.Contains("_engine.Pamit += () => d.BeginInvoke(new Action(KeluarUi));"));
+                   pg.Contains("_engine.Pamit += panik => d.BeginInvoke(new Action(() => DaemonPamit(panik)));")
+                   && pamitUi.Contains("            KeluarUi();"));
+                Ok("Pamit karena panik dijelaskan, kecuali keluarnya memang diminta",
+                   pamitUi.Contains("if (panik && !_keluar) JelaskanPanik();"));
             }
             var app = BacaSumber("Phoron.App", "App.xaml.cs");
             if (app != null)
@@ -991,7 +995,7 @@ namespace Phoron.Tests
                 Ok("UAC dibatalkan: pesannya dari galat daemon", hasilBatal == "Dibatalkan di dialog UAC." && !e.AdminDaemon,
                    hasilBatal ?? "(null)");
                 bool ikutKeluar = false;
-                Action saatPamit = () => ikutKeluar = true;
+                Action<bool> saatPamit = _ => ikutKeluar = true;
                 e.Pamit += saatPamit;
                 int haloSebelum = daemon.Hitung("halo");
                 e.BatasSambungAdmin = TimeSpan.FromSeconds(10);
@@ -1004,10 +1008,13 @@ namespace Phoron.Tests
                 Ok("Sesudah daemon ber-Administrator, pulihkan hosts berhasil", hp.Ok && !hp.PerluAdmin, hp.Galat ?? "");
                 e.Pamit -= saatPamit;
 
-                bool pamit = false;
-                e.Pamit += () => pamit = true;
+                var pamit = new List<bool>();
+                e.Pamit += panik => { lock (pamit) pamit.Add(panik); };
                 daemon.Kabar("pamit");
-                Ok("Kabar pamit sampai ke Engine", TungguSampai(() => pamit));
+                Ok("Kabar pamit sampai ke Engine", TungguSampai(() => { lock (pamit) return pamit.Count == 1; }));
+                daemon.Kabar("pamit", "panik");
+                Ok("Alasan panik ikut sampai, pamit biasa tidak dituduh panik",
+                   TungguSampai(() => { lock (pamit) return pamit.Count == 2; }) && !pamit[0] && pamit[1]);
 
                 // Save saat pipe putus: false, tidak melempar, tidak menahan
                 // utas pemanggil, dan perubahan lokalnya tetap.

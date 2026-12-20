@@ -8,6 +8,7 @@
 //! mematikan layanan, dan perintah `nyalakan_web` yang lolos akan
 //! meninggalkan httpd yatim tepat sebelum proses berakhir.
 
+use phoron_inti::protokol::AlasanPamit;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 /// Kode keluar bila pipe tidak bisa dibuat (dipegang proses lain).
@@ -53,6 +54,12 @@ pub fn gerbang_tertutup() -> bool {
 
 pub fn kode_keluar() -> i32 {
     KODE.load(Ordering::SeqCst)
+}
+
+/// Alasan yang ikut di `Kabar::Pamit`. Tanpa ini UI menutup jendelanya tanpa
+/// sepatah kata pun sesudah panik, persis seperti saat pengguna menekan Keluar.
+pub fn alasan_pamit() -> Option<AlasanPamit> {
+    (kode_keluar() == KELUAR_PANIK).then_some(AlasanPamit::Panik)
 }
 
 pub fn tanpa_pamit() -> bool {

@@ -7,19 +7,22 @@ using Phoron.Core;
 namespace Phoron.App
 {
     /// <summary>
-    /// Kotak galat di utas layar, dengan jalan untuk melaporkannya.
+    /// Kotak galat dengan jalan untuk melaporkannya: galat di utas layar
+    /// (App.TanganiLayar) dan daemon yang berhenti (Pengendali.JelaskanPanik).
     ///
     /// Kotak pesan Windows tidak bisa memuat tombol sendiri, jadi ini jendela
-    /// WPF. Ia tampil justru ketika ada yang rusak di WPF: pemanggilnya
-    /// (App.TanganiLayar) wajib punya cadangan MessageBox bila jendela ini
-    /// sendiri gagal dibuka.
+    /// WPF. Ia bisa tampil justru ketika ada yang rusak di WPF: pemanggilnya
+    /// wajib punya cadangan MessageBox bila jendela ini sendiri gagal dibuka.
     /// </summary>
     public class GalatDialog : Window
     {
         /// <summary>Pengguna memilih menutup Phoron.</summary>
         public bool TutupPhoron { get; private set; }
 
-        public GalatDialog(Window induk, string pesan, string jalur)
+        /// <param name="akibat">Apa artinya bagi layanan dan jendela Phoron.</param>
+        /// <param name="jalur">Berkas catatannya, atau null bila tidak ada.</param>
+        /// <param name="bisaLanjut">False bila Phoron pasti ditutup sesudah kotak ini.</param>
+        public GalatDialog(Window induk, string judul, string pesan, string akibat, string jalur, bool bisaLanjut)
         {
             Title = "Phoron";
             Width = 520;
@@ -36,7 +39,7 @@ namespace Phoron.App
             var isi = new StackPanel { Margin = new Thickness(18) };
             isi.Children.Add(new TextBlock
             {
-                Text = Lang.T("Ada yang tidak beres di dalam Phoron."),
+                Text = judul,
                 FontSize = 16,
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
@@ -52,7 +55,7 @@ namespace Phoron.App
             });
             isi.Children.Add(new TextBlock
             {
-                Text = Lang.T("Layanan yang sedang berjalan tidak terganggu."),
+                Text = akibat,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 12, 0, 0),
             });
@@ -73,16 +76,19 @@ namespace Phoron.App
             };
             // Esc, Enter, dan tombol X jendela semuanya berarti lanjut: menutup
             // Phoron harus pilihan yang disengaja.
-            var lanjut = new Wpf.Ui.Controls.Button
+            if (bisaLanjut)
             {
-                Content = Lang.T("Lanjutkan"),
-                Appearance = Wpf.Ui.Controls.ControlAppearance.Primary,
-                IsDefault = true,
-                IsCancel = true,
-                Margin = new Thickness(0, 0, 8, 0),
-            };
-            lanjut.Click += (s, e) => Close();
-            tombol.Children.Add(lanjut);
+                var lanjut = new Wpf.Ui.Controls.Button
+                {
+                    Content = Lang.T("Lanjutkan"),
+                    Appearance = Wpf.Ui.Controls.ControlAppearance.Primary,
+                    IsDefault = true,
+                    IsCancel = true,
+                    Margin = new Thickness(0, 0, 8, 0),
+                };
+                lanjut.Click += (s, e) => Close();
+                tombol.Children.Add(lanjut);
+            }
 
             var mesin = AppState.Engine;
             if (jalur != null && mesin != null)
@@ -97,7 +103,7 @@ namespace Phoron.App
                 tombol.Children.Add(lapor);
             }
 
-            var tutup = new Wpf.Ui.Controls.Button { Content = Lang.T("Tutup Phoron") };
+            var tutup = new Wpf.Ui.Controls.Button { Content = Lang.T("Tutup Phoron"), IsCancel = !bisaLanjut };
             tutup.Click += (s, e) => { TutupPhoron = true; Close(); };
             tombol.Children.Add(tutup);
             isi.Children.Add(tombol);

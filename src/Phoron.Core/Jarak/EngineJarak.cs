@@ -52,8 +52,11 @@ namespace Phoron.Core
         /// <summary>Berkas dimuat ulang karena kabar perlu_muat_ulang (perubahan dari luar UI ini).</summary>
         public event Action BerubahDariLuar;
 
-        /// <summary>Daemon berpamitan - UI ikut keluar.</summary>
-        public event Action Pamit;
+        /// <summary>
+        /// Daemon berpamitan - UI ikut keluar. True bila daemon berhenti karena
+        /// galat, jadi orangnya perlu diberi tahu dulu.
+        /// </summary>
+        public event Action<bool> Pamit;
 
         static readonly TimeSpan BatasLama = TimeSpan.FromMinutes(10);
         static readonly TimeSpan BatasSedang = TimeSpan.FromSeconds(90);
@@ -328,7 +331,7 @@ namespace Phoron.Core
                     break;
                 case "pamit":
                     var h = Pamit;
-                    if (h != null) h();
+                    if (h != null) h(data as string == "panik");
                     break;
             }
         }

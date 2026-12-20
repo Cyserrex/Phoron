@@ -186,7 +186,7 @@ fn dengar_di_latar(w: Weak<Beranda>, d: Bersama) {
                     muat_di_latar(w.clone(), d.clone(), None);
                     return;
                 }
-                Kabar::Pamit => {
+                Kabar::Pamit(_) => {
                     let mut g = d.lock().unwrap();
                     g.tersambung = false;
                     g.galat = "Daemon berhenti (pamit)".into();

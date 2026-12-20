@@ -160,11 +160,31 @@ fn pasang_panic_hook() {
         // bisa saja sedang dipegang utas yang panik.
         let folder = paths::root().join("logs");
         let _ = std::fs::create_dir_all(&folder);
-        let jalur = folder.join(format!("crash-phorond-{}.txt", phoron_inti::waktu::cap_lokal_berkas()));
-        let _ = std::fs::write(&jalur, isi);
+        tulis_crash(&folder, &phoron_inti::waktu::cap_lokal_berkas(), &isi);
         pangkas_crash(&folder);
         eprintln!("{info}");
     }));
+}
+
+/// Tulis `crash-phorond-<cap>.txt`, atau `-2`, `-3`, ... bila detik itu sudah
+/// punya catatan. Panik jarang datang sendirian: utas yang panik meninggalkan
+/// kunci beracun dan utas lain menyusul di detik yang sama. Dulu yang belakangan
+/// menimpa yang pertama, padahal yang pertama itulah penyebabnya.
+///
+/// `create_new`, bukan memeriksa lalu menulis: dua utas bisa panik bersamaan.
+fn tulis_crash(folder: &std::path::Path, cap: &str, isi: &str) {
+    use std::io::{ErrorKind, Write};
+    for n in 1..100 {
+        let nama = if n == 1 { format!("crash-phorond-{cap}.txt") } else { format!("crash-phorond-{cap}-{n}.txt") };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(folder.join(nama)) {
+            Ok(mut f) => {
+                let _ = f.write_all(isi.as_bytes());
+                return;
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(_) => return,
+        }
+    }
 }
 
 /// Sebanyak ini `crash-phorond-*.txt` disimpan; sama dengan batas berkas crash
@@ -470,6 +490,30 @@ mod uji {
         assert!(unsafe { GetProcessShutdownParameters(&mut level, &mut bendera) } != 0);
         assert_eq!(level, LEVEL_SHUTDOWN, "daemon harus diberi tahu sebelum anak-anaknya (0x280)");
         assert!(level > 0x280);
+    }
+
+    #[test]
+    fn panik_di_detik_yang_sama_tidak_saling_menimpa() {
+        let d = std::env::temp_dir().join(format!("phorond-kembar-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let cap = "20260101-120000";
+        tulis_crash(&d, cap, "penyebab");
+        // Delapan utas sekaligus: masing-masing harus dapat berkasnya sendiri.
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let d = &d;
+                s.spawn(move || tulis_crash(d, cap, &format!("susulan {i}")));
+            }
+        });
+        assert_eq!(std::fs::read_to_string(d.join(format!("crash-phorond-{cap}.txt"))).unwrap(), "penyebab");
+        let mut isi: Vec<String> =
+            std::fs::read_dir(&d).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+        isi.sort();
+        isi.dedup();
+        assert_eq!(isi.len(), 9, "{isi:?}");
+        // Folder yang tidak bisa ditulis: diam, tidak panik.
+        tulis_crash(&d.join("tidak-ada"), cap, "x");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

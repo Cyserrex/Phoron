@@ -61,7 +61,10 @@ namespace Phoron.Core
             Kumpulkan(hasil, folder, Crash.AwalanMacet + "*.log", JenisMasalah.Macet);
             Kumpulkan(hasil, folder, PolaDaemon, JenisMasalah.Daemon);
             var batas = DateTime.Now - umur;
-            return hasil.Where(m => m.Waktu >= batas).OrderByDescending(m => m.Waktu).ToList();
+            // Di detik yang sama, yang tanpa akhiran "-2" ditulis lebih dulu: ia
+            // penyebabnya, sisanya susulan.
+            return hasil.Where(m => m.Waktu >= batas).OrderByDescending(m => m.Waktu)
+                        .ThenBy(m => m.Nama.Length).ThenBy(m => m.Nama, StringComparer.Ordinal).ToList();
         }
 
         static void Kumpulkan(List<Masalah> ke, string folder, string pola, JenisMasalah jenis)

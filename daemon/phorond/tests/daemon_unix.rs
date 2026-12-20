@@ -530,7 +530,8 @@ fn panik_di_utas_utama_tetap_keluar_rapi() {
     let mut kabar = Vec::new();
     assert_eq!(a.jawaban(id, &mut kabar)["status"], "ok");
     let pamit = kabar.into_iter().chain(std::iter::from_fn(|| a.pesan(BATAS_PAMIT))).find(|v| v["kabar"] == "pamit");
-    assert!(pamit.is_some(), "pamit tidak datang sesudah panik utas utama");
+    let pamit = pamit.expect("pamit tidak datang sesudah panik utas utama");
+    assert_eq!(pamit["data"], "panik", "UI tidak diberi tahu alasannya: {pamit}");
     assert_eq!(d.tunggu_keluar(Duration::from_secs(10)), Some(101));
     assert!(d.ada("sebelum_keluar.txt"), "sebelum_keluar tidak dipanggil");
 }

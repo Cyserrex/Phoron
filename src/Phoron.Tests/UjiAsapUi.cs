@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Automation;
+using Phoron.Core.Jarak;
 
 namespace Phoron.Tests
 {
@@ -57,38 +58,57 @@ namespace Phoron.Tests
                 return 0;
             }
 
+            SkenarioUtama(exe);
+            SkenarioPanik(exe);
+            Console.WriteLine();
+            Console.WriteLine("=== " + _lulus + " lulus, " + _gagal + " gagal ===");
+            return _gagal == 0 ? 0 : 1;
+        }
+
+        /// <summary>Akar sementara dan akhiran nama yang baru untuk satu skenario.</summary>
+        static string BuatAkar()
+        {
             // Sandbox: bahasa Indonesia supaya nama tombol bisa dicari apa
             // adanya; folder bin yang dipindai dibiarkan bawaan.
             var acak = Guid.NewGuid().ToString("N").Substring(0, 8);
             _akhiran = "-asap" + acak;
             _mulai = DateTime.Now;
             var akar = Path.Combine(Path.GetTempPath(), "phoron-asap-" + acak);
-            Directory.CreateDirectory(akar);
+            Directory.CreateDirectory(Path.Combine(akar, "logs"));
             File.WriteAllText(Path.Combine(akar, "phoron.ini"),
                 "[umum]\r\nbahasa=id\r\nauto_start=0\r\nminimize_ke_tray=1\r\ncek_pembaruan=0\r\n");
+            return akar;
+        }
 
-            // Sisa crash daemon dari "sesi sebelumnya": Beranda harus menawarkan
-            // untuk melaporkannya.
-            var logs = Path.Combine(akar, "logs");
-            Directory.CreateDirectory(logs);
-            File.WriteAllText(Path.Combine(logs, "crash-phorond-" + _mulai.AddMinutes(-1).ToString("yyyyMMdd-HHmmss") + ".txt"),
-                "phorond menemui galat tak terduga\r\npanik buatan uji asap\r\n");
-
+        static ProcessStartInfo Perintah(string exe, string akar)
+        {
             var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
             psi.EnvironmentVariables["PHORON_HOME"] = akar;
             // Pipe "phoron-asapXXXX": phorond menurunkan akhiran "-asapXXXX"
             // untuk mutex dan sinyal keluarnya (nama.rs, Nama::dari).
             psi.EnvironmentVariables["PHORON_PIPE"] = "phoron" + _akhiran;
-            psi.EnvironmentVariables["PHORON_INSTANS"] = "asap" + acak;
+            psi.EnvironmentVariables["PHORON_INSTANS"] = _akhiran.Substring(1);
             psi.EnvironmentVariables["PHORON_DAEMON_EXE"] = _daemon;
+            return psi;
+        }
+
+        static void SkenarioUtama(string exe)
+        {
+            var akar = BuatAkar();
+            // Sisa crash daemon dari "sesi sebelumnya": Beranda harus menawarkan
+            // untuk melaporkannya.
+            var logs = Path.Combine(akar, "logs");
+            File.WriteAllText(Path.Combine(logs, "crash-phorond-" + _mulai.AddMinutes(-1).ToString("yyyyMMdd-HHmmss") + ".txt"),
+                "phorond menemui galat tak terduga\r\npanik buatan uji asap\r\n");
+
             Process p = null;
             try
             {
-                p = Process.Start(psi);
+                p = Process.Start(Perintah(exe, akar));
 
                 var jendela = TungguJendela(p.Id, "Nav", 30);
                 Ok("Phoron terbuka di jendela utama", jendela != null);
-                if (jendela == null) return Selesai(p, akar);
+                if (jendela == null) { Selesai(p, akar); return; }
 
                 Ok("Tombol daya berteks", CariNama(jendela, "Nyalakan semua") != null);
                 Ok("Tombol keluar berteks", CariNama(jendela, "Keluar") != null);
@@ -113,7 +133,52 @@ namespace Phoron.Tests
             {
                 Ok("Uji asap selesai tanpa pengecualian", false, ex.Message);
             }
-            return Selesai(p, akar);
+            Selesai(p, akar);
+        }
+
+        /// <summary>
+        /// Utas utama daemon panik selagi jendelanya terbuka: dulu Phoron lenyap
+        /// begitu saja, sekarang ia menjelaskan dulu. Paniknya dipicu kait uji
+        /// daemon (pelaksana.rs, PelaksanaUji), yang hanya aktif pada nama uji.
+        /// </summary>
+        static void SkenarioPanik(string exe)
+        {
+            var akar = BuatAkar();
+            Process p = null;
+            try
+            {
+                var psi = Perintah(exe, akar);
+                psi.EnvironmentVariables["PHORON_UJI_PELAKSANA"] = "1";
+                p = Process.Start(psi);
+                var jendela = TungguJendela(p.Id, "Nav", 30);
+                Ok("Phoron terbuka untuk uji panik daemon", jendela != null);
+                if (jendela == null) return;
+
+                using (var klien = new KlienDaemon("phoron" + _akhiran))
+                {
+                    klien.Sambung();
+                    klien.KirimAsync("catat", new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        { "pesan", new Pesan("uji:panik-utama").KeJson() },
+                    }).Wait(5000);
+                }
+
+                var judul = Tunggu(() => AutomationElement.RootElement.FindFirst(TreeScope.Descendants, new AndCondition(
+                    new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id),
+                    new PropertyCondition(AutomationElement.NameProperty, "Daemon Phoron (phorond.exe) berhenti karena galat."))), 20);
+                Ok("Daemon yang panik dijelaskan sebelum jendelanya tertutup", judul != null && !p.HasExited);
+                if (judul == null) return;
+                var kotak = TreeWalker.ControlViewWalker.GetParent(judul);
+                Ok("Galat daemon bisa langsung dilaporkan", CariNama(kotak, "Laporkan masalah") != null);
+                Ok("Tidak ditawari lanjut tanpa daemon", CariNama(kotak, "Lanjutkan") == null);
+                Invoke(CariNama(kotak, "Tutup Phoron"));
+                Ok("Sesudah dijelaskan, Phoron keluar", p.WaitForExit(10000));
+            }
+            catch (Exception ex)
+            {
+                Ok("Uji panik daemon selesai tanpa pengecualian", false, ex.Message);
+            }
+            finally { Selesai(p, akar); }
         }
 
         /// <summary>Catatan crash sesi lalu di Beranda membuka laporan yang berisi catatannya.</summary>
@@ -187,7 +252,7 @@ namespace Phoron.Tests
             using (var r = new StreamReader(fs)) return r.ReadToEnd();
         }
 
-        static int Selesai(Process p, string akar)
+        static void Selesai(Process p, string akar)
         {
             if (p != null && !p.HasExited)
             {
@@ -205,9 +270,6 @@ namespace Phoron.Tests
             // di mesin pengembang) mulai lebih dulu dan tidak disentuh.
             Ok("Daemon uji ikut keluar", TungguDaemonUjiHabis(20));
             try { Directory.Delete(akar, true); } catch { }
-            Console.WriteLine();
-            Console.WriteLine("=== " + _lulus + " lulus, " + _gagal + " gagal ===");
-            return _gagal == 0 ? 0 : 1;
         }
 
         static bool TungguDaemonUjiHabis(int detik)

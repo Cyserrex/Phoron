@@ -482,7 +482,45 @@ namespace Phoron.App
                 AppState.RaiseChanged();
                 SegarkanStatus();
             };
-            _engine.Pamit += () => d.BeginInvoke(new Action(KeluarUi));
+            _engine.Pamit += panik => d.BeginInvoke(new Action(() => DaemonPamit(panik)));
+        }
+
+        /// <summary>
+        /// Daemon berhenti, jadi UI ikut keluar. Bila sebabnya galat, jendela
+        /// yang lenyap begitu saja bersama Apache dan MySQL harus dijelaskan dulu.
+        /// </summary>
+        void DaemonPamit(bool panik)
+        {
+            // Keluar yang memang diminta (tombol Keluar, akhir sesi Windows) tidak
+            // ditahan kotak pesan; catatannya ditawarkan saat Phoron dibuka lagi.
+            if (panik && !_keluar) JelaskanPanik();
+            KeluarUi();
+        }
+
+        void JelaskanPanik()
+        {
+            // Selama kotaknya terbuka, klik ikon Phoron tidak boleh memunculkan
+            // jendela yang daemonnya sudah tidak ada.
+            _keluar = true;
+            var judul = Lang.T("Daemon Phoron (phorond.exe) berhenti karena galat.");
+            var pesan = Lang.T("Apache, MySQL, dan proyek Node yang dijalankan Phoron ikut berhenti.");
+            var akibat = Lang.T("Phoron akan ditutup. Buka lagi Phoron, lalu nyalakan layanannya seperti biasa.");
+            GalatDialog kotak = null;
+            try
+            {
+                // Seperempat jam: mematikan MySQL dengan rapi bisa memakan waktu
+                // beberapa menit di antara paniknya dan kabar ini.
+                var catatan = LaporanMasalah.Semua(TimeSpan.FromMinutes(15))
+                                            .FirstOrDefault(m => m.Jenis == JenisMasalah.Daemon);
+                kotak = new GalatDialog(LaporanDialog.IndukSekarang(), judul, pesan, akibat,
+                                        catatan != null ? catatan.Jalur : null, false);
+                kotak.ShowDialog();
+            }
+            catch
+            {
+                try { if (kotak != null) kotak.Close(); } catch { }
+                AppState.Warn(judul + Environment.NewLine + Environment.NewLine + pesan + " " + akibat);
+            }
         }
 
         /// <summary>UI keluar sepenuhnya; daemon dan layanannya tidak disentuh.</summary>

@@ -246,7 +246,7 @@ fn keluar_rapi() {
         siklus::tutup_gerbang(Alasan::Panik);
     }
     if !siklus::tanpa_pamit() {
-        b.penyiar.siar(&Kabar::Pamit);
+        b.penyiar.siar(&Kabar::Pamit(siklus::alasan_pamit()));
     }
     b.penyiar.tutup_semua(BATAS_PAMIT);
     // Kunci masih dipegang sampai proses berakhir, jadi tidak ada daemon lain

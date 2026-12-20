@@ -171,14 +171,20 @@ namespace Phoron.App
             return d.Dilaporkan;
         }
 
-        /// <summary>Jendela yang pantas menaungi dialog: yang sedang aktif, atau jendela utama.</summary>
+        /// <summary>
+        /// Jendela yang pantas menaungi dialog: yang sedang aktif, atau jendela
+        /// utama. Null bila jendela utama dikecilkan - dialog milik jendela yang
+        /// dikecilkan ikut tidak terlihat, dan galatnya tidak terbaca siapa pun.
+        /// </summary>
         internal static Window IndukSekarang()
         {
             var app = Application.Current;
             if (app == null) return null;
-            var aktif = app.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && w.IsVisible);
-            if (aktif != null) return aktif;
-            return app.MainWindow != null && app.MainWindow.IsVisible ? app.MainWindow : null;
+            // Jendela yang dikecilkan masih bisa mengaku IsActive, jadi keduanya
+            // disaring dengan syarat yang sama.
+            Func<Window, bool> terlihat = w => w.IsVisible && w.WindowState != WindowState.Minimized;
+            return app.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive && terlihat(w))
+                   ?? (app.MainWindow != null && terlihat(app.MainWindow) ? app.MainWindow : null);
         }
     }
 }

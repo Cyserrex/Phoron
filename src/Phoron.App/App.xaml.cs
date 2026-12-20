@@ -109,7 +109,8 @@ namespace Phoron.App
             GalatDialog d = null;
             try
             {
-                d = new GalatDialog(LaporanDialog.IndukSekarang(), PesanLayar(ex), jalur);
+                d = new GalatDialog(LaporanDialog.IndukSekarang(), Lang.T("Ada yang tidak beres di dalam Phoron."),
+                                    PesanLayar(ex), Lang.T("Layanan yang sedang berjalan tidak terganggu."), jalur, true);
                 d.ShowDialog();
                 return d.TutupPhoron;
             }

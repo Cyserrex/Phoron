@@ -284,8 +284,17 @@ pub enum Kabar {
     /// Setelan, profil, atau paket berubah (dari klien lain, menu baki, atau
     /// sesudah MuatUlang/GantiProfil): UI membaca ulang berkasnya.
     PerluMuatUlang,
-    /// Daemon akan berhenti; UI ikut keluar.
-    Pamit,
+    /// Daemon akan berhenti; UI ikut keluar. Alasannya terisi hanya bila ada
+    /// yang perlu dijelaskan ke pengguna sebelum jendelanya tertutup.
+    Pamit(#[serde(default)] Option<AlasanPamit>),
+}
+
+/// Kenapa daemon berpamitan, bila bukan keluar yang memang diminta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlasanPamit {
+    /// Panik yang tidak tertangkap; rinciannya di `logs\crash-phorond-*.txt`.
+    Panik,
 }
 
 /// Semua yang bisa datang dari daemon dalam satu aliran.
@@ -316,6 +325,17 @@ pub fn urai<'a, T: Deserialize<'a>>(baris: &'a str) -> Result<T, Galat> {
 #[cfg(test)]
 mod uji {
     use super::*;
+
+    #[test]
+    fn pamit_membawa_alasan_dan_tetap_terbaca_tanpanya() {
+        assert_eq!(baris(&Kabar::Pamit(Some(AlasanPamit::Panik))), "{\"kabar\":\"pamit\",\"data\":\"panik\"}\n");
+        assert_eq!(baris(&Kabar::Pamit(None)), "{\"kabar\":\"pamit\",\"data\":null}\n");
+        for k in [Kabar::Pamit(None), Kabar::Pamit(Some(AlasanPamit::Panik))] {
+            assert_eq!(urai::<Kabar>(baris(&k).trim()).unwrap(), k);
+        }
+        // Daemon sebelum alasan ini ada mengirim pamit tanpa `data`.
+        assert_eq!(urai::<Kabar>("{\"kabar\":\"pamit\"}").unwrap(), Kabar::Pamit(None));
+    }
 
     #[test]
     fn bentuk_permintaan_di_kabel() {

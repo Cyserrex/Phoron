@@ -95,8 +95,12 @@ Kabar (tanpa `id`, dikirim ke semua klien):
 {"kabar":"node","data":{"path":"D:\\web\\toko","berjalan":true,"url":"http://localhost:3000"}}
 {"kabar":"node_keluaran","data":{"path":"D:\\web\\toko","baris":"ready on ..."}}
 {"kabar":"perlu_muat_ulang"}
-{"kabar":"pamit"}
+{"kabar":"pamit","data":null}
 ```
+
+`pamit` ber-`data` `"panik"` bila daemon berhenti karena galat yang tidak
+tertangkap, bukan karena diminta: UI menjelaskannya dulu sebelum ikut keluar.
+Selain itu `data` null atau tidak ada.
 
 Bedakan jawaban dan kabar dari ada tidaknya kunci `id`.
 
