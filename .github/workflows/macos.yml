@@ -5,13 +5,13 @@ name: macOS
 # merakit Phoron.app universal (arm64 + x86_64), menjalankan uji asap terhadap
 # httpd/php Homebrew sungguhan, lalu menitipkan .dmg ke rilis yang diterbitkan
 # build.yml.
+#
+# DIJEDA sejak 2026-12-20: pengembangan difokuskan ke Windows, jadi push tidak
+# lagi memicu uji maupun rilis macOS. Untuk melanjutkan, kembalikan pemicu:
+#   push:
+#     branches: [main]
+#     paths: ["daemon/**", ".github/workflows/macos.yml", "assets/**"]
 on:
-  push:
-    branches: [main]
-    paths:
-      - "daemon/**"
-      - ".github/workflows/macos.yml"
-      - "assets/**"
   workflow_dispatch:
 
 permissions:
