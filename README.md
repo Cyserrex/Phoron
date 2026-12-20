@@ -397,7 +397,8 @@ sqlite3, zip) filtered to the DLLs the build actually contains.
   the profile's PHP on `PATH`, `phpinfo()`, Apache config test, SSL certificate).
 - **Profiles** — versions, ports, project folders, site suffix.
 - **Versions** — everything installed; add bin folders; download new PHP builds
-  straight from windows.php.net, or Apache/MySQL/Nginx from `etc\catalog.ini`.
+  straight from windows.php.net and Apache builds from apachelounge.com, or
+  MySQL/Nginx from `etc\catalog.ini`.
 - **Sites** — sites, PHP version per site, new project, hosts & vhost status.
 - **Databases** — see above.
 - **Node / TS** — see above.

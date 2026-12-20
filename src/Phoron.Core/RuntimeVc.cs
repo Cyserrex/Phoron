@@ -37,7 +37,9 @@ namespace Phoron.Core
             if (t == "VC9") { dll = "msvcr90.dll"; paket = "Visual C++ 2008"; return true; }
             if (t == "VC11") { dll = "msvcr110.dll"; paket = "Visual C++ 2012"; return true; }
             if (t == "VC12") { dll = "msvcr120.dll"; paket = "Visual C++ 2013"; return true; }
-            // VC14, VC15, VS16, VS17 semuanya memakai runtime "140" yang sama.
+            // VC14 sampai VS18 semuanya memakai runtime "140" yang sama, tapi
+            // build VS18 butuh terbitan barunya.
+            if (t == "VS18") { dll = "vcruntime140.dll"; paket = "Visual C++ 2017-2026"; return true; }
             if (t == "VC14" || t == "VC15" || t == "VS16" || t == "VS17")
             {
                 dll = "vcruntime140.dll";

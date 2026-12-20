@@ -71,6 +71,14 @@ namespace Phoron.Core
                         "Installer nang dihunduh kada sama lawan nang diterbitakan (SHA256 kada cocok). Cuba hunduh pulang." },
 
                 // Unduhan paket (Downloader)
+                new[] { "Tidak bisa membaca daftar Apache: {0}",
+                        "Could not read the Apache list: {0}",
+                        "Ora bisa maca daftar Apache: {0}",
+                        "Kada kawa mambaca daptar Apache: {0}" },
+                new[] { "Yang diterima dari {0} bukan arsip zip, jadi tidak ada yang dipasang. Berkasnya kemungkinan sudah dipindah atau dihapus dari situs itu. Pilih versi lain, atau perbarui alamatnya di etc\\catalog.ini.",
+                        "What came back from {0} is not a zip archive, so nothing was installed. The file has probably been moved or removed from that site. Choose another version, or update its address in etc\\catalog.ini.",
+                        "Sing ditampa saka {0} dudu arsip zip, dadi ora ana sing dipasang. Berkase mbokmenawa wis dipindhah utawa dibusak saka situs kuwi. Pilih versi liya, utawa anyarana alamate ing etc\\catalog.ini.",
+                        "Nang ditarima matan {0} lain arsip zip, jadi kadada nang dipasang. Barakasnya pina sudah dipindah atawa dihapus matan situs itu. Pilih versi lain, atawa hanyari alamatnya di etc\\catalog.ini." },
                 new[] { "Tidak bisa membaca daftar PHP: {0}",
                         "Could not read the PHP list: {0}",
                         "Ora bisa maca daftar PHP: {0}",

@@ -170,8 +170,14 @@ namespace Phoron.App.Pages
 
         // -------------------------------------------------------------- Unduhan
 
+        /// <summary>Nomor permintaan daftar terakhir; jawaban yang lebih tua diabaikan.</summary>
+        int _permintaan;
+
         async void IsiPaket()
         {
+            // Dua sumber mengambil daftarnya dari internet. Tanpa nomor ini,
+            // jawaban PHP yang lambat menimpa daftar Apache yang baru dipilih.
+            var nomor = ++_permintaan;
             var item = CmbSumber.SelectedItem as ComboBoxItem;
             var tag = item != null ? (item.Tag ?? "").ToString() : "php";
             CmbPaket.ItemsSource = null;
@@ -180,20 +186,26 @@ namespace Phoron.App.Pages
                 CmbPaket.ItemsSource = Downloader.Catalog();
                 CmbPaket.DisplayMemberPath = "Name";
                 CmbPaket.SelectedIndex = 0;
+                TxtStatus.Text = Lang.T("Paket diunduh ke folder bin milik Phoron, tidak menyentuh folder Laragon.");
                 return;
             }
 
-            TxtStatus.Text = Lang.T("Mengambil daftar versi PHP...");
+            bool apache = tag == "apache";
+            TxtStatus.Text = apache ? Lang.T("Mengambil daftar versi Apache...")
+                                    : Lang.T("Mengambil daftar versi PHP...");
             try
             {
-                var list = await Downloader.ListPhpAsync();
+                var list = apache ? await Downloader.ListApacheAsync() : await Downloader.ListPhpAsync();
+                if (nomor != _permintaan) return;
                 CmbPaket.ItemsSource = list;
                 CmbPaket.DisplayMemberPath = "Name";
                 CmbPaket.SelectedIndex = 0;
-                TxtStatus.Text = Lang.T("{0} arsip PHP tersedia di windows.php.net.", list.Count);
+                TxtStatus.Text = apache ? Lang.T("{0} arsip Apache tersedia di apachelounge.com.", list.Count)
+                                        : Lang.T("{0} arsip PHP tersedia di windows.php.net.", list.Count);
             }
             catch (Exception ex)
             {
+                if (nomor != _permintaan) return;
                 TxtStatus.Text = Lang.T("{0} (perlu koneksi internet)", ex.Message);
             }
         }

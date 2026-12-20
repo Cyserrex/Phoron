@@ -90,6 +90,7 @@ namespace Phoron.Tests
                 UjiDropdown();
                 UjiEksporImpor();
                 UjiUnduhanUtuh();
+                UjiUnduhPaket();
                 UjiCatatanDitutup();
                 UjiBantuan();
                 UjiHsts();
@@ -1623,6 +1624,10 @@ namespace Phoron.Tests
                RuntimeVc.Periksa(vc11).Dll == "msvcr110.dll", RuntimeVc.Periksa(vc11).Dll);
             Ok("VS16 dipetakan ke vcruntime140.dll",
                RuntimeVc.Periksa(vs16).Dll == "vcruntime140.dll", RuntimeVc.Periksa(vs16).Dll);
+            vs16.Compiler = "VS18";
+            Ok("VS18 dipetakan ke vcruntime140.dll",
+               RuntimeVc.Periksa(vs16).Dll == "vcruntime140.dll", RuntimeVc.Periksa(vs16).Dll);
+            vs16.Compiler = "VS16";
             Ok("Paket tanpa toolset tidak dituntut runtime apa pun",
                !RuntimeVc.Periksa(takKenal).Perlu);
 

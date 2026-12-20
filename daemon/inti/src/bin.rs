@@ -593,8 +593,8 @@ pub fn apache_module_name(php: Option<&BinPackage>) -> &'static str {
 
 // --------------------------------------------------------- runtime VC++
 
-/// DLL penanda dan nama paket Redistributable per toolset. VC14 sampai VS17
-/// berbagi runtime "140" yang sama.
+/// DLL penanda dan nama paket Redistributable per toolset. VC14 sampai VS18
+/// berbagi runtime "140" yang sama; build VS18 butuh terbitan barunya.
 #[cfg(windows)]
 fn runtime_untuk(toolset: &str) -> Option<(&'static str, &'static str)> {
     match toolset.to_uppercase().as_str() {
@@ -602,6 +602,7 @@ fn runtime_untuk(toolset: &str) -> Option<(&'static str, &'static str)> {
         "VC11" => Some(("msvcr110.dll", "Visual C++ 2012")),
         "VC12" => Some(("msvcr120.dll", "Visual C++ 2013")),
         "VC14" | "VC15" | "VS16" | "VS17" => Some(("vcruntime140.dll", "Visual C++ 2015-2022")),
+        "VS18" => Some(("vcruntime140.dll", "Visual C++ 2017-2026")),
         _ => None,
     }
 }
@@ -774,6 +775,15 @@ mod uji {
 
     /// Toolset dan arsitektur Apache terurai dari nama folder yang menyebutnya.
     #[cfg(windows)]
+    #[cfg(windows)]
+    #[test]
+    fn toolset_terbaru_dikenal_pemeriksa_runtime() {
+        // Apache Lounge dan PHP 8.6 memakai VS18. Toolset yang tidak dikenal
+        // berarti runtime yang hilang tidak pernah disebut.
+        assert_eq!(runtime_untuk("vs18"), Some(("vcruntime140.dll", "Visual C++ 2017-2026")));
+        assert_eq!(runtime_untuk("VS17"), Some(("vcruntime140.dll", "Visual C++ 2015-2022")));
+    }
+
     #[test]
     fn toolset_apache_dari_nama_folder() {
         let d = sandbox("toolset");
