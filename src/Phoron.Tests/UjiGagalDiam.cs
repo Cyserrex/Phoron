@@ -22,7 +22,7 @@ namespace Phoron.Tests
             Bagian("Kegagalan yang diam");
 
             // ------------------------------------------- Langganan halaman
-            foreach (var halaman in new[] { "DashboardPage.xaml.cs", "DatabasePage.xaml.cs", "NodePage.xaml.cs" })
+            foreach (var halaman in new[] { "DashboardPage.xaml.cs", "DatabasePage.xaml.cs", "NodePage.xaml.cs", "ProfilesPage.xaml.cs" })
             {
                 var isi = BacaSumber("Phoron.App", "Pages", halaman);
                 if (isi == null) continue;

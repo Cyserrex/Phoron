@@ -1070,7 +1070,7 @@ fn tangani_kabar(d: &Bersama, k: Kabar) {
                 v.drain(..lebih);
             }
         }
-        Kabar::PerluMuatUlang => {
+        Kabar::PerluMuatUlang | Kabar::ProfilDiubah => {
             muat_di_latar(d);
             return;
         }

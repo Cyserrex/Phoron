@@ -95,8 +95,17 @@ Kabar (tanpa `id`, dikirim ke semua klien):
 {"kabar":"node","data":{"path":"D:\\web\\toko","berjalan":true,"url":"http://localhost:3000"}}
 {"kabar":"node_keluaran","data":{"path":"D:\\web\\toko","baris":"ready on ..."}}
 {"kabar":"perlu_muat_ulang"}
+{"kabar":"profil_diubah"}
 {"kabar":"pamit","data":null}
 ```
+
+`profil_diubah` (aditif sejak 1.43.26): daemon sendiri menulis berkas profil,
+yaitu paket pertama sebuah jenis diisikan ke profil yang masih kosong.
+Kabar ini biasanya tiba SELAMA `muat_ulang` milik UI, dan `perlu_muat_ulang`
+dari aksi itu dianggap gema, jadi tidak memuat ulang. Karena itu UI wajib
+langsung membaca ulang profil begitu `profil_diubah` datang, tanpa ditahan
+dan tanpa ditebus gema. Kalau tidak, salinan profil di memori UI akan
+menimpa isian daemon pada simpan berikutnya. UI lama mengabaikannya.
 
 `pamit` ber-`data` `"panik"` bila daemon berhenti karena galat yang tidak
 tertangkap, bukan karena diminta: UI menjelaskannya dulu sebelum ikut keluar.
@@ -129,7 +138,8 @@ Bedakan jawaban dan kabar dari ada tidaknya kunci `id`.
 | Berkas | Penulis |
 |---|---|
 | `phoron.ini` | daemon saja (UI mengirim `simpan_setelan`) |
-| `profiles\*.ini`, `apps.ini` | UI, lalu `muat_ulang` |
+| `profiles\*.ini` | UI, lalu `muat_ulang`. Daemon juga: membuat profil awal saat belum ada profil, dan mengisi versi yang masih kosong saat paket pertama sebuah jenis datang (lalu kabar `profil_diubah`) |
+| `apps.ini` | UI, lalu `muat_ulang` |
 | `etc\...` (config), hosts, sertifikat | daemon saja |
 | `logs\...` | daemon |
 

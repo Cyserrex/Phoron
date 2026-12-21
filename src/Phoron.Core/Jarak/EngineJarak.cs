@@ -329,6 +329,14 @@ namespace Phoron.Core
                 case "perlu_muat_ulang":
                     KabarPerluMuatUlang();
                     break;
+                case "profil_diubah":
+                    // Daemon menulis berkas profil sendiri (paket pertama sebuah
+                    // jenis diisikan). Tidak pernah gema: biasanya datang SELAMA
+                    // muat_ulang milik UI, dan kalau ditahan seperti
+                    // perlu_muat_ulang, gema aksi itu menebusnya - profil di
+                    // memori tetap basi dan Save berikutnya menimpa isian daemon.
+                    Jadwalkan(MuatUlangDariDaemon);
+                    break;
                 case "pamit":
                     var h = Pamit;
                     if (h != null) h(data as string == "panik");

@@ -284,6 +284,12 @@ pub enum Kabar {
     /// Setelan, profil, atau paket berubah (dari klien lain, menu baki, atau
     /// sesudah MuatUlang/GantiProfil): UI membaca ulang berkasnya.
     PerluMuatUlang,
+    /// Daemon sendiri menulis berkas profil (paket pertama sebuah jenis
+    /// diisikan ke profil yang menunggu). Beda dengan `PerluMuatUlang`, kabar
+    /// ini BUKAN gema aksi UI: UI wajib membaca ulang profil walau sedang
+    /// menunggu gema, karena salinan di memorinya akan menimpa isian daemon
+    /// pada simpan berikutnya. Aditif sejak 1.43.26: UI lama mengabaikannya.
+    ProfilDiubah,
     /// Daemon akan berhenti; UI ikut keluar. Alasannya terisi hanya bila ada
     /// yang perlu dijelaskan ke pengguna sebelum jendelanya tertutup.
     Pamit(#[serde(default)] Option<AlasanPamit>),

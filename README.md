@@ -171,6 +171,8 @@ both of which would need admin rights.
    install PHP, Apache (or Nginx) and MySQL from the **Versions** page: the
    profile is created with the first PHP, and the first web server and the first
    MySQL are put into it for you. A version you set to *(not used)* stays that way.
+   Installations upgraded from 1.43.24 or older are not filled in: there an
+   empty version may be your own choice, so pick it on the **Profiles** page.
 3. Phoron opens on Home. Choose a profile and press **Start all**.
 4. Open `http://localhost/`.
 

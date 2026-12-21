@@ -978,6 +978,23 @@ namespace Phoron.Tests
                 Ok("Potret setelan ikut dimuat ulang: Save sesudahnya tidak mengirim apa pun",
                    e.Settings.Save() && SetelahJeda(() => daemon.Hitung("ubah_setelan") == 3));
 
+                // profil_diubah: daemon menulis profil sendiri selama aksi UI
+                // (muat_ulang sesudah profil disimpan). Tidak ditahan dan tidak
+                // ditebus gema - kalau ditebus, Save berikutnya menimpa isiannya.
+                Thread.Sleep(2200);
+                tundaGanti = 800;
+                var tp = e.SwitchAsync(aktif, false);
+                Thread.Sleep(250);
+                daemon.Kabar("profil_diubah");
+                Ok("profil_diubah selama aksi penyebab langsung dimuat ulang",
+                   TungguSampai(() => dariLuar == 3, 600) && !tp.IsCompleted,
+                   "dimuat " + dariLuar + ", selesai " + tp.IsCompleted);
+                tp.Wait();
+                tundaGanti = 0;
+                daemon.Kabar("perlu_muat_ulang");   // gema ganti_profil
+                Thread.Sleep(300);
+                Ok("Gema sesudah profil_diubah tidak memuat ulang lagi", dariLuar == 3, "dimuat " + dariLuar);
+
                 // ---------------------------------------- Hak Administrator
                 Ok("HakAdmin mode jarak = hak daemon", !e.HakAdmin && !e.AdminDaemon);
                 // Hosts dan sertifikat ditulis daemon; jendela tidak menyentuhnya.

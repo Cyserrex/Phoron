@@ -985,7 +985,8 @@ const MYSQL_ID: &str = "mysql-8.0.39-winx64";
 fn paket_pertama_mengisi_profil_yang_menunggu() {
     let (_g, d) = sandbox("eng-isi");
     setelan(&d, "kelola_hosts=0\r\n");
-    let (e, _) = rekam();
+    let (e, kabar) = rekam();
+    let diubah = || kunci(&kabar).iter().filter(|k| matches!(k, Kabar::ProfilDiubah)).count();
     assert!(e.profiles().is_empty());
 
     pasang(&d, PHP_UJI);
@@ -998,9 +999,13 @@ fn paket_pertama_mengisi_profil_yang_menunggu() {
     e.muat_ulang();
     assert_eq!(isian(&e), isi("apache", APACHE_ID, "", MYSQL_ID));
     assert_eq!(hitung_log(&e, "diisi otomatis"), 2);
+    // Profil yang dibuatkan bersama PHP pertama bukan isian ulang: hanya
+    // Apache dan MySQL yang mengubah berkas milik UI.
+    assert_eq!(diubah(), 2, "kabar ProfilDiubah tiap kali daemon menulis profil");
 
     e.muat_ulang();
     assert_eq!(hitung_log(&e, "diisi otomatis"), 2, "muat ulang biasa mengisi lagi");
+    assert_eq!(diubah(), 2, "muat ulang tanpa isian mengabarkan profil diubah");
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -1086,6 +1091,33 @@ fn nginx_mengisi_hanya_bila_tanpa_apache() {
     pasang(&d, APACHE_UJI);
     let (e, _) = rekam();
     pasang(&d, NGINX_UJI);
+    e.muat_ulang();
+    assert_eq!(isian(&e), isi("apache", APACHE_ID, "", ""));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Profil yang sesaat terkunci (UI sedang mengganti berkasnya) saat Apache
+/// pertama datang: jenisnya belum dicatat, jadi muat ulang berikutnya tetap
+/// mengisinya. Selama terkunci, tidak ada profil kembaran yang dibuatkan.
+#[cfg(windows)]
+#[test]
+fn profil_terkunci_diisi_di_muat_ulang_berikutnya() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_g, d) = sandbox("eng-isi-kunci");
+    setelan(&d, "kelola_hosts=0\r\n");
+    let (e, _) = rekam();
+    pasang(&d, PHP_UJI);
+    e.muat_ulang();
+    assert_eq!(isian(&e), isi("apache", "", "", ""));
+    let berkas = paths::profiles().join(format!("{}.ini", e.active().unwrap().file_name));
+
+    let kunci_berkas = fs::OpenOptions::new().read(true).share_mode(0).open(&berkas).unwrap();
+    pasang(&d, APACHE_UJI);
+    e.muat_ulang();
+    assert_eq!(fs::read_dir(paths::profiles()).unwrap().count(), 1, "profil kembaran dibuat");
+    assert!(!fs::read_to_string(d.join("phoron.ini")).unwrap().contains("apache"), "jenis dicatat padahal belum diisi");
+    drop(kunci_berkas);
+
     e.muat_ulang();
     assert_eq!(isian(&e), isi("apache", APACHE_ID, "", ""));
     let _ = fs::remove_dir_all(&d);

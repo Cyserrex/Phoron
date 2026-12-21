@@ -965,8 +965,10 @@ impl Engine {
         let packages = bin::scan_all(&settings.bin_roots);
         let apps = node_apps::load_all();
         let mut keluhan = Vec::new();
-        let mut profiles = profile_store::load_all(Some(&mut keluhan));
-        if profiles.is_empty() && packages.iter().any(|p| p.kind == BinKind::Php) {
+        let (mut profiles, tak_terbaca) = profile_store::muat_semua(Some(&mut keluhan));
+        // Profil yang ada tapi sesaat tidak terbaca bukan "belum ada profil":
+        // membuatkan profil baru di sini melahirkan kembaran "(2)".
+        if profiles.is_empty() && tak_terbaca == 0 && packages.iter().any(|p| p.kind == BinKind::Php) {
             self.say(Pesan::baru("Belum ada profil - membuatkan satu profil per versi PHP yang ditemukan."));
             profiles = profile_store::seed(&packages);
         }
@@ -974,14 +976,24 @@ impl Engine {
         // menunggunya. Instalasi yang belum punya catatannya (None) hanya
         // dicatat: di sana isian kosong bisa jadi pilihan orang.
         let mut terlihat = settings.jenis_terlihat.clone();
-        let belum: Vec<(BinKind, &str)> = JENIS
+        let mut belum: Vec<(BinKind, &str)> = JENIS
             .into_iter()
             .filter(|(k, _)| packages.iter().any(|p| p.kind == *k))
             .filter(|(_, n)| !terlihat.iter().flatten().any(|t| t == n))
             .collect();
+        let mut profil_diisi = false;
         if terlihat.is_some() && !belum.is_empty() {
             let baru: Vec<BinKind> = belum.iter().map(|(k, _)| *k).collect();
-            self.isi_profil(&mut profiles, &packages, &baru);
+            let (terbaca, diisi) = self.isi_profil(&mut profiles, &packages, &baru);
+            profil_diisi = diisi;
+            let semua_terbaca = terbaca && tak_terbaca == 0;
+            // Catatan jenis berarti "semua profil sudah diurus". Profil yang
+            // sesaat tidak terbaca belum diurus: jenisnya belum dicatat, jadi
+            // muat ulang berikutnya mencoba lagi. Profil yang sudah terisi
+            // tidak berubah oleh percobaan ulang - yang diisi hanya yang kosong.
+            if !semua_terbaca {
+                belum.clear();
+            }
         }
         let mut catat = terlihat.is_none() || !belum.is_empty();
         terlihat.get_or_insert_default().extend(belum.iter().map(|(_, n)| n.to_string()));
@@ -1024,22 +1036,35 @@ impl Engine {
         if let Some(e) = galat_simpan {
             self.say(galat_io("Profil aktif tidak bisa dicatat ke phoron.ini: {0}", &e));
         }
+        // Muat ulang ini biasanya permintaan UI sendiri, jadi PerluMuatUlang-nya
+        // dianggap gema dan UI tidak membaca ulang profil. Isian daemon akan
+        // tertimpa salinan UI yang basi pada simpan berikutnya - maka ada kabar
+        // tersendiri yang tidak pernah dianggap gema.
+        if profil_diisi {
+            self.inti.siar.kirim(Kabar::ProfilDiubah);
+        }
         self.inti.siar.kirim(Kabar::PerluMuatUlang);
     }
 
     /// Isi profil yang menunggu paket pertama dari jenis `baru`
     /// (`profile_store::isi_yang_kosong`). Sekali saja: yang gagal ditulis
     /// tidak dicoba lagi, supaya pilihan orang sesudahnya tidak tertimpa.
-    fn isi_profil(&self, profiles: &mut [Profile], packages: &[BinPackage], baru: &[BinKind]) {
+    /// Yang sesaat tidak TERBACA lain soal: pemanggil menunda catatan jenisnya
+    /// supaya dicoba lagi. Hasil: (semua terbaca, ada yang diisi dan disimpan).
+    fn isi_profil(&self, profiles: &mut [Profile], packages: &[BinPackage], baru: &[BinKind]) -> (bool, bool) {
+        let (mut semua_terbaca, mut ada_diisi) = (true, false);
         for p in profiles {
             match profile_store::isi_dan_simpan(p, packages, baru) {
-                Ok(diisi) if diisi.is_empty() => {}
-                Ok(diisi) => {
+                Ok(None) => semua_terbaca = false,
+                Ok(Some(diisi)) if diisi.is_empty() => {}
+                Ok(Some(diisi)) => {
+                    ada_diisi = true;
                     self.say(Pesan::dengan("Profil \"{0}\" diisi otomatis: {1}.", &[&p.name, &diisi.join(", ")]))
                 }
                 Err(e) => self.say(galat_io("Profil tidak bisa disimpan: {0}", &e)),
             }
         }
+        (semua_terbaca, ada_diisi)
     }
 
     // -------------------------------------------------------- terapkan

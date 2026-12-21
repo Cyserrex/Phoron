@@ -38,13 +38,23 @@ fn berkas_profil() -> Vec<PathBuf> {
 /// Profil yang rusak dilewati - satu berkas cacat bukan alasan menggagalkan
 /// seluruh start - tapi tidak DIAM: kalau yang rusak justru profil aktif,
 /// orang harus tahu kenapa versi yang jalan berbeda dari yang dikiranya.
-pub fn load_all(mut keluhan: Option<&mut Vec<String>>) -> Vec<Profile> {
+pub fn load_all(keluhan: Option<&mut Vec<String>>) -> Vec<Profile> {
+    muat_semua(keluhan).0
+}
+
+/// `load_all`, ditambah banyaknya berkas profil yang GAGAL DIBACA sama sekali
+/// (terkunci, izin, drive putus) dan karena itu tidak ada di daftar. Pemanggil
+/// yang mengambil keputusan sekali jalan (`Engine::muat_ulang`) perlu tahu
+/// bahwa daftarnya belum lengkap.
+pub fn muat_semua(mut keluhan: Option<&mut Vec<String>>) -> (Vec<Profile>, usize) {
     let mut list = Vec::new();
+    let mut tak_terbaca = 0;
     for f in berkas_profil() {
         let nama = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // Dibaca SEKALI: isi dan keadaannya dari satu pembacaan.
         let periksa = Ini::baca(&f);
         if periksa.gagal_baca {
+            tak_terbaca += 1;
             if let Some(k) = keluhan.as_deref_mut() {
                 k.push(format!(
                     "Profil {} tidak terbaca ({}), jadi dilewati.",
@@ -65,7 +75,7 @@ pub fn load_all(mut keluhan: Option<&mut Vec<String>>) -> Vec<Profile> {
             }
         }
     }
-    list
+    (list, tak_terbaca)
 }
 
 pub fn load(path: &Path) -> io::Result<Profile> {
@@ -261,11 +271,22 @@ pub fn isi_yang_kosong(p: &mut Profile, packages: &[BinPackage], baru: &[BinKind
 /// `isi_yang_kosong` di atas isi berkas TERKINI, lalu disimpan: profiles\*.ini
 /// milik UI, dan salinan di memori bisa tertinggal dari suntingannya. Berkas
 /// yang cacat tidak ditulis ulang - baris yang tidak terbaca akan hilang.
-pub fn isi_dan_simpan(p: &mut Profile, packages: &[BinPackage], baru: &[BinKind]) -> io::Result<Vec<String>> {
+///
+/// `Ok(None)`: berkasnya sesaat tidak terbaca (terkunci saat UI menggantinya,
+/// drive putus). Beda dengan "tidak ada yang perlu diisi": pemanggil harus
+/// mencoba lagi nanti, bukan menganggap profil ini sudah diurus.
+pub fn isi_dan_simpan(
+    p: &mut Profile,
+    packages: &[BinPackage],
+    baru: &[BinKind],
+) -> io::Result<Option<Vec<String>>> {
     let path = paths::profiles().join(format!("{}.ini", p.file_name));
     let baca = Ini::baca(&path);
-    if baca.gagal_baca || baca.rusak {
-        return Ok(Vec::new());
+    if baca.gagal_baca {
+        return Ok(None);
+    }
+    if baca.rusak {
+        return Ok(Some(Vec::new()));
     }
     let mut kini = if baca.ada { dari(&baca.isi, &path) } else { p.clone() };
     let diisi = isi_yang_kosong(&mut kini, packages, baru);
@@ -273,7 +294,7 @@ pub fn isi_dan_simpan(p: &mut Profile, packages: &[BinPackage], baru: &[BinKind]
         save(&mut kini)?;
         *p = kini;
     }
-    Ok(diisi)
+    Ok(Some(diisi))
 }
 
 /// Pemisahnya titik koma, sama seperti bin_roots. Jalur Windows tidak pernah

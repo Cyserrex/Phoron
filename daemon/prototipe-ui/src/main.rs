@@ -182,7 +182,7 @@ fn dengar_di_latar(w: Weak<Beranda>, d: Bersama) {
                     let baris = baris_log(&b, g.geser_lokal);
                     tambah_log(&mut g, baris);
                 }
-                Kabar::PerluMuatUlang => {
+                Kabar::PerluMuatUlang | Kabar::ProfilDiubah => {
                     muat_di_latar(w.clone(), d.clone(), None);
                     return;
                 }

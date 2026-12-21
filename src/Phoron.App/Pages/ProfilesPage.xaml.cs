@@ -40,6 +40,50 @@ namespace Phoron.App.Pages
             InitializeComponent();
             IsiComboVersi();
             IsiDaftar(_e.Active);
+            // Dipasang di Loaded supaya berpasangan dengan Unloaded (lihat
+            // DatabasePage): halaman yang tak pernah tampil tidak menerima
+            // Unloaded, dan langganan dari konstruktor akan bocor.
+            Unloaded += (s, ev) => AppState.Changed -= OnProfilBerubah;
+            Loaded += (s, ev) =>
+            {
+                AppState.Changed -= OnProfilBerubah;
+                AppState.Changed += OnProfilBerubah;
+            };
+        }
+
+        void OnProfilBerubah() { Dispatcher.BeginInvoke(new Action(SegarkanVersi)); }
+
+        /// <summary>
+        /// Profil atau daftar versi berubah di luar halaman ini, misalnya daemon
+        /// mengisi versi yang masih kosong begitu paket pertama sebuah jenis
+        /// datang. Objek profilnya sudah dimuat ulang di tempat (Engine.Reload
+        /// memakai SalinDari), tapi combo masih menampilkan pilihan lama - dan
+        /// Simpan membaca SEMUA combo, jadi suntingan berikutnya menulis pilihan
+        /// lama itu dan isian daemon hilang untuk selamanya.
+        ///
+        /// Hanya daftar dan pilihan versi yang diisi ulang. Kotak teks sengaja
+        /// tidak disentuh: isinya baru disimpan saat fokus lepas, jadi menimpanya
+        /// di sini membuang ketikan yang belum tersimpan.
+        /// </summary>
+        void SegarkanVersi()
+        {
+            if (!IsLoaded || _loading) return;
+            // Mengganti ItemsSource mengosongkan pilihan dan menyalakan
+            // SelectionChanged -> Simpan; tanpa _loading, Simpan itu menulis
+            // "(tidak dipakai)" ke semua versi.
+            _loading = true;
+            try
+            {
+                IsiComboVersi();
+                if (_current == null || !_e.Profiles.Contains(_current)) return;
+                Pilih(CmbWeb, _current.WebServer);
+                PilihPkg(CmbPhp, BinKind.Php, _current.PhpId);
+                PilihPkg(CmbApache, BinKind.Apache, _current.ApacheId);
+                PilihPkg(CmbNginx, BinKind.Nginx, _current.NginxId);
+                PilihPkg(CmbMysql, BinKind.MySql, _current.MySqlId);
+            }
+            finally { _loading = false; }
+            AturTampilanWeb();
         }
 
         void IsiComboVersi()
