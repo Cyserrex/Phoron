@@ -60,6 +60,7 @@ namespace Phoron.Tests
 
             SkenarioUtama(exe);
             SkenarioPanik(exe);
+            SkenarioIsianProfil(exe);
             Console.WriteLine();
             Console.WriteLine("=== " + _lulus + " lulus, " + _gagal + " gagal ===");
             return _gagal == 0 ? 0 : 1;
@@ -179,6 +180,106 @@ namespace Phoron.Tests
                 Ok("Uji panik daemon selesai tanpa pengecualian", false, ex.Message);
             }
             finally { Selesai(p, akar); }
+        }
+
+        /// <summary>
+        /// Apache pertama datang selagi halaman Profil terbuka. Daemon mengisinya
+        /// ke profil yang menunggu, dan suntingan berikutnya di halaman itu tidak
+        /// boleh menghapusnya. Di 1.43.25 isiannya hilang pada suntingan kedua:
+        /// muat ulang sesudah simpan dianggap gema, jadi combo tetap
+        /// "(tidak dipakai)" dan Simpan menulisnya kembali - untuk selamanya,
+        /// karena jenisnya sudah tercatat di jenis_terlihat.
+        ///
+        /// Engine sungguhan (PHORON_UJI_ENGINE): daemon bernama uji memakai
+        /// pelaksana sementara tanpa Engine. bin_roots hanya folder sandbox,
+        /// supaya Laragon di mesin ini atau di CI tidak ikut terpindai. Paketnya
+        /// berkas kosong: yang diuji alur profil, bukan menyalakan Apache.
+        /// </summary>
+        static void SkenarioIsianProfil(string exe)
+        {
+            var akar = BuatAkar();
+            var bin = Path.Combine(akar, "bin");
+            Func<string, string> pasang = jalur =>
+            {
+                var f = Path.Combine(bin, jalur);
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                File.WriteAllText(f, "");
+                return f;
+            };
+            pasang(@"php\php-8.3.38-Win32-vs16-x64\php.exe");
+            // jenis_terlihat ada: instalasi baru yang sudah melihat PHP, belum Apache.
+            File.WriteAllText(Path.Combine(akar, "phoron.ini"),
+                "[umum]\r\nbahasa=id\r\nauto_start=0\r\nminimize_ke_tray=1\r\ncek_pembaruan=0\r\nkelola_hosts=0\r\n"
+                + "bin_roots=" + bin + "\r\njenis_terlihat=php\r\nprofil_aktif=uji\r\n");
+            var profil = Path.Combine(akar, "profiles", "uji.ini");
+            Directory.CreateDirectory(Path.GetDirectoryName(profil));
+            File.WriteAllText(profil,
+                "[profil]\r\nnama=Uji\r\nweb_server=apache\r\nphp=php-8.3.38-Win32-vs16-x64\r\napache=\r\nnginx=\r\nmysql=\r\n"
+                + "port_http=8780\r\nport_https=8743\r\nport_mysql=33906\r\nfolder_proyek=\r\nakhiran_situs=test\r\ncatatan=\r\n");
+            Func<string, string> nilai = kunci =>
+            {
+                try
+                {
+                    var baris = BacaBersama(profil).Split('\n').Select(b => b.Trim())
+                                                   .FirstOrDefault(b => b.StartsWith(kunci + "="));
+                    return baris == null ? null : baris.Substring(kunci.Length + 1);
+                }
+                catch (IOException) { return null; }   // sedang diganti UI atau daemon
+            };
+            const string apache = "httpd-2.4.72-win64-VS18";
+
+            Process p = null;
+            try
+            {
+                var psi = Perintah(exe, akar);
+                psi.EnvironmentVariables["PHORON_UJI_ENGINE"] = "1";
+                p = Process.Start(psi);
+                var jendela = TungguJendela(p.Id, "Nav", 30);
+                Ok("Phoron terbuka untuk uji isian profil", jendela != null);
+                if (jendela == null) return;
+                Ok("Rail membuka halaman Profil", PilihTab(jendela, 4, "CmbApache"));
+                Ok("Profil uji belum memakai Apache", TeksCombo(jendela, "CmbApache") == "(tidak dipakai)",
+                   TeksCombo(jendela, "CmbApache"));
+
+                // Apache pertama datang; halaman Profil tetap terbuka.
+                pasang(@"apache\" + apache + @"\bin\httpd.exe");
+                IsiTeks(jendela, "TxtPortHttp", "8781");
+                Ok("Daemon mengisi Apache pertama ke profil",
+                   Tunggu(() => nilai("apache") == apache ? "ya" : null, 10) != null, "apache=" + nilai("apache"));
+                Ok("Combo Apache ikut menampilkan isian daemon",
+                   Tunggu(() => TeksCombo(jendela, "CmbApache").StartsWith(apache) ? "ya" : null, 10) != null,
+                   TeksCombo(jendela, "CmbApache"));
+
+                IsiTeks(jendela, "TxtCatatan", "suntingan kedua");
+                Ok("Suntingan kedua tersimpan", Tunggu(() => nilai("catatan") == "suntingan kedua" ? "ya" : null, 10) != null,
+                   "catatan=" + nilai("catatan"));
+                Thread.Sleep(1000);   // muat ulang yang dipicunya selesai dulu
+                Ok("Suntingan berikutnya tidak menghapus isian daemon", nilai("apache") == apache, "apache=" + nilai("apache"));
+            }
+            catch (Exception ex)
+            {
+                Ok("Uji isian profil selesai tanpa pengecualian", false, ex.Message);
+            }
+            finally { Selesai(p, akar); }
+        }
+
+        /// <summary>Teks butir yang terpilih di sebuah combo.</summary>
+        static string TeksCombo(AutomationElement akar, string id)
+        {
+            var c = akar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+            if (c == null) return "(combo " + id + " tidak ada)";
+            var pilih = ((SelectionPattern)c.GetCurrentPattern(SelectionPattern.Pattern)).Current.GetSelection();
+            return pilih.Length == 0 ? "(kosong)" : pilih[0].Current.Name;
+        }
+
+        /// <summary>Isi kotak teks, lalu pindah fokus: halaman Profil menyimpan saat fokus lepas.</summary>
+        static void IsiTeks(AutomationElement akar, string id, string teks)
+        {
+            var t = akar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+            if (t == null) throw new InvalidOperationException("Kotak teks tidak ditemukan: " + id);
+            t.SetFocus();
+            ((ValuePattern)t.GetCurrentPattern(ValuePattern.Pattern)).SetValue(teks);
+            akar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "TxtSuffix")).SetFocus();
         }
 
         /// <summary>Catatan crash sesi lalu di Beranda membuka laporan yang berisi catatannya.</summary>
