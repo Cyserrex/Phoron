@@ -57,7 +57,7 @@ namespace Phoron.App.Pages
             bool admin = _e.HakAdmin;
             TxtAdmin.Text = admin
                 ? Lang.T("Phoron berjalan sebagai Administrator. Berkas hosts dan pemasangan sertifikat bisa dilakukan.")
-                : Lang.T("Phoron berjalan tanpa hak Administrator. Menyunting berkas hosts tidak akan berhasil.");
+                : Lang.T("Phoron berjalan tanpa hak Administrator. Menyunting berkas hosts dan memasang sertifikat ke Trusted Root tidak akan berhasil.");
             BtnAdmin.IsEnabled = !admin;
             TxtRoot.Text = Paths.Root;
             TxtVersi.Text = Lang.T("Phoron {0}", AppInfo.Version);
