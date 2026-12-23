@@ -479,8 +479,6 @@ namespace Phoron.App.Pages
                 // Pada host ber-HSTS (mis. localhost yang pernah dipasangi header
                 // itu), tombol "tambah pengecualian" pun tidak ditawarkan.
                 pesan.Add(barisSsl = Lang.T("Sertifikat HTTPS sudah ada tapi belum tepercaya, jadi browser akan memperingatkan - dan pada host ber-HSTS tidak ada tombol pengecualian sama sekali. Tekan \"Percayai sertifikat SSL\" di bawah."));
-                barisAdmin.Add(barisSsl);
-                perluAdmin = true;   // memasang ke Trusted Root butuh Administrator
             }
             // Versi yang dicatat profil tapi tidak ada di komputer ini. Phoron
             // sudah memakai penggantinya, dan itu HARUS terlihat - diam-diam
@@ -531,6 +529,7 @@ namespace Phoron.App.Pages
             // memang harus ada di sini, bukan hanya di menu "...".
             BtnSslPeringatan.Content = Lang.T(SslTool.Exists ? "Percayai sertifikat SSL" : "Buat sertifikat SSL");
             BtnSslPeringatan.Visibility = terlihat(barisSsl) ? Visibility.Visible : Visibility.Collapsed;
+            if (terlihat(barisSsl) && SslTool.Exists) TawarkanHttps();
             BtnAdmin.Visibility = perluAdmin && !_e.HakAdmin && barisAdmin.Any(terlihat)
                 ? Visibility.Visible : Visibility.Collapsed;
             BtnDaftarHosts.Visibility = (barisHosts != null ? terlihat(barisHosts) : belumDaftar.Count > 0)
@@ -639,7 +638,7 @@ namespace Phoron.App.Pages
 
         void BtnAdmin_Click(object sender, RoutedEventArgs e)
         {
-            Program.RestartAsAdmin(Lang.T("Menyunting berkas hosts dan memasang sertifikat ke Trusted Root hanya bisa dilakukan dengan hak Administrator."));
+            Program.RestartAsAdmin(Lang.T("Menyunting berkas hosts hanya bisa dilakukan dengan hak Administrator."));
         }
 
         // ------------------------------------------------------------------ Aksi
@@ -1038,7 +1037,7 @@ namespace Phoron.App.Pages
         {
             // Yang dipercayai adalah CA-nya, jadi membuat ulang sertifikat situs
             // tidak membatalkan kepercayaan itu - CA yang sama dipakai lagi.
-            if (SslTool.Exists && !SslTool.IsTrusted) { PercayaiSertifikat(); return; }
+            if (SslTool.Exists && !SslTool.IsTrusted) { PercayaiSertifikat(true); return; }
             if (SslTool.Exists
                 && !AppState.Ask(Lang.T("Sertifikat sudah ada dan CA-nya sudah tepercaya. Buat ulang sertifikat situs? CA yang sama dipakai lagi, jadi tidak perlu dipercayai ulang.")))
                 return;
@@ -1048,20 +1047,68 @@ namespace Phoron.App.Pages
             if (!h.Ok) { AppState.Warn(h.Galat); return; }
             _e.Apply();
             RefreshState();
-            if (!SslTool.IsTrusted) PercayaiSertifikat();
+            if (!SslTool.IsTrusted) PercayaiSertifikat(true);
         }
 
-        void PercayaiSertifikat()
-        {
-            if (!AppState.Ask(Lang.T("Pasang CA Phoron ke Trusted Root Windows supaya browser tidak memberi peringatan?"))) return;
+        // Statis: halaman dibuat ulang tiap pindah tab, sedangkan kotak tanya dan
+        // dialog Windows-nya tetap terbuka. Hanya disentuh utas layar.
+        static bool _sedangPercayai;
 
-            var h = _e.PercayaiSertifikat();
-            if (h.PerluAdmin)
+        /// <summary>
+        /// Tawaran satu kali per CA, begitu sertifikatnya ada: pemasang baru tidak
+        /// perlu menemukan sendiri tombolnya. Ditolak = tidak ditanya lagi; catatan
+        /// kuning dan tombolnya tetap ada.
+        /// </summary>
+        void TawarkanHttps()
+        {
+            var jendela = Window.GetWindow(this);
+            if (_sedangPercayai || jendela == null || !jendela.IsVisible
+                || jendela.WindowState == WindowState.Minimized) return;
+            var sidik = SslTool.SidikCa();
+            if (sidik == null || CatatanDitutup.Saring("tawaran-https", new[] { sidik }).Count == 0) return;
+            // Dicatat sebelum bertanya: Phoron yang ditutup selagi kotaknya
+            // terbuka tidak bertanya lagi.
+            CatatanDitutup.Tutup("tawaran-https", new[] { sidik });
+            _sedangPercayai = true;
+            bool mau;
+            try
             {
-                Program.RestartAsAdmin(Lang.T("Memasang sertifikat ke Trusted Root butuh hak Administrator."));
+                mau = AppState.Ask(Lang.T("Aktifkan HTTPS tanpa peringatan browser?\n\nPhoron membuat sertifikat untuk situs lokal Anda. Supaya browser mempercayainya, Windows akan menampilkan satu pertanyaan keamanan - pilih Yes. Sertifikat ini hanya berlaku untuk localhost dan situs lokal Phoron.\n\nTidak wajib: alamat http:// tetap jalan, dan ini bisa dilakukan kapan saja dari Beranda."));
+            }
+            finally { _sedangPercayai = false; }
+            if (mau) PercayaiSertifikat(false);
+        }
+
+        /// <param name="tanya">
+        /// Tanyakan dulu bila Windows tidak akan bertanya sendiri, yaitu saat
+        /// berjalan sebagai Administrator.
+        /// </param>
+        async void PercayaiSertifikat(bool tanya)
+        {
+            if (_sedangPercayai) return;
+            _sedangPercayai = true;
+            try
+            {
+                if (_e.HakAdmin)
+                {
+                    // Untuk seluruh komputer, lewat daemon; tanpa dialog Windows.
+                    if (tanya && !AppState.Ask(Lang.T("Pasang CA Phoron ke Trusted Root Windows supaya browser tidak memberi peringatan?"))) return;
+                    var h = _e.PercayaiSertifikat();
+                    if (!h.Ok) { AppState.Warn(h.Galat); return; }
+                }
+                else
+                {
+                    // Di utas latar: dialog Windows bisa terbuka lama, dan utas
+                    // layar yang menunggunya dicatat sebagai jendela macet.
+                    if (!await System.Threading.Tasks.Task.Run(() => SslTool.PercayaiUntukPengguna())) return;
+                }
+            }
+            catch (System.Security.Cryptography.CryptographicException ex)
+            {
+                AppState.Warn(Lang.T("Sertifikat gagal dipasang: {0}", ex.Message));
                 return;
             }
-            if (!h.Ok) { AppState.Warn(h.Galat); return; }
+            finally { _sedangPercayai = false; }
 
             RefreshState();
             // Firefox punya daftar sertifikat sendiri dan tidak selalu ikut

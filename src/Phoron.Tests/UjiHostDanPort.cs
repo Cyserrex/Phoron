@@ -81,6 +81,13 @@ namespace Phoron.Tests
                 Ok("CA, sertifikat situs, dan kuncinya = sertifikat ada", SslTool.Exists);
                 SslTool.LupakanKepercayaan();
                 Ok("CA yang tidak terbaca tidak dianggap dipercaya", !SslTool.IsTrusted);
+                // Gudang Trusted Root sungguhan tidak pernah disentuh uji: CA-nya
+                // ditolak saat dibaca, sebelum gudangnya dibuka.
+                Ok("CA yang tidak terbaca tidak ditawarkan", SslTool.SidikCa() == null);
+                bool melempar = false;
+                try { SslTool.PercayaiUntukPengguna(); }
+                catch (System.Security.Cryptography.CryptographicException) { melempar = true; }
+                Ok("Memasang CA rusak dilaporkan sebagai galat", melempar);
             }
             finally { SslTool.LupakanKepercayaan(); Paths.Root = akarSsl; }
 

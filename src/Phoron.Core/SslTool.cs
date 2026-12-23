@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace Phoron.Core
@@ -10,8 +11,10 @@ namespace Phoron.Core
     ///
     /// Dua sertifikat: CA lokal (phoron-ca.crt) yang dipercayai Windows, dan
     /// sertifikat situs (phoron.crt) yang ditandatangani CA itu dan dipakai web
-    /// server. MEMBUAT dan MEMPERCAYAI-nya pekerjaan phorond (buat_sertifikat,
-    /// percayai_sertifikat) - dialah yang dinaikkan ke Administrator.
+    /// server. MEMBUAT-nya pekerjaan phorond (buat_sertifikat), begitu juga
+    /// mempercayainya untuk seluruh komputer (percayai_sertifikat) - dialah yang
+    /// dinaikkan ke Administrator. Tanpa Administrator, CA dipercayai untuk akun
+    /// ini saja: lihat <see cref="PercayaiUntukPengguna"/>.
     /// </summary>
     public static class SslTool
     {
@@ -70,6 +73,39 @@ namespace Phoron.Core
         public static void LupakanKepercayaan()
         {
             lock (_kunciPercaya) { _adaJawaban = false; }
+        }
+
+        /// <summary>
+        /// Pasang CA ke Trusted Root milik AKUN INI. Tidak butuh Administrator;
+        /// sebagai gantinya Windows sendiri bertanya lewat dialog "Security
+        /// Warning". Dialog itu persetujuan pengguna dan tidak boleh diakali.
+        ///
+        /// Dijalankan di proses UI, bukan phorond: dialog dari proses latar
+        /// muncul di belakang jendela lain. Memblokir selama dialognya terbuka,
+        /// jadi panggil di utas latar.
+        /// </summary>
+        /// <returns>false bila pengguna menjawab No. Galat lain dilempar.</returns>
+        public static bool PercayaiUntukPengguna()
+        {
+            using (var ca = new X509Certificate2(CaCrtPath))
+            {
+                var store = new X509Store(StoreName.Root, StoreLocation.CurrentUser);
+                store.Open(OpenFlags.ReadWrite);
+                try { store.Add(ca); }
+                catch (CryptographicException ex) when (ex.HResult == Dibatalkan) { return false; }
+                finally { store.Close(); LupakanKepercayaan(); }
+            }
+            return true;
+        }
+
+        /// <summary>HRESULT ERROR_CANCELLED: No di dialog Windows.</summary>
+        const int Dibatalkan = unchecked((int)0x800704C7);
+
+        /// <summary>Sidik jari CA sekarang, atau null bila tidak terbaca.</summary>
+        public static string SidikCa()
+        {
+            try { using (var ca = new X509Certificate2(CaCrtPath)) return ca.Thumbprint; }
+            catch (CryptographicException) { return null; }
         }
 
         static bool HitungKepercayaan()

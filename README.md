@@ -310,8 +310,9 @@ own.
 
 A wildcard certificate for `*.test` and `localhost` is created automatically with
 the `openssl.exe` that ships with Apache. Browsers warn until it is trusted —
-**Home → Trust SSL certificate** installs it into the Windows Trusted Root
-store (admin, once). Chrome and Edge follow Windows immediately; Firefox needs
+Phoron offers once to install it into your account's Windows Trusted Root store
+(no administrator rights; Windows asks you to confirm), and **Home → Trust SSL
+certificate** does the same any time later. Chrome and Edge follow Windows immediately; Firefox needs
 `security.enterprise_roots.enabled = true` in `about:config`.
 
 If no certificate exists, the HTTPS port is not opened at all — a closed port is
