@@ -299,7 +299,7 @@ jobs:
               $isi = $b -replace '^[a-z]+(\([^)]*\))?:\s*', ''
               if ($b -match '^feat')      { $baru += $isi }
               elseif ($b -match '^fix')   { $perbaikan += $isi }
-              elseif ($b -match '^chore\(rilis\)') { }   # commit penaik versi
+              elseif ($b -match '^chore(\(rilis\)|: versi \d+\.\d+\.\d+\s*$)') { }   # commit penaik versi
               else                        { $lain += $isi }
           }
 
