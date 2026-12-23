@@ -204,6 +204,8 @@ impl Layanan {
             p.bunuh();
         }
         self.stop_fastcgi();
+        // Start berikutnya menunggu start ini selesai, lalu memeriksa port.
+        super::tunggu_port_lepas(&[p.pid]);
     }
 
     fn pasang_web(&self, p: &Arc<Proses>) {
@@ -386,11 +388,17 @@ impl Layanan {
         self.ubah(ServiceKind::Web, ServiceState::Mematikan, None);
         // Dilepas SEBELUM dimatikan: pengawas memakai rujukan itu untuk
         // membedakan "dimatikan pengguna" dari "mati sendiri".
-        if let Some(p) = self.ambil_lepas_web() {
+        let web = self.ambil_lepas_web();
+        if let Some(p) = &web {
             p.bunuh();
             hapus_berkas_pid();
         }
         self.stop_fastcgi();
+        // "Berhenti" berarti portnya sudah bebas: tombol Mulai ulang dan ganti
+        // profil menyalakan lagi seketika sesudah ini.
+        if let Some(p) = &web {
+            super::tunggu_port_lepas(&[p.pid]);
+        }
         self.say(Pesan::baru("Web server dimatikan."));
         self.ubah(ServiceKind::Web, ServiceState::Berhenti, None);
     }
@@ -484,6 +492,8 @@ impl Layanan {
             (std::mem::take(&mut d.kolam), d.fcgi.take())
         };
         super::bunuh_semua(kolam.iter().chain(fcgi.iter()));
+        let pid: Vec<u32> = kolam.iter().chain(fcgi.iter()).map(|p| p.pid).collect();
+        super::tunggu_port_lepas(&pid);
     }
 
     /// Satu php-cgi untuk tiap kolam PHP per situs. Kolam yang gagal TIDAK

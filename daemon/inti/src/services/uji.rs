@@ -1658,3 +1658,81 @@ fn unix_apache_tiruan_mulai_dan_berhenti() {
     assert!(!ada_log(&r, "berhenti sendiri"), "log: {:#?}", log(&r));
     assert!(!paths::tmp().join("proses").join(format!("{pid}.pid")).exists(), "pidfile tidak dihapus");
 }
+
+/// Mulai ulang = stop lalu start seketika. TerminateProcess kembali sebelum
+/// portnya dilepas; stop_web dulu tidak menunggunya, dan start sesudahnya
+/// ditolak "Port 80 sedang dipakai proses tak dikenal" oleh Apache yang baru
+/// saja dimatikan Phoron sendiri (23-12-2026, 1.43.27). Di sini proses uji
+/// berperan sebagai web server yang sudah mati tapi portnya belum lepas.
+#[cfg(windows)]
+#[test]
+fn stop_web_menunggu_port_dilepas() {
+    let (l, r) = rekam();
+    let l0 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l0.local_addr().unwrap().port();
+    // Sudah ditandai keluar: `bunuh` tidak menyentuh proses uji ini.
+    l.data().web = Some(Arc::new(proses_mati_palsu(std::process::id())));
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(l0);
+    });
+    l.stop_web();
+    assert!(port::is_free(port), "stop_web selesai selagi portnya masih dipegang");
+    assert_eq!(l.web_state(), ServiceState::Berhenti);
+    assert_eq!(hitung_log(&r, "Web server dimatikan."), 1);
+    t.join().unwrap();
+}
+
+/// Port yang dipegang aplikasi LAIN tidak memperlambat stop: yang ditunggu
+/// hanya port milik proses yang baru dimatikan.
+#[cfg(windows)]
+#[test]
+fn stop_web_tidak_menunggu_port_milik_lain() {
+    let (l, _r) = rekam();
+    let _l0 = TcpListener::bind("127.0.0.1:0").unwrap();
+    // PID yang tidak mungkin ada (PID Windows kelipatan empat).
+    l.data().web = Some(Arc::new(proses_mati_palsu(u32::MAX - 2)));
+    let mulai = Instant::now();
+    l.stop_web();
+    assert!(mulai.elapsed() < Duration::from_secs(1), "stop tertahan {:?}", mulai.elapsed());
+    assert_eq!(l.web_state(), ServiceState::Berhenti);
+}
+
+#[cfg(windows)]
+fn proses_mati_palsu(pid: u32) -> Proses {
+    Proses {
+        pid,
+        tag: "apache".into(),
+        resep: None,
+        dalam_start: AtomicBool::new(false),
+        keluar: AtomicBool::new(true),
+        kode: AtomicI32::new(1),
+        sinyal: AtomicI32::new(0),
+        tunggu: Mutex::new(()),
+        cv: Condvar::new(),
+    }
+}
+
+/// Apache sungguhan dimulai ulang beruntun tanpa jeda, seperti tombol Mulai
+/// ulang. Dulu kira-kira satu dari dua belas ditolak karena portnya.
+#[test]
+fn nyata_mulai_ulang_apache_beruntun() {
+    let (Some(ap), Some(php)) = (paket(APACHE), paket(PHP81)) else {
+        eprintln!("dilewati: paket Laragon tidak ada");
+        return;
+    };
+    let (_g, d) = paths::sandbox_uji("svc-ulang");
+    let jaga = Penjaga::baru(&[r"C:\laragon\bin", r"C:\xampp"]);
+    let p = profil_web(&d, "apache", &ap, &php);
+    let cfg = config::build(&p, Some(&php), Some(&ap), None, None, &[], &opsi_uji(), Vec::new()).unwrap();
+    let port = p.http_port as u16;
+    let (l, r) = rekam();
+    for ke in 1..=8 {
+        assert!(l.start_web(&p, Some(&ap), Some(&php), &cfg), "start ke-{ke} gagal: {:#?}", log(&r));
+        l.stop_web();
+        assert!(port::is_free(port), "port masih dipegang sesudah stop ke-{ke}");
+    }
+    assert!(!ada_log(&r, "sedang dipakai"));
+    jaga.pastikan_bersih();
+    let _ = fs::remove_dir_all(&d);
+}

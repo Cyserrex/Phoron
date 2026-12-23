@@ -58,6 +58,13 @@
 //! - Port HTTP (dan HTTPS bila config membukanya) diperiksa dulu dan
 //!   pemegangnya disebut: Apache yang gagal mengikat SATU port menolak start
 //!   seluruhnya. Uji: `port_terpakai_disebut_pemegangnya`.
+//! - Stop web baru selesai sesudah port httpd/nginx dan php-cgi-nya LEPAS
+//!   (`tunggu_port_lepas`): TerminateProcess kembali lebih dulu, dan mulai
+//!   ulang dulu kadang ditolak "Port 80 sedang dipakai proses tak dikenal"
+//!   oleh Apache yang baru saja dimatikan Phoron sendiri. `stop_all` tidak
+//!   menunggu: tidak ada start sesudahnya, dan Windows log off tidak boleh
+//!   tertahan. Uji: `stop_web_menunggu_port_dilepas`,
+//!   `nyata_mulai_ulang_apache_beruntun`.
 //! - Config diuji (`httpd -t`, `nginx -t`) sebelum start: httpd yang salah
 //!   config mati seketika tanpa satu baris keterangan. Gagal + petunjuk runtime
 //!   VC++ (`bin::runtime_kurang_semua`). Uji: `nyata_config_ditolak`.
@@ -749,6 +756,29 @@ fn bunuh_semua<'a>(daftar: impl IntoIterator<Item = &'a Arc<Proses>>) {
         }
     }
 }
+
+/// Paling lama stop menunggu port proses yang baru dimatikan dilepas.
+/// Biasanya di bawah satu milidetik; batas ini hanya untuk proses yang
+/// tertahan di kernel (antivirus, I/O yang belum selesai).
+#[cfg(windows)]
+const TENGGANG_PORT: Duration = Duration::from_secs(3);
+
+/// Tunggu sampai port milik proses-proses yang baru dimatikan benar-benar
+/// lepas. TerminateProcess hanya MEMINTA proses berakhir dan langsung
+/// kembali. Yang dicari PID-nya, bukan nomor portnya: port yang dipegang
+/// aplikasi lain tidak ikut ditunggu.
+#[cfg(windows)]
+fn tunggu_port_lepas(pid: &[u32]) {
+    let mulai = Instant::now();
+    while !pid.is_empty() && port::mendengar(pid) && mulai.elapsed() < TENGGANG_PORT {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Di unix `bunuh` sudah menunggu prosesnya keluar dan `sapu_grup` menunggu
+/// anaknya habis.
+#[cfg(unix)]
+fn tunggu_port_lepas(_pid: &[u32]) {}
 
 /// Boleh menyalakan ulang php-cgi lagi? Mencatat saat ini bila boleh.
 fn boleh_bangkit(kapan: &mut Vec<Instant>, kini: Instant) -> bool {

@@ -126,6 +126,14 @@ fn pemegang(port: u16) -> Option<u32> {
         .map(|(_, pid)| pid)
 }
 
+/// Apakah salah satu proses ini masih tercatat mendengar di port mana pun.
+/// Soket dicatat atas nama proses yang membuatnya, juga sesudah proses itu
+/// mati selama anak yang mewarisinya belum ikut lepas.
+#[cfg(windows)]
+pub(crate) fn mendengar(pid: &[u32]) -> bool {
+    tabel(AF_INET as u32).into_iter().chain(tabel(AF_INET6 as u32)).any(|(_, p)| pid.contains(&p))
+}
+
 pub fn is_free(port: u16) -> bool {
     pemegang(port).is_none()
 }
