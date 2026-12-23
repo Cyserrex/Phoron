@@ -258,12 +258,40 @@ jobs:
           $sebelum = git tag --list "v*" --sort=-v:refname | Select-Object -First 1
           if ($sebelum) {
               Write-Host "Membandingkan dengan $sebelum"
-              $subjek = git log "$sebelum..HEAD" --no-merges --format=%s
+              $rentang = "$sebelum..HEAD"
           } else {
               Write-Host "Belum ada tag sebelumnya - memakai seluruh riwayat"
-              $subjek = git log --no-merges --format=%s
+              $rentang = "HEAD"
           }
-          $subjek = @($subjek | Where-Object { $_ -and $_.Trim() })
+          # Satu catatan per commit: hash, judul, badan (%x1f), ditutup %x1e.
+          $mentah = (git log $rentang --no-merges --format='%H%x1f%s%x1f%b%x1e') -join "`n"
+          $commit = @($mentah -split [char]0x1e | Where-Object { $_.Trim() } | ForEach-Object {
+              $k = $_.Trim() -split [char]0x1f
+              [pscustomobject]@{ Hash = $k[0]; Judul = $k[1]; Badan = $k[2] }
+          })
+
+          # Commit yang dibatalkan tidak dicatat, begitu juga pembatalannya:
+          # catatan 1.43.28 sempat mengumumkan fitur yang sudah dicabut sebagai
+          # "Baru". Hash hanya diambil dari kalimat "Membatalkan ..." atau
+          # "This reverts commit ..." - badan revert juga bisa menyebut commit
+          # lain sebagai pembanding. Dibaca dari yang terbaru, supaya revert
+          # yang dibatalkan lagi tidak ikut mencabut commit asalnya. Revert atas
+          # commit yang sudah pernah dirilis tetap dicatat: itu perubahan nyata.
+          $lewati = @{}
+          foreach ($c in $commit) {
+              if ($lewati[$c.Hash] -or $c.Judul -notmatch '^revert(\([^)]*\))?!?:|^revert "') { continue }
+              $sasaran = @([regex]::Matches($c.Badan, '(?ims)^(?:Membatalkan|This reverts commits?)\s(.*?)(?:\.\s|\.?\z)') |
+                  ForEach-Object { [regex]::Matches($_.Groups[1].Value, '\b[0-9a-f]{7,40}\b') } |
+                  ForEach-Object { $_.Value })
+              $luar = 0
+              foreach ($h in $sasaran) {
+                  $kena = @($commit | Where-Object { $_.Hash.StartsWith($h) })
+                  if ($kena.Count) { $kena | ForEach-Object { $lewati[$_.Hash] = $true } } else { $luar++ }
+              }
+              if ($sasaran.Count -and -not $luar) { $lewati[$c.Hash] = $true }
+          }
+          $subjek = @($commit | Where-Object { -not $lewati[$_.Hash] } | ForEach-Object { $_.Judul } |
+              Where-Object { $_ -and $_.Trim() })
 
           $baru = @(); $perbaikan = @(); $lain = @()
           foreach ($b in $subjek) {
