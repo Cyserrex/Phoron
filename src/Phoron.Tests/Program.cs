@@ -63,6 +63,7 @@ namespace Phoron.Tests
                 UjiDeteksiFolderProyek();
                 UjiDaftarEkstensiTersedia();
                 UjiPortCheck();
+                UjiJaringanLokal();
                 UjiNodeApps();
                 UjiNodePindai();
                 UjiDeteksiNode();

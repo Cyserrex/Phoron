@@ -414,6 +414,8 @@ sqlite3, zip) filtered to the DLLs the build actually contains.
   network** (off by default: Apache and Nginx listen on 127.0.0.1 only, so your
   sites are not open to the rest of the Wi-Fi and Windows Firewall never asks;
   turn it on to try a site from your phone. MySQL always stays on 127.0.0.1).
+  The same switch sits next to the **Home** title, where it also shows this
+  computer's address and restarts a running web server for you.
 
 ---
 

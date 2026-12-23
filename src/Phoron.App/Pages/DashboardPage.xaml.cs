@@ -54,6 +54,16 @@ namespace Phoron.App.Pages
                 IsiSitusTerakhir();
             };
             Unloaded += (s, ev) => LepasNode();
+            // Pindah Wi-Fi atau kabel dicabut: alamat yang tertulis ikut berganti.
+            // Event statis, jadi wajib dilepas - alasan yang sama dengan _e.Log.
+            Loaded += (s, ev) =>
+            {
+                System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnAlamatBerubah;
+                System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnAlamatBerubah;
+                BacaAlamat();
+            };
+            Unloaded += (s, ev) =>
+                System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged -= OnAlamatBerubah;
             LoadProfiles();
             RefreshState();
         }
@@ -222,6 +232,7 @@ namespace Phoron.App.Pages
 
             TitikKartu();
             SegarkanRingkas();
+            GambarJaringan();
 
             var ssl = ItemSsl();
             if (ssl != null)
@@ -283,6 +294,99 @@ namespace Phoron.App.Pages
             TxtStatusKartuPhp.Text = !adaPhp || !pakaiWeb
                 ? WarnaLayanan.Besar(Lang.T("tidak dipakai"))
                 : WarnaLayanan.Besar(Lang.T(keadaanPhp == ServiceState.Jalan ? "dilayani" : "belum dilayani"));
+        }
+
+        // Statis: halaman ini dibuat ulang tiap pindah tab, sedangkan nyala-ulang
+        // yang dimulai halaman lama masih berjalan. Hanya disentuh utas layar.
+        static bool _mengubahJaringan;
+        List<string> _alamat = new List<string>();
+        DispatcherTimer _tandaSalin;
+
+        void OnAlamatBerubah(object sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(BacaAlamat));
+        }
+
+        async void BacaAlamat()
+        {
+            _alamat = await System.Threading.Tasks.Task.Run(() => JaringanLokal.Alamat());
+            GambarJaringan();
+        }
+
+        /// <summary>
+        /// Sakelar akses jaringan dan alamat untuk diketik di HP. Alamatnya hanya
+        /// tampil selama memang bisa dibuka: akses menyala DAN web server jalan.
+        /// </summary>
+        void GambarJaringan()
+        {
+            var nyala = _e.Settings.AksesJaringan;
+            var web = _e.Services.WebState;
+            SwJaringan.IsChecked = nyala;
+            SwJaringan.IsEnabled = !_mengubahJaringan
+                && web != ServiceState.Menyalakan && web != ServiceState.Mematikan;
+            // Berwarna selama terbuka: keadaan ini mudah terlupa menyala.
+            PanelJaringan.Background = nyala
+                ? new SolidColorBrush(Color.FromArgb(0x33, 0xE0, 0xA0, 0x20)) : Brushes.Transparent;
+
+            BtnAlamatJaringan.Visibility = nyala && web == ServiceState.Jalan && !_mengubahJaringan
+                ? Visibility.Visible : Visibility.Collapsed;
+            var ada = _alamat.Count > 0;
+            var port = _e.Active != null ? _e.Active.HttpPort : 80;
+            var url = _alamat.Select(ip => JaringanLokal.Url(ip, port)).ToList();
+            TxtAlamatJaringan.Text = ada ? url[0] : Lang.T("tidak tersambung ke jaringan");
+            IkonSalinJaringan.Visibility = ada ? Visibility.Visible : Visibility.Collapsed;
+            BtnAlamatJaringan.IsEnabled = ada;
+            System.Windows.Automation.AutomationProperties.SetName(BtnAlamatJaringan, TxtAlamatJaringan.Text);
+            BtnAlamatJaringan.ToolTip = Lang.T("Klik untuk menyalin. Proyek dibuka lewat {0}/nama-proyek/. Pakai http, bukan https: sertifikat Phoron tidak berlaku untuk alamat IP.",
+                                               ada ? url[0] : "")
+                + (url.Count > 1 ? Environment.NewLine + Lang.T("Alamat lain: {0}", string.Join(", ", url.Skip(1))) : "");
+        }
+
+        /// <summary>
+        /// Setelan yang sama dengan sakelar di Pengaturan, tapi langsung berlaku:
+        /// alamat Listen hanya dibaca web server saat menyala.
+        /// </summary>
+        async void SwJaringan_Ubah(object sender, RoutedEventArgs e)
+        {
+            var mau = SwJaringan.IsChecked == true;
+            // GambarJaringan menyamakan sakelar dengan setelan, dan itu juga
+            // mengangkat event ini. Bukan Click: pembaca layar tidak memicunya.
+            if (mau == _e.Settings.AksesJaringan || _mengubahJaringan) return;
+
+            // Diambil sekarang: pindah tab di tengah jalan melepas halaman ini.
+            var main = Window.GetWindow(this) as MainWindow;
+            _mengubahJaringan = true;
+            try
+            {
+                _e.Settings.AksesJaringan = mau;
+                _e.Settings.Save();
+                GambarJaringan();
+                _e.Apply();
+                if (_e.Services.WebState == ServiceState.Jalan)
+                {
+                    await _e.StopWebAsync();
+                    await _e.StartWebAsync();
+                }
+            }
+            finally { _mengubahJaringan = false; }
+            if (main != null) main.RefreshStatus();
+            RefreshState();
+        }
+
+        void BtnAlamatJaringan_Click(object sender, RoutedEventArgs e)
+        {
+            if (_alamat.Count == 0) return;
+            try { Clipboard.SetText(TxtAlamatJaringan.Text); }
+            catch (Exception ex) { AppState.Warn(Lang.T("Gagal menyalin: {0}", ex.Message)); return; }
+            // Centang sebentar, bukan kotak pesan yang harus ditutup.
+            IkonSalinJaringan.Text = "\uE73E";
+            if (_tandaSalin == null)
+            {
+                _tandaSalin = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+                _tandaSalin.Tick += (s, ev) => { _tandaSalin.Stop(); IkonSalinJaringan.Text = "\uE8C8"; };
+            }
+            _tandaSalin.Stop();
+            _tandaSalin.Start();
         }
 
         int _nomorPeringatan;
@@ -349,7 +453,9 @@ namespace Phoron.App.Pages
             // Virtual Host, folder proyek, situs baru - semuanya "tersimpan",
             // dan Apache tetap melayani keadaan sebelumnya. Situs yang baru saja
             // diumumkan siap di toko.test dijawab vhost bawaan.
-            bool restartWeb = _e.PerluRestartWeb, restartDb = _e.PerluRestartDb;
+            // Selama sakelar jaringan sedang menyalakannya ulang, tidak ada yang
+            // perlu diminta: catatannya hanya berkedip lalu hilang.
+            bool restartWeb = _e.PerluRestartWeb && !_mengubahJaringan, restartDb = _e.PerluRestartDb;
             string barisRestart = null, barisHosts = null, barisPembaruan = null, barisSisa = null;
             var barisAdmin = new List<string>();
             if (restartWeb || restartDb)

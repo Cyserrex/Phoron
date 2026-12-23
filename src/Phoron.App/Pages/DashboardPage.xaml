@@ -29,7 +29,34 @@
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,6,0">
         <StackPanel Margin="4,8,4,4">
-            <TextBlock Text="{loc:T 'Beranda'}" Style="{StaticResource Judul}" Margin="0,0,0,10"/>
+            <!-- Akses jaringan menumpang di baris judul, jadi halaman tidak
+                 bertambah tinggi (margin atas-bawahnya negatif: kendali yang
+                 lebih tinggi dari judul tidak ikut mendorong baris). Sisi kanan
+                 dikosongkan untuk tombol Bantuan milik MainWindow. -->
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{loc:T 'Beranda'}" Style="{StaticResource Judul}" Margin="0"/>
+                <Border Grid.Column="1" x:Name="PanelJaringan" CornerRadius="6" Padding="8,0,2,0" Height="30"
+                        Margin="16,-6,130,-6" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <ui:ToggleSwitch x:Name="SwJaringan" Content="{loc:T 'Akses jaringan'}" FontSize="12"
+                                         VerticalAlignment="Center" Margin="0,0,6,0"
+                                         ToolTip="{loc:T 'Buka situs dari HP atau komputer lain di jaringan yang sama. Selama menyala, semua proyek Anda ikut terbuka bagi siapa pun di jaringan itu. Web server yang sedang jalan dinyalakan ulang sebentar.'}"
+                                         Checked="SwJaringan_Ubah" Unchecked="SwJaringan_Ubah"/>
+                        <ui:Button x:Name="BtnAlamatJaringan" Appearance="Transparent" Padding="6,2" Visibility="Collapsed"
+                                   VerticalAlignment="Center" Click="BtnAlamatJaringan_Click">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock x:Name="TxtAlamatJaringan" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="IkonSalinJaringan" Text="&#xE8C8;" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                                           VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            </StackPanel>
+                        </ui:Button>
+                    </StackPanel>
+                </Border>
+            </Grid>
 
             <!-- Baris PHP. Bagi kebanyakan orang tumpukan PHP adalah latar: ia
                  menyala sendiri dan situsnya tinggal dibuka. Jadi cukup satu

@@ -13,6 +13,20 @@ namespace Phoron.Core
                 // Kartu layanan
                 new[] { "https mati", "https off", "https mati", "https pajah" },
 
+                // Akses jaringan di baris judul
+                new[] { "Akses jaringan", "Network access", "Akses jaringan", "Akses jaringan" },
+                new[] { "tidak tersambung ke jaringan", "not connected to a network",
+                        "ora nyambung menyang jaringan", "kada tasambung ka jaringan" },
+                new[] { "Alamat lain: {0}", "Other addresses: {0}", "Alamat liyane: {0}", "Alamat lain: {0}" },
+                new[] { "Buka situs dari HP atau komputer lain di jaringan yang sama. Selama menyala, semua proyek Anda ikut terbuka bagi siapa pun di jaringan itu. Web server yang sedang jalan dinyalakan ulang sebentar.",
+                        "Open your sites from a phone or another computer on the same network. While this is on, all your projects are open to anyone on that network. A running web server is briefly restarted.",
+                        "Bukak situs saka HP utawa komputer liya ing jaringan sing padha. Sajrone urip, kabeh proyek sampeyan uga kabukak kanggo sapa wae ing jaringan kuwi. Web server sing lagi mlaku diurupake maneh sedhela.",
+                        "Buka situs matan HP atawa komputer lain di jaringan nang sama. Salawas hidup, sabarataan proyek pian umpat tabuka gasan siapa haja di jaringan itu. Web server nang lagi bajalan dihidupakan pulang satumat." },
+                new[] { "Klik untuk menyalin. Proyek dibuka lewat {0}/nama-proyek/. Pakai http, bukan https: sertifikat Phoron tidak berlaku untuk alamat IP.",
+                        "Click to copy. Open a project at {0}/project-name/. Use http, not https: Phoron's certificate does not cover IP addresses.",
+                        "Klik kanggo nyalin. Proyek dibukak liwat {0}/jeneng-proyek/. Nganggo http, dudu https: sertifikat Phoron ora kanggo alamat IP.",
+                        "Klik gasan manyalin. Proyek dibuka lewat {0}/ngaran-proyek/. Pakai http, lain https: sertifikat Phoron kada balaku gasan alamat IP." },
+
                 // Panel peringatan
                 new[] { "Belum ada PHP di komputer ini. Pasang lewat halaman Versi - profilnya dibuat sendiri, dan Apache serta MySQL yang dipasang sesudahnya langsung dipakai.",
                         "There is no PHP on this computer yet. Install it from the Versions page - a profile is created for you, and the Apache and MySQL you install next are put to use right away.",
